@@ -82,23 +82,25 @@ jobs:
     needs: docker
     if: github.event_name == 'push'
     runs-on: ubuntu-latest
+    env:
+      RAILWAY_DEPLOY_HOOK_URL: ${{ secrets.RAILWAY_DEPLOY_HOOK_URL }}
+      RENDER_DEPLOY_HOOK_URL: ${{ secrets.RENDER_DEPLOY_HOOK_URL }}
+      FLY_API_TOKEN: ${{ secrets.FLY_API_TOKEN }}
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
 
       - name: Trigger Railway Deploy Hook
-        if: ${{ secrets.RAILWAY_DEPLOY_HOOK_URL != '' }}
-        run: curl -fsSL -X POST "${{ secrets.RAILWAY_DEPLOY_HOOK_URL }}"
+        if: env.RAILWAY_DEPLOY_HOOK_URL != ''
+        run: curl -fsSL -X POST "$RAILWAY_DEPLOY_HOOK_URL"
 
       - name: Trigger Render Deploy Hook
-        if: ${{ secrets.RENDER_DEPLOY_HOOK_URL != '' }}
-        run: curl -fsSL -X POST "${{ secrets.RENDER_DEPLOY_HOOK_URL }}"
+        if: env.RENDER_DEPLOY_HOOK_URL != ''
+        run: curl -fsSL -X POST "$RENDER_DEPLOY_HOOK_URL"
 
       - name: Deploy to Fly.io
-        if: ${{ secrets.FLY_API_TOKEN != '' }}
+        if: env.FLY_API_TOKEN != ''
         uses: superfly/flyctl-actions/setup-flyctl@master
       - name: Run flyctl deploy
-        if: ${{ secrets.FLY_API_TOKEN != '' }}
+        if: env.FLY_API_TOKEN != ''
         run: flyctl deploy --remote-only
-        env:
-          FLY_API_TOKEN: ${{ secrets.FLY_API_TOKEN }}

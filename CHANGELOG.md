@@ -13,3 +13,6 @@ All notable changes to this project will be documented in this file.
 - Role-based access control (`Administrator`, `Manage Server`, optional custom Bot Admin role) and non-admin read-only `/settings`, `/rule list`, `/history notifications`, `/history changes`, `/status`, and `/help` commands.
 - Secret redaction across logs, audit logs, and command outputs.
 - Docker, `docker-compose.yml`, Fly.io (`fly.toml`), Render (`render.yaml`), Railway (`railway.json`), GitHub Actions CI/CD workflow (`.github/workflows/ci-deploy.yml`), and Windows `start.bat` launcher.
+
+### Fixed
+- Moved secret checks in `.github/workflows/ci-deploy.yml` `deploy` job to job-level `env:` variables so step `if:` conditions do not reference the `secrets` context directly.
