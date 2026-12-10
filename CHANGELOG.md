@@ -19,6 +19,7 @@ All notable changes to this project will be documented in this file.
 ### Fixed
 - Added `NODE-ED25519` fallback in `src/discord/verify.ts` for Cloudflare Workers Ed25519 signature verification, safe secret-readiness flags on `GET /health`, and per-secret conditional syncing in `.github/workflows/ci-deploy.yml`.
 - Supported `DISCORD_BOT_TOKEN` and `DISCORD_APPLICATION_ID` as fallback GitHub Actions secret names in `.github/workflows/ci-deploy.yml`.
+- Added safe Ed25519 key/runtime diagnostics (`ed25519`) to `GET /health` without exposing any secret values.
 
 ## [0.1.0] - 2026-12-10
 

@@ -12,7 +12,7 @@ import {
   InteractionType,
   type APIInteraction
 } from './discord/types.js';
-import { verifyDiscordRequest } from './discord/verify.js';
+import { checkEd25519Runtime, verifyDiscordRequest } from './discord/verify.js';
 import { initLogging, type WorkerEnv } from './env.js';
 import { GitHubClient } from './github/client.js';
 import { GitHubPoller } from './github/poller.js';
@@ -34,7 +34,8 @@ export default {
         runtime: 'cloudflare-workers',
         publicKeyConfigured: Boolean(env.DISCORD_PUBLIC_KEY?.trim()),
         tokenConfigured: Boolean(env.DISCORD_TOKEN?.trim()),
-        clientIdConfigured: Boolean(env.DISCORD_CLIENT_ID?.trim())
+        clientIdConfigured: Boolean(env.DISCORD_CLIENT_ID?.trim()),
+        ed25519: await checkEd25519Runtime(env.DISCORD_PUBLIC_KEY ?? '')
       });
     }
 
