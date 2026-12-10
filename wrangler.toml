@@ -1,6 +1,7 @@
 name = "github-notification-bot"
 main = "src/worker.ts"
 compatibility_date = "2025-01-01"
+routes = [{ pattern = "discordbot.justjade.cc", custom_domain = true }]
 
 [triggers]
 crons = ["*/2 * * * *"]

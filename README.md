@@ -26,10 +26,10 @@ A 100% free, serverless Discord bot (`v0.2.0`) running on **Cloudflare Workers +
    - **Public Key** (`DISCORD_PUBLIC_KEY`) from **General Information**
    - **Application / Client ID** (`DISCORD_CLIENT_ID`) from **General Information**
    - **Bot Token** (`DISCORD_TOKEN`) from **Bot**
-3. Deploy the Worker first (via GitHub Actions or `npm run deploy`) so you have your `https://github-notification-bot.<your-subdomain>.workers.dev` URL.
+3. Deploy the Worker first (via GitHub Actions or `npm run deploy`) so you have your Worker URL or custom domain (e.g. `https://discordbot.justjade.cc`).
 4. In the Discord Developer Portal under **General Information → Interactions Endpoint URL**, set:
    ```
-   https://github-notification-bot.<your-subdomain>.workers.dev/interactions
+   https://discordbot.justjade.cc/interactions
    ```
    Discord will send an Ed25519-signed `PING` to verify it.
 5. Invite the bot to your server:

@@ -12,6 +12,7 @@ All notable changes to this project will be documented in this file.
 - Replaced `setInterval` polling with Cloudflare Workers **Cron Trigger** (`*/2 * * * *`).
 - Updated `.github/workflows/ci-deploy.yml` to provision/migrate D1, deploy via `wrangler deploy`, sync Worker secrets, and register global slash commands using `CLOUDFLARE_API_TOKEN` and `CLOUDFLARE_ACCOUNT_ID`.
 - Updated `start.bat` to apply local D1 migrations and launch `wrangler dev`.
+- Configured custom domain route (`discordbot.justjade.cc`) in `wrangler.toml`.
 
 ### Removed
 - Removed Docker and PaaS hosting files (`Dockerfile`, `docker-compose.yml`, `fly.toml`, `render.yaml`, `railway.json`) and legacy Node gateway entrypoint.
