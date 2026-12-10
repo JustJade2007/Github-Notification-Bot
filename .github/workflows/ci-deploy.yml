@@ -100,11 +100,17 @@ jobs:
         run: npx wrangler deploy
 
       - name: Sync Worker runtime secrets
-        if: env.CLOUDFLARE_API_TOKEN != '' && env.CLOUDFLARE_ACCOUNT_ID != '' && env.DISCORD_TOKEN != '' && env.DISCORD_CLIENT_ID != '' && env.DISCORD_PUBLIC_KEY != ''
+        if: env.CLOUDFLARE_API_TOKEN != '' && env.CLOUDFLARE_ACCOUNT_ID != ''
         run: |
-          printf '%s' "$DISCORD_TOKEN" | npx wrangler secret put DISCORD_TOKEN
-          printf '%s' "$DISCORD_CLIENT_ID" | npx wrangler secret put DISCORD_CLIENT_ID
-          printf '%s' "$DISCORD_PUBLIC_KEY" | npx wrangler secret put DISCORD_PUBLIC_KEY
+          if [ -n "$DISCORD_TOKEN" ]; then
+            printf '%s' "$DISCORD_TOKEN" | npx wrangler secret put DISCORD_TOKEN
+          fi
+          if [ -n "$DISCORD_CLIENT_ID" ]; then
+            printf '%s' "$DISCORD_CLIENT_ID" | npx wrangler secret put DISCORD_CLIENT_ID
+          fi
+          if [ -n "$DISCORD_PUBLIC_KEY" ]; then
+            printf '%s' "$DISCORD_PUBLIC_KEY" | npx wrangler secret put DISCORD_PUBLIC_KEY
+          fi
           if [ -n "$ENCRYPTION_KEY" ]; then
             printf '%s' "$ENCRYPTION_KEY" | npx wrangler secret put ENCRYPTION_KEY
           fi

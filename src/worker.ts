@@ -28,7 +28,14 @@ export default {
     const url = new URL(request.url);
 
     if (request.method === 'GET' && (url.pathname === '/' || url.pathname === '/health')) {
-      return jsonResponse({ status: 'ok', version: '0.2.0', runtime: 'cloudflare-workers' });
+      return jsonResponse({
+        status: 'ok',
+        version: '0.2.0',
+        runtime: 'cloudflare-workers',
+        publicKeyConfigured: Boolean(env.DISCORD_PUBLIC_KEY?.trim()),
+        tokenConfigured: Boolean(env.DISCORD_TOKEN?.trim()),
+        clientIdConfigured: Boolean(env.DISCORD_CLIENT_ID?.trim())
+      });
     }
 
     if (request.method !== 'POST') {

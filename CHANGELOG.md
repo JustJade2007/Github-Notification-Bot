@@ -16,6 +16,9 @@ All notable changes to this project will be documented in this file.
 ### Removed
 - Removed Docker and PaaS hosting files (`Dockerfile`, `docker-compose.yml`, `fly.toml`, `render.yaml`, `railway.json`) and legacy Node gateway entrypoint.
 
+### Fixed
+- Added `NODE-ED25519` fallback in `src/discord/verify.ts` for Cloudflare Workers Ed25519 signature verification, safe secret-readiness flags on `GET /health`, and per-secret conditional syncing in `.github/workflows/ci-deploy.yml`.
+
 ## [0.1.0] - 2026-12-10
 
 ### Added
