@@ -55,8 +55,8 @@ A 100% free, serverless Discord bot (`v0.2.0`) running on **Cloudflare Workers +
 ### Required GitHub Repository Secrets
 - `CLOUDFLARE_API_TOKEN`
 - `CLOUDFLARE_ACCOUNT_ID`
-- `DISCORD_TOKEN`
-- `DISCORD_CLIENT_ID`
+- `DISCORD_TOKEN` *(or `DISCORD_BOT_TOKEN`)*
+- `DISCORD_CLIENT_ID` *(or `DISCORD_APPLICATION_ID`)*
 - `DISCORD_PUBLIC_KEY`
 - `ENCRYPTION_KEY` *(recommended: 64-char hex key via `node -e "console.log(require('crypto').randomBytes(32).toString('hex'))"`)
 - `GITHUB_TOKEN` *(optional host-level fallback PAT)*
