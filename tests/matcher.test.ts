@@ -1,0 +1,94 @@
+import { describe, expect, it } from 'vitest';
+import type { NotificationRule } from '../src/db/types.js';
+import type { GitHubUpdate } from '../src/github/types.js';
+import { matchesBranch, matchRules } from '../src/rules/matcher.js';
+
+function makeRule(overrides: Partial<NotificationRule> = {}): NotificationRule {
+  return {
+    id: 1,
+    guildId: '100',
+    accountId: 1,
+    name: 'default',
+    repoMode: 'all',
+    repoList: [],
+    events: ['commits', 'releases'],
+    branchFilter: null,
+    includePrereleases: false,
+    roleIds: [],
+    messageTemplate: null,
+    embedColor: null,
+    webhookName: null,
+    channelId: null,
+    webhookId: null,
+    webhookTokenEnc: null,
+    enabled: true,
+    createdAt: '2026-01-01T00:00:00Z',
+    updatedAt: '2026-01-01T00:00:00Z',
+    ...overrides
+  };
+}
+
+function makeUpdate(overrides: Partial<GitHubUpdate> = {}): GitHubUpdate {
+  return {
+    itemKey: 'event:1',
+    eventType: 'commits',
+    accountLogin: 'octo',
+    repoFullName: 'octo/app',
+    repoShortName: 'app',
+    repoUrl: 'https://github.com/octo/app',
+    title: '1 new commit pushed to app:main',
+    description: '',
+    url: 'https://github.com/octo/app',
+    authorLogin: 'octo',
+    authorAvatarUrl: null,
+    authorUrl: null,
+    branch: 'main',
+    tag: null,
+    isPrerelease: false,
+    timestamp: '2026-01-01T00:00:00Z',
+    ...overrides
+  };
+}
+
+describe('rule matcher', () => {
+  it('matches branch globs accurately', () => {
+    expect(matchesBranch('main', 'main,release/*')).toBe(true);
+    expect(matchesBranch('release/v1.2', 'main,release/*')).toBe(true);
+    expect(matchesBranch('feature/test', 'main,release/*')).toBe(false);
+    expect(matchesBranch('feature/test', null)).toBe(true);
+  });
+
+  it('respects repo include and exclude modes', () => {
+    const update = makeUpdate({ repoFullName: 'octo/app', repoShortName: 'app' });
+
+    expect(matchRules(update, [makeRule({ repoMode: 'include', repoList: ['app'] })])).toHaveLength(
+      1
+    );
+    expect(
+      matchRules(update, [makeRule({ repoMode: 'include', repoList: ['other'] })])
+    ).toHaveLength(0);
+    expect(matchRules(update, [makeRule({ repoMode: 'exclude', repoList: ['app'] })])).toHaveLength(
+      0
+    );
+    expect(
+      matchRules(update, [makeRule({ repoMode: 'exclude', repoList: ['other'] })])
+    ).toHaveLength(1);
+  });
+
+  it('filters out pre-releases unless includePrereleases is true', () => {
+    const prerelease = makeUpdate({
+      eventType: 'releases',
+      branch: null,
+      tag: 'v1.0.0-beta.1',
+      isPrerelease: true
+    });
+
+    expect(matchRules(prerelease, [makeRule({ includePrereleases: false })])).toHaveLength(0);
+    expect(matchRules(prerelease, [makeRule({ includePrereleases: true })])).toHaveLength(1);
+  });
+
+  it('skips disabled rules', () => {
+    const update = makeUpdate();
+    expect(matchRules(update, [makeRule({ enabled: false })])).toHaveLength(0);
+  });
+});

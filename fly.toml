@@ -1,0 +1,15 @@
+app = "github-notification-bot"
+primary_region = "iad"
+
+[build]
+  dockerfile = "Dockerfile"
+
+[env]
+  DATABASE_PATH = "/app/data/bot.sqlite"
+  POLL_INTERVAL_SECONDS = "120"
+  SYNC_BOT_AVATAR = "true"
+  LOG_LEVEL = "info"
+
+[[mounts]]
+  source = "bot_data"
+  destination = "/app/data"

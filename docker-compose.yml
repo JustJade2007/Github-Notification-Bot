@@ -1,0 +1,11 @@
+services:
+  bot:
+    build: .
+    container_name: github-notification-bot
+    restart: unless-stopped
+    env_file:
+      - .env
+    environment:
+      - DATABASE_PATH=/app/data/bot.sqlite
+    volumes:
+      - ./data:/app/data
