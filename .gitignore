@@ -1,6 +1,8 @@
 node_modules/
 dist/
 data/
+.wrangler/
+.dev.vars
 *.sqlite
 *.sqlite-*
 .env

@@ -3,10 +3,8 @@ setlocal
 
 cd /d "%~dp0"
 
-if not exist ".env" (
-    echo [ERROR] .env file not found. Copy .env.example to .env and fill in DISCORD_TOKEN, DISCORD_CLIENT_ID, and ENCRYPTION_KEY.
-    pause
-    exit /b 1
+if not exist ".dev.vars" (
+    echo [WARN] .dev.vars not found. Copy .env.example to .dev.vars and fill in DISCORD_TOKEN, DISCORD_CLIENT_ID, DISCORD_PUBLIC_KEY, and ENCRYPTION_KEY for local testing.
 )
 
 if not exist "node_modules" (
@@ -19,16 +17,14 @@ if not exist "node_modules" (
     )
 )
 
-if not exist "dist\index.js" (
-    echo Building TypeScript project...
-    call npm run build
-    if errorlevel 1 (
-        echo [ERROR] Build failed.
-        pause
-        exit /b 1
-    )
+echo Applying local D1 migrations...
+call npm run db:migrate:local
+if errorlevel 1 (
+    echo [ERROR] Local D1 migration failed.
+    pause
+    exit /b 1
 )
 
-echo Starting GitHub Notification Bot v0.1.0...
-node dist\index.js
+echo Starting GitHub Notification Bot v0.2.0 (Cloudflare Workers local dev)...
+call npx wrangler dev
 pause

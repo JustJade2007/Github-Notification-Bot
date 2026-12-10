@@ -2,17 +2,24 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.2.0] - 2026-12-10
+
+### Changed
+- Migrated from an always-on Node.js/Docker process to a **Cloudflare Workers** serverless architecture (`wrangler.toml`) with zero runtime npm dependencies.
+- Replaced `discord.js` gateway client with **Discord HTTP Interactions** (`Ed25519` Web Crypto signature verification + Discord REST API v10).
+- Replaced local `better-sqlite3` runtime storage with **Cloudflare D1** and SQL migrations (`migrations/0001_init.sql`).
+- Replaced Node `node:crypto` runtime encryption with **Web Crypto API (`crypto.subtle`)** AES-256-GCM.
+- Replaced `setInterval` polling with Cloudflare Workers **Cron Trigger** (`*/2 * * * *`).
+- Updated `.github/workflows/ci-deploy.yml` to provision/migrate D1, deploy via `wrangler deploy`, sync Worker secrets, and register global slash commands using `CLOUDFLARE_API_TOKEN` and `CLOUDFLARE_ACCOUNT_ID`.
+- Updated `start.bat` to apply local D1 migrations and launch `wrangler dev`.
+
+### Removed
+- Removed Docker and PaaS hosting files (`Dockerfile`, `docker-compose.yml`, `fly.toml`, `render.yaml`, `railway.json`) and legacy Node gateway entrypoint.
+
 ## [0.1.0] - 2026-12-10
 
 ### Added
-- TypeScript + `discord.js` v14 + SQLite (`better-sqlite3`) bot architecture.
-- GitHub API polling client with conditional `ETag` caching, rate-limit tracking, and silent initial baseline sync.
-- Support for 8 GitHub event categories: `commits`, `releases`, `prs`, `issues`, `repos`, `branches_tags`, `stars_forks`, and `workflows`.
-- Flexible per-server rule engine supporting repository modes (`all`, `include`, `exclude`), branch glob filters, pre-release toggles, role pings, custom message templates, embed colors, and per-rule channel overrides.
-- Auto-managed Discord webhooks with encrypted token storage (AES-256-GCM) and automatic `assets/bot-icon.png` avatar synchronization.
-- Role-based access control (`Administrator`, `Manage Server`, optional custom Bot Admin role) and non-admin read-only `/settings`, `/rule list`, `/history notifications`, `/history changes`, `/status`, and `/help` commands.
-- Secret redaction across logs, audit logs, and command outputs.
-- Docker, `docker-compose.yml`, Fly.io (`fly.toml`), Render (`render.yaml`), Railway (`railway.json`), GitHub Actions CI/CD workflow (`.github/workflows/ci-deploy.yml`), and Windows `start.bat` launcher.
+- Initial Discord GitHub Notification Bot with multi-account polling, flexible rule engine, auto-managed webhooks, AES-256-GCM secret encryption, role-based permissions, and audit/notification history.
 
 ### Fixed
 - Moved secret checks in `.github/workflows/ci-deploy.yml` `deploy` job to job-level `env:` variables so step `if:` conditions do not reference the `secrets` context directly.

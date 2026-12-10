@@ -3,9 +3,9 @@ import { configCommand } from './config.js';
 import { helpCommand, historyCommand, settingsCommand, statusCommand } from './info.js';
 import { ruleCommand } from './rule.js';
 import { channelCommand, setupCommand } from './setup.js';
-import type { SlashCommandModule } from './types.js';
+import type { CommandHandler } from './types.js';
 
-export const ALL_COMMANDS: SlashCommandModule[] = [
+export const ALL_COMMAND_HANDLERS: CommandHandler[] = [
   setupCommand,
   channelCommand,
   accountCommand,
@@ -17,6 +17,6 @@ export const ALL_COMMANDS: SlashCommandModule[] = [
   helpCommand
 ];
 
-export const COMMAND_MAP = new Map<string, SlashCommandModule>(
-  ALL_COMMANDS.map((cmd) => [cmd.data.name, cmd])
+export const COMMAND_MAP = new Map<string, CommandHandler>(
+  ALL_COMMAND_HANDLERS.map((cmd) => [cmd.name, cmd])
 );

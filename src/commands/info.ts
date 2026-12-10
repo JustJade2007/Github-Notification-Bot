@@ -1,40 +1,40 @@
-import { EmbedBuilder, MessageFlags, SlashCommandBuilder } from 'discord.js';
 import { ALL_EVENT_TYPES, type EventType } from '../db/types.js';
-import type { SlashCommandModule } from './types.js';
+import { getDefaultPollInterval } from '../env.js';
+import {
+  ephemeralEmbed,
+  ephemeralText,
+  getIntegerOption,
+  getStringOption,
+  getSubcommandAndOptions,
+  type CommandHandler
+} from './types.js';
 
-export const settingsCommand: SlashCommandModule = {
-  data: new SlashCommandBuilder()
-    .setName('settings')
-    .setDescription('View current notification settings (secrets & webhook URLs are hidden)')
-    .toJSON(),
-
+export const settingsCommand: CommandHandler = {
+  name: 'settings',
   async execute(interaction, ctx) {
-    if (!interaction.guildId) {
-      await interaction.reply({
-        content: 'This command can only be used inside a Discord server.',
-        flags: MessageFlags.Ephemeral
-      });
-      return;
+    if (!interaction.guild_id) {
+      return ephemeralText('This command can only be used inside a Discord server.');
     }
 
-    const cfg = ctx.db.ensureGuildConfig(interaction.guildId, ctx.config.pollIntervalSeconds);
-    const accounts = ctx.db.listTrackedAccounts(interaction.guildId);
-    const rules = ctx.db.listRulesForGuild(interaction.guildId);
+    const guildId = interaction.guild_id;
+    const cfg = await ctx.db.ensureGuildConfig(guildId, getDefaultPollInterval(ctx.env));
+    const accounts = await ctx.db.listTrackedAccounts(guildId);
+    const rules = await ctx.db.listRulesForGuild(guildId);
     const enabledRules = rules.filter((r) => r.enabled).length;
 
     const tokenStatus = cfg.githubTokenEnc
       ? 'Configured (Server PAT)'
-      : ctx.config.githubToken
+      : ctx.env.GITHUB_TOKEN
         ? 'Host Default PAT'
         : 'Public Repos Only';
 
     const webhookStatus =
       cfg.defaultChannelId && cfg.defaultWebhookId ? 'Connected' : 'Not configured';
 
-    const embed = new EmbedBuilder()
-      .setColor(0x5865f2)
-      .setTitle('GitHub Notification Bot — Settings')
-      .addFields(
+    return ephemeralEmbed({
+      color: 0x5865f2,
+      title: 'GitHub Notification Bot — Settings',
+      fields: [
         {
           name: 'Default Channel',
           value: cfg.defaultChannelId ? `<#${cfg.defaultChannelId}>` : 'Not set',
@@ -60,60 +60,27 @@ export const settingsCommand: SlashCommandModule = {
               ? accounts.map((a) => `\`${a.githubLogin}\` (${a.accountType})`).join(', ')
               : 'None'
         }
-      )
-      .setFooter({ text: 'Webhook URLs and tokens are encrypted and never displayed.' });
-
-    await interaction.reply({ embeds: [embed], flags: MessageFlags.Ephemeral });
+      ],
+      footer: { text: 'Webhook URLs and tokens are encrypted and never displayed.' }
+    });
   }
 };
 
-export const historyCommand: SlashCommandModule = {
-  data: new SlashCommandBuilder()
-    .setName('history')
-    .setDescription('View past notifications sent or past configuration edits')
-    .addSubcommand((sub) =>
-      sub
-        .setName('notifications')
-        .setDescription('Show past GitHub notifications sent to this server')
-        .addIntegerOption((opt) =>
-          opt.setName('page').setDescription('Page number (default 1)').setMinValue(1)
-        )
-        .addStringOption((opt) =>
-          opt.setName('repo').setDescription('Filter by repository name')
-        )
-        .addStringOption((opt) =>
-          opt
-            .setName('event')
-            .setDescription('Filter by event type')
-            .addChoices(...ALL_EVENT_TYPES.map((e) => ({ name: e, value: e })))
-        )
-    )
-    .addSubcommand((sub) =>
-      sub
-        .setName('changes')
-        .setDescription('Show audit log of admin setting and rule changes')
-        .addIntegerOption((opt) =>
-          opt.setName('page').setDescription('Page number (default 1)').setMinValue(1)
-        )
-    )
-    .toJSON(),
-
+export const historyCommand: CommandHandler = {
+  name: 'history',
   async execute(interaction, ctx) {
-    if (!interaction.guildId) {
-      await interaction.reply({
-        content: 'This command can only be used inside a Discord server.',
-        flags: MessageFlags.Ephemeral
-      });
-      return;
+    if (!interaction.guild_id) {
+      return ephemeralText('This command can only be used inside a Discord server.');
     }
 
-    const sub = interaction.options.getSubcommand();
-    const page = interaction.options.getInteger('page') ?? 1;
+    const guildId = interaction.guild_id;
+    const { subcommand, options } = getSubcommandAndOptions(interaction);
+    const page = getIntegerOption(options, 'page') ?? 1;
 
-    if (sub === 'notifications') {
-      const repo = interaction.options.getString('repo')?.trim() || undefined;
-      const eventType = (interaction.options.getString('event') as EventType | null) ?? undefined;
-      const result = ctx.db.listNotificationHistory(interaction.guildId, {
+    if (subcommand === 'notifications') {
+      const repo = getStringOption(options, 'repo')?.trim() || undefined;
+      const eventType = (getStringOption(options, 'event') as EventType | null) ?? undefined;
+      const result = await ctx.db.listNotificationHistory(guildId, {
         page,
         pageSize: 8,
         repo,
@@ -121,115 +88,92 @@ export const historyCommand: SlashCommandModule = {
       });
 
       if (result.items.length === 0) {
-        await interaction.reply({
-          content: 'No notifications recorded yet matching that filter.',
-          flags: MessageFlags.Ephemeral
-        });
-        return;
+        return ephemeralText('No notifications recorded yet matching that filter.');
       }
 
-      const embed = new EmbedBuilder()
-        .setColor(0x00d4ff)
-        .setTitle('Notification History')
-        .setDescription(
-          result.items
-            .map((item) => {
-              const ts = Math.floor(Date.parse(item.sentAt) / 1000);
-              const link = item.url ? `[${item.summary}](${item.url})` : item.summary;
-              return `• <t:${ts}:R> [\`${item.eventType}\`] **${item.repoName}** — ${link} (<#${item.channelId}>)`;
-            })
-            .join('\n')
-        )
-        .setFooter({
+      return ephemeralEmbed({
+        color: 0x00d4ff,
+        title: 'Notification History',
+        description: result.items
+          .map((item) => {
+            const ts = Math.floor(Date.parse(item.sentAt) / 1000);
+            const link = item.url ? `[${item.summary}](${item.url})` : item.summary;
+            return `• <t:${ts}:R> [\`${item.eventType}\`] **${item.repoName}** — ${link} (<#${item.channelId}>)`;
+          })
+          .join('\n'),
+        footer: {
           text: `Page ${result.page} of ${result.totalPages} (${result.total} total)`
-        });
-
-      await interaction.reply({ embeds: [embed], flags: MessageFlags.Ephemeral });
-      return;
+        }
+      });
     }
 
-    if (sub === 'changes') {
-      const result = ctx.db.listAuditLogs(interaction.guildId, { page, pageSize: 8 });
+    if (subcommand === 'changes') {
+      const result = await ctx.db.listAuditLogs(guildId, { page, pageSize: 8 });
       if (result.items.length === 0) {
-        await interaction.reply({
-          content: 'No configuration changes recorded yet.',
-          flags: MessageFlags.Ephemeral
-        });
-        return;
+        return ephemeralText('No configuration changes recorded yet.');
       }
 
-      const embed = new EmbedBuilder()
-        .setColor(0x8b5cf6)
-        .setTitle('Configuration Change History')
-        .setDescription(
-          result.items
-            .map((entry) => {
-              const ts = Math.floor(Date.parse(entry.createdAt) / 1000);
-              return `• <t:${ts}:R> **${entry.userTag}** (\`${entry.action}\`): ${entry.details}`;
-            })
-            .join('\n')
-        )
-        .setFooter({
+      return ephemeralEmbed({
+        color: 0x8b5cf6,
+        title: 'Configuration Change History',
+        description: result.items
+          .map((entry) => {
+            const ts = Math.floor(Date.parse(entry.createdAt) / 1000);
+            return `• <t:${ts}:R> **${entry.userTag}** (\`${entry.action}\`): ${entry.details}`;
+          })
+          .join('\n'),
+        footer: {
           text: `Page ${result.page} of ${result.totalPages} (${result.total} total)`
-        });
-
-      await interaction.reply({ embeds: [embed], flags: MessageFlags.Ephemeral });
+        }
+      });
     }
+
+    return ephemeralText('Unknown history subcommand.');
   }
 };
 
-export const statusCommand: SlashCommandModule = {
-  data: new SlashCommandBuilder()
-    .setName('status')
-    .setDescription('Check bot uptime, last poll time, and GitHub API rate limit')
-    .toJSON(),
-
+export const statusCommand: CommandHandler = {
+  name: 'status',
   async execute(interaction, ctx) {
-    const uptimeSec = Math.floor((Date.now() - ctx.startedAt.getTime()) / 1000);
-    const hours = Math.floor(uptimeSec / 3600);
-    const mins = Math.floor((uptimeSec % 3600) / 60);
-    const secs = uptimeSec % 60;
+    const lastCycle = await ctx.db.getMeta('last_poll_cycle_at');
+    const rateRaw = await ctx.db.getMeta('github_rate_limit');
+    let rateText = 'Not yet polled';
+    if (rateRaw) {
+      try {
+        const parsed = JSON.parse(rateRaw) as { remaining: number; limit: number };
+        rateText = `${parsed.remaining} / ${parsed.limit}`;
+      } catch {
+        rateText = 'Unknown';
+      }
+    }
 
-    const rate = ctx.github.getRateLimitStatus();
-    const lastCycle = ctx.poller.getLastCycleAt();
-    const accountsCount = interaction.guildId
-      ? ctx.db.listTrackedAccounts(interaction.guildId).length
-      : ctx.db.listTrackedAccounts().length;
+    const accounts = await ctx.db.listTrackedAccounts(interaction.guild_id ?? undefined);
 
-    const embed = new EmbedBuilder()
-      .setColor(0x2ea44f)
-      .setTitle('GitHub Notification Bot — Status')
-      .addFields(
-        { name: 'Version', value: 'v0.1.0', inline: true },
-        { name: 'Uptime', value: `${hours}h ${mins}m ${secs}s`, inline: true },
-        { name: 'Tracked Accounts', value: `${accountsCount}`, inline: true },
+    return ephemeralEmbed({
+      color: 0x2ea44f,
+      title: 'GitHub Notification Bot — Status',
+      fields: [
+        { name: 'Version', value: 'v0.2.0', inline: true },
+        { name: 'Runtime', value: 'Cloudflare Workers + D1', inline: true },
+        { name: 'Tracked Accounts', value: `${accounts.length}`, inline: true },
         {
           name: 'Last Poll Cycle',
           value: lastCycle ? `<t:${Math.floor(Date.parse(lastCycle) / 1000)}:R>` : 'Pending',
           inline: true
         },
-        {
-          name: 'GitHub Rate Limit',
-          value: `${rate.remaining} / ${rate.limit}`,
-          inline: true
-        }
-      );
-
-    await interaction.reply({ embeds: [embed], flags: MessageFlags.Ephemeral });
+        { name: 'GitHub Rate Limit', value: rateText, inline: true }
+      ]
+    });
   }
 };
 
-export const helpCommand: SlashCommandModule = {
-  data: new SlashCommandBuilder()
-    .setName('help')
-    .setDescription('View available commands, event types, and message template placeholders')
-    .toJSON(),
-
-  async execute(interaction) {
-    const embed = new EmbedBuilder()
-      .setColor(0x5865f2)
-      .setTitle('GitHub Notification Bot — Help')
-      .addFields(
+export const helpCommand: CommandHandler = {
+  name: 'help',
+  async execute() {
+    return ephemeralEmbed({
+      color: 0x5865f2,
+      title: 'GitHub Notification Bot — Help',
+      fields: [
         {
           name: 'Admin Commands',
           value: [
@@ -246,7 +190,7 @@ export const helpCommand: SlashCommandModule = {
             '`/settings` — View server notification settings (tokens & webhook URLs hidden)',
             '`/rule list` — View all active & disabled rules',
             '`/history notifications | changes` — View past GitHub updates or admin edits',
-            '`/status` — Check bot uptime & GitHub API rate limit'
+            '`/status` — Check bot version, last poll cycle & GitHub API rate limit'
           ].join('\n')
         },
         {
@@ -257,8 +201,7 @@ export const helpCommand: SlashCommandModule = {
           name: 'Message Placeholders',
           value: '`{repo}`, `{account}`, `{event}`, `{branch}`, `{author}`, `{tag}`, `{roles}`, `{url}`'
         }
-      );
-
-    await interaction.reply({ embeds: [embed], flags: MessageFlags.Ephemeral });
+      ]
+    });
   }
 };

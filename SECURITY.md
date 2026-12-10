@@ -6,7 +6,8 @@ If you discover a security vulnerability in this repository, please open a priva
 
 ## Secret Handling & Data Protection
 
-- **Encryption at Rest**: Server-specific GitHub Personal Access Tokens and Discord webhook tokens are encrypted in SQLite using **AES-256-GCM** with a 12-byte random IV per secret, keyed by `ENCRYPTION_KEY`.
+- **Request Signature Verification**: All incoming Discord HTTP Interaction requests are verified using **Ed25519** (`crypto.subtle`) against `DISCORD_PUBLIC_KEY` (`X-Signature-Ed25519` and `X-Signature-Timestamp`); unsigned or tampered requests are rejected with `401`.
+- **Encryption at Rest**: Server-specific GitHub Personal Access Tokens and Discord webhook tokens are encrypted in Cloudflare D1 using **Web Crypto AES-256-GCM** with a 12-byte random IV per secret, keyed by `ENCRYPTION_KEY`.
 - **No Secret Exposure**:
   - Slash commands (`/settings`, `/rule list`, `/history`, `/status`) never display webhook URLs, webhook tokens, or GitHub PATs.
   - `/config github-token` collects tokens through a private Discord Modal and stores only the encrypted ciphertext.
@@ -16,5 +17,5 @@ If you discover a security vulnerability in this repository, please open a priva
   - Only Discord `Administrator`, `Manage Server`, or the configured Bot Admin role can modify channels, tracked accounts, or rules.
   - Only Discord `Administrator` users can assign the Bot Admin role or set/clear the server's GitHub PAT.
 - **Production Requirements**:
-  - Always set a strong 64-character hex `ENCRYPTION_KEY` in production.
-  - Never commit `.env` or `data/*.sqlite` files (both are excluded in `.gitignore`).
+  - Always set a strong 64-character hex `ENCRYPTION_KEY` via Wrangler secrets or GitHub Actions secrets.
+  - Never commit `.env`, `.dev.vars`, `.wrangler/`, or `*.sqlite` files (all excluded in `.gitignore`).

@@ -1,6 +1,3 @@
-import fs from 'node:fs';
-import path from 'node:path';
-import Database from 'better-sqlite3';
 import { redactSecrets } from '../utils/redact.js';
 import type {
   AccountType,
@@ -98,130 +95,26 @@ function safeJsonArray<T>(raw: string): T[] {
 }
 
 export class BotDatabase {
-  private readonly db: Database.Database;
-
-  constructor(databasePath: string) {
-    if (databasePath !== ':memory:') {
-      const dir = path.dirname(databasePath);
-      fs.mkdirSync(dir, { recursive: true });
-    }
-    this.db = new Database(databasePath);
-    this.db.pragma('journal_mode = WAL');
-    this.db.pragma('foreign_keys = ON');
-    this.migrate();
-  }
-
-  private migrate(): void {
-    this.db.exec(`
-      CREATE TABLE IF NOT EXISTS bot_meta (
-        key TEXT PRIMARY KEY,
-        value TEXT NOT NULL
-      );
-
-      CREATE TABLE IF NOT EXISTS guild_configs (
-        guild_id TEXT PRIMARY KEY,
-        default_channel_id TEXT,
-        default_webhook_id TEXT,
-        default_webhook_token_enc TEXT,
-        admin_role_id TEXT,
-        github_token_enc TEXT,
-        poll_interval_seconds INTEGER NOT NULL DEFAULT 120,
-        created_at TEXT NOT NULL,
-        updated_at TEXT NOT NULL
-      );
-
-      CREATE TABLE IF NOT EXISTS tracked_accounts (
-        id INTEGER PRIMARY KEY AUTOINCREMENT,
-        guild_id TEXT NOT NULL,
-        github_login TEXT NOT NULL,
-        account_type TEXT NOT NULL DEFAULT 'user',
-        last_event_id TEXT,
-        etag TEXT,
-        last_polled_at TEXT,
-        baseline_initialized INTEGER NOT NULL DEFAULT 0,
-        created_at TEXT NOT NULL,
-        UNIQUE(guild_id, github_login)
-      );
-
-      CREATE TABLE IF NOT EXISTS notification_rules (
-        id INTEGER PRIMARY KEY AUTOINCREMENT,
-        guild_id TEXT NOT NULL,
-        account_id INTEGER NOT NULL REFERENCES tracked_accounts(id) ON DELETE CASCADE,
-        name TEXT NOT NULL,
-        repo_mode TEXT NOT NULL DEFAULT 'all',
-        repo_list TEXT NOT NULL DEFAULT '[]',
-        events TEXT NOT NULL DEFAULT '[]',
-        branch_filter TEXT,
-        include_prereleases INTEGER NOT NULL DEFAULT 0,
-        role_ids TEXT NOT NULL DEFAULT '[]',
-        message_template TEXT,
-        embed_color TEXT,
-        webhook_name TEXT,
-        channel_id TEXT,
-        webhook_id TEXT,
-        webhook_token_enc TEXT,
-        enabled INTEGER NOT NULL DEFAULT 1,
-        created_at TEXT NOT NULL,
-        updated_at TEXT NOT NULL
-      );
-
-      CREATE TABLE IF NOT EXISTS seen_items (
-        guild_id TEXT NOT NULL,
-        account_id INTEGER NOT NULL,
-        item_key TEXT NOT NULL,
-        seen_at TEXT NOT NULL,
-        PRIMARY KEY (guild_id, account_id, item_key)
-      );
-
-      CREATE TABLE IF NOT EXISTS notification_history (
-        id INTEGER PRIMARY KEY AUTOINCREMENT,
-        guild_id TEXT NOT NULL,
-        rule_id INTEGER,
-        account_login TEXT NOT NULL,
-        repo_name TEXT NOT NULL,
-        event_type TEXT NOT NULL,
-        summary TEXT NOT NULL,
-        url TEXT,
-        channel_id TEXT NOT NULL,
-        sent_at TEXT NOT NULL
-      );
-
-      CREATE TABLE IF NOT EXISTS audit_logs (
-        id INTEGER PRIMARY KEY AUTOINCREMENT,
-        guild_id TEXT NOT NULL,
-        user_id TEXT NOT NULL,
-        user_tag TEXT NOT NULL,
-        action TEXT NOT NULL,
-        details TEXT NOT NULL,
-        created_at TEXT NOT NULL
-      );
-
-      CREATE INDEX IF NOT EXISTS idx_rules_guild_account ON notification_rules(guild_id, account_id);
-      CREATE INDEX IF NOT EXISTS idx_history_guild_sent ON notification_history(guild_id, sent_at DESC);
-      CREATE INDEX IF NOT EXISTS idx_audit_guild_created ON audit_logs(guild_id, created_at DESC);
-    `);
-  }
-
-  close(): void {
-    this.db.close();
-  }
+  constructor(private readonly db: D1Database) {}
 
   // --- Bot Meta ---
 
-  getMeta(key: string): string | null {
-    const row = this.db
+  async getMeta(key: string): Promise<string | null> {
+    const row = await this.db
       .prepare('SELECT value FROM bot_meta WHERE key = ?')
-      .get(key) as { value: string } | undefined;
+      .bind(key)
+      .first<{ value: string }>();
     return row?.value ?? null;
   }
 
-  setMeta(key: string, value: string): void {
-    this.db
+  async setMeta(key: string, value: string): Promise<void> {
+    await this.db
       .prepare(
         `INSERT INTO bot_meta (key, value) VALUES (?, ?)
          ON CONFLICT(key) DO UPDATE SET value = excluded.value`
       )
-      .run(key, value);
+      .bind(key, value)
+      .run();
   }
 
   // --- Guild Config ---
@@ -240,65 +133,73 @@ export class BotDatabase {
     };
   }
 
-  getGuildConfig(guildId: string): GuildConfig | null {
-    const row = this.db
+  async getGuildConfig(guildId: string): Promise<GuildConfig | null> {
+    const row = await this.db
       .prepare('SELECT * FROM guild_configs WHERE guild_id = ?')
-      .get(guildId) as GuildConfigRow | undefined;
+      .bind(guildId)
+      .first<GuildConfigRow>();
     return row ? this.mapGuildConfig(row) : null;
   }
 
-  ensureGuildConfig(guildId: string, defaultPollInterval = 120): GuildConfig {
-    const existing = this.getGuildConfig(guildId);
+  async ensureGuildConfig(guildId: string, defaultPollInterval = 120): Promise<GuildConfig> {
+    const existing = await this.getGuildConfig(guildId);
     if (existing) return existing;
     const now = nowIso();
-    this.db
+    await this.db
       .prepare(
         `INSERT INTO guild_configs (guild_id, poll_interval_seconds, created_at, updated_at)
          VALUES (?, ?, ?, ?)`
       )
-      .run(guildId, defaultPollInterval, now, now);
-    return this.getGuildConfig(guildId)!;
+      .bind(guildId, defaultPollInterval, now, now)
+      .run();
+    return (await this.getGuildConfig(guildId))!;
   }
 
-  setDefaultChannelWebhook(
+  async setDefaultChannelWebhook(
     guildId: string,
     channelId: string,
     webhookId: string,
     webhookTokenEnc: string
-  ): GuildConfig {
-    this.ensureGuildConfig(guildId);
-    this.db
+  ): Promise<GuildConfig> {
+    await this.ensureGuildConfig(guildId);
+    await this.db
       .prepare(
         `UPDATE guild_configs
          SET default_channel_id = ?, default_webhook_id = ?, default_webhook_token_enc = ?, updated_at = ?
          WHERE guild_id = ?`
       )
-      .run(channelId, webhookId, webhookTokenEnc, nowIso(), guildId);
-    return this.getGuildConfig(guildId)!;
+      .bind(channelId, webhookId, webhookTokenEnc, nowIso(), guildId)
+      .run();
+    return (await this.getGuildConfig(guildId))!;
   }
 
-  setAdminRole(guildId: string, roleId: string | null): GuildConfig {
-    this.ensureGuildConfig(guildId);
-    this.db
-      .prepare(`UPDATE guild_configs SET admin_role_id = ?, updated_at = ? WHERE guild_id = ?`)
-      .run(roleId, nowIso(), guildId);
-    return this.getGuildConfig(guildId)!;
+  async setAdminRole(guildId: string, roleId: string | null): Promise<GuildConfig> {
+    await this.ensureGuildConfig(guildId);
+    await this.db
+      .prepare('UPDATE guild_configs SET admin_role_id = ?, updated_at = ? WHERE guild_id = ?')
+      .bind(roleId, nowIso(), guildId)
+      .run();
+    return (await this.getGuildConfig(guildId))!;
   }
 
-  setGuildGithubToken(guildId: string, tokenEnc: string | null): GuildConfig {
-    this.ensureGuildConfig(guildId);
-    this.db
-      .prepare(`UPDATE guild_configs SET github_token_enc = ?, updated_at = ? WHERE guild_id = ?`)
-      .run(tokenEnc, nowIso(), guildId);
-    return this.getGuildConfig(guildId)!;
+  async setGuildGithubToken(guildId: string, tokenEnc: string | null): Promise<GuildConfig> {
+    await this.ensureGuildConfig(guildId);
+    await this.db
+      .prepare('UPDATE guild_configs SET github_token_enc = ?, updated_at = ? WHERE guild_id = ?')
+      .bind(tokenEnc, nowIso(), guildId)
+      .run();
+    return (await this.getGuildConfig(guildId))!;
   }
 
-  setPollInterval(guildId: string, seconds: number): GuildConfig {
-    this.ensureGuildConfig(guildId);
-    this.db
-      .prepare(`UPDATE guild_configs SET poll_interval_seconds = ?, updated_at = ? WHERE guild_id = ?`)
-      .run(seconds, nowIso(), guildId);
-    return this.getGuildConfig(guildId)!;
+  async setPollInterval(guildId: string, seconds: number): Promise<GuildConfig> {
+    await this.ensureGuildConfig(guildId);
+    await this.db
+      .prepare(
+        'UPDATE guild_configs SET poll_interval_seconds = ?, updated_at = ? WHERE guild_id = ?'
+      )
+      .bind(seconds, nowIso(), guildId)
+      .run();
+    return (await this.getGuildConfig(guildId))!;
   }
 
   // --- Tracked Accounts ---
@@ -317,51 +218,65 @@ export class BotDatabase {
     };
   }
 
-  addTrackedAccount(guildId: string, githubLogin: string, accountType: AccountType): TrackedAccount {
-    this.ensureGuildConfig(guildId);
+  async addTrackedAccount(
+    guildId: string,
+    githubLogin: string,
+    accountType: AccountType
+  ): Promise<TrackedAccount> {
+    await this.ensureGuildConfig(guildId);
     const now = nowIso();
-    this.db
+    await this.db
       .prepare(
         `INSERT INTO tracked_accounts (guild_id, github_login, account_type, created_at)
          VALUES (?, ?, ?, ?)`
       )
-      .run(guildId, githubLogin, accountType, now);
-    return this.getTrackedAccountByLogin(guildId, githubLogin)!;
+      .bind(guildId, githubLogin, accountType, now)
+      .run();
+    return (await this.getTrackedAccountByLogin(guildId, githubLogin))!;
   }
 
-  getTrackedAccountById(id: number): TrackedAccount | null {
-    const row = this.db
+  async getTrackedAccountById(id: number): Promise<TrackedAccount | null> {
+    const row = await this.db
       .prepare('SELECT * FROM tracked_accounts WHERE id = ?')
-      .get(id) as TrackedAccountRow | undefined;
+      .bind(id)
+      .first<TrackedAccountRow>();
     return row ? this.mapAccount(row) : null;
   }
 
-  getTrackedAccountByLogin(guildId: string, githubLogin: string): TrackedAccount | null {
-    const row = this.db
-      .prepare('SELECT * FROM tracked_accounts WHERE guild_id = ? AND LOWER(github_login) = LOWER(?)')
-      .get(guildId, githubLogin) as TrackedAccountRow | undefined;
+  async getTrackedAccountByLogin(
+    guildId: string,
+    githubLogin: string
+  ): Promise<TrackedAccount | null> {
+    const row = await this.db
+      .prepare(
+        'SELECT * FROM tracked_accounts WHERE guild_id = ? AND LOWER(github_login) = LOWER(?)'
+      )
+      .bind(guildId, githubLogin)
+      .first<TrackedAccountRow>();
     return row ? this.mapAccount(row) : null;
   }
 
-  listTrackedAccounts(guildId?: string): TrackedAccount[] {
-    const rows = guildId
-      ? (this.db
+  async listTrackedAccounts(guildId?: string): Promise<TrackedAccount[]> {
+    const result = guildId
+      ? await this.db
           .prepare('SELECT * FROM tracked_accounts WHERE guild_id = ? ORDER BY github_login ASC')
-          .all(guildId) as TrackedAccountRow[])
-      : (this.db
+          .bind(guildId)
+          .all<TrackedAccountRow>()
+      : await this.db
           .prepare('SELECT * FROM tracked_accounts ORDER BY id ASC')
-          .all() as TrackedAccountRow[]);
-    return rows.map((r) => this.mapAccount(r));
+          .all<TrackedAccountRow>();
+    return result.results.map((r) => this.mapAccount(r));
   }
 
-  removeTrackedAccount(guildId: string, githubLogin: string): boolean {
-    const info = this.db
+  async removeTrackedAccount(guildId: string, githubLogin: string): Promise<boolean> {
+    const res = await this.db
       .prepare('DELETE FROM tracked_accounts WHERE guild_id = ? AND LOWER(github_login) = LOWER(?)')
-      .run(guildId, githubLogin);
-    return info.changes > 0;
+      .bind(guildId, githubLogin)
+      .run();
+    return (res.meta.changes ?? 0) > 0;
   }
 
-  updateAccountPollState(
+  async updateAccountPollState(
     accountId: number,
     fields: {
       etag?: string | null;
@@ -369,7 +284,7 @@ export class BotDatabase {
       lastPolledAt?: string;
       baselineInitialized?: boolean;
     }
-  ): void {
+  ): Promise<void> {
     const sets: string[] = [];
     const values: unknown[] = [];
 
@@ -392,7 +307,10 @@ export class BotDatabase {
 
     if (sets.length === 0) return;
     values.push(accountId);
-    this.db.prepare(`UPDATE tracked_accounts SET ${sets.join(', ')} WHERE id = ?`).run(...values);
+    await this.db
+      .prepare(`UPDATE tracked_accounts SET ${sets.join(', ')} WHERE id = ?`)
+      .bind(...values)
+      .run();
   }
 
   // --- Notification Rules ---
@@ -422,7 +340,7 @@ export class BotDatabase {
     };
   }
 
-  createRule(input: {
+  async createRule(input: {
     guildId: string;
     accountId: number;
     name: string;
@@ -438,9 +356,9 @@ export class BotDatabase {
     channelId?: string | null;
     webhookId?: string | null;
     webhookTokenEnc?: string | null;
-  }): NotificationRule {
+  }): Promise<NotificationRule> {
     const now = nowIso();
-    const info = this.db
+    const res = await this.db
       .prepare(
         `INSERT INTO notification_rules (
           guild_id, account_id, name, repo_mode, repo_list, events,
@@ -449,7 +367,7 @@ export class BotDatabase {
           enabled, created_at, updated_at
         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?)`
       )
-      .run(
+      .bind(
         input.guildId,
         input.accountId,
         input.name,
@@ -467,36 +385,40 @@ export class BotDatabase {
         input.webhookTokenEnc ?? null,
         now,
         now
-      );
-    return this.getRuleById(Number(info.lastInsertRowid))!;
+      )
+      .run();
+    const rowId = res.meta.last_row_id;
+    return (await this.getRuleById(Number(rowId)))!;
   }
 
-  getRuleById(ruleId: number): NotificationRule | null {
-    const row = this.db
+  async getRuleById(ruleId: number): Promise<NotificationRule | null> {
+    const row = await this.db
       .prepare(
         `SELECT r.*, a.github_login AS account_login
          FROM notification_rules r
          JOIN tracked_accounts a ON a.id = r.account_id
          WHERE r.id = ?`
       )
-      .get(ruleId) as NotificationRuleRow | undefined;
+      .bind(ruleId)
+      .first<NotificationRuleRow>();
     return row ? this.mapRule(row) : null;
   }
 
-  getRuleByName(guildId: string, name: string): NotificationRule | null {
-    const row = this.db
+  async getRuleByName(guildId: string, name: string): Promise<NotificationRule | null> {
+    const row = await this.db
       .prepare(
         `SELECT r.*, a.github_login AS account_login
          FROM notification_rules r
          JOIN tracked_accounts a ON a.id = r.account_id
          WHERE r.guild_id = ? AND LOWER(r.name) = LOWER(?)`
       )
-      .get(guildId, name) as NotificationRuleRow | undefined;
+      .bind(guildId, name)
+      .first<NotificationRuleRow>();
     return row ? this.mapRule(row) : null;
   }
 
-  listRulesForGuild(guildId: string): NotificationRule[] {
-    const rows = this.db
+  async listRulesForGuild(guildId: string): Promise<NotificationRule[]> {
+    const res = await this.db
       .prepare(
         `SELECT r.*, a.github_login AS account_login
          FROM notification_rules r
@@ -504,12 +426,13 @@ export class BotDatabase {
          WHERE r.guild_id = ?
          ORDER BY r.id ASC`
       )
-      .all(guildId) as NotificationRuleRow[];
-    return rows.map((r) => this.mapRule(r));
+      .bind(guildId)
+      .all<NotificationRuleRow>();
+    return res.results.map((r) => this.mapRule(r));
   }
 
-  listRulesForAccount(accountId: number): NotificationRule[] {
-    const rows = this.db
+  async listRulesForAccount(accountId: number): Promise<NotificationRule[]> {
+    const res = await this.db
       .prepare(
         `SELECT r.*, a.github_login AS account_login
          FROM notification_rules r
@@ -517,11 +440,12 @@ export class BotDatabase {
          WHERE r.account_id = ?
          ORDER BY r.id ASC`
       )
-      .all(accountId) as NotificationRuleRow[];
-    return rows.map((r) => this.mapRule(r));
+      .bind(accountId)
+      .all<NotificationRuleRow>();
+    return res.results.map((r) => this.mapRule(r));
   }
 
-  updateRule(
+  async updateRule(
     ruleId: number,
     patch: Partial<{
       name: string;
@@ -539,7 +463,7 @@ export class BotDatabase {
       webhookTokenEnc: string | null;
       enabled: boolean;
     }>
-  ): NotificationRule | null {
+  ): Promise<NotificationRule | null> {
     const sets: string[] = [];
     const values: unknown[] = [];
 
@@ -604,44 +528,53 @@ export class BotDatabase {
     sets.push('updated_at = ?');
     values.push(nowIso(), ruleId);
 
-    this.db.prepare(`UPDATE notification_rules SET ${sets.join(', ')} WHERE id = ?`).run(...values);
+    await this.db
+      .prepare(`UPDATE notification_rules SET ${sets.join(', ')} WHERE id = ?`)
+      .bind(...values)
+      .run();
     return this.getRuleById(ruleId);
   }
 
-  deleteRule(guildId: string, ruleId: number): boolean {
-    const info = this.db
+  async deleteRule(guildId: string, ruleId: number): Promise<boolean> {
+    const res = await this.db
       .prepare('DELETE FROM notification_rules WHERE guild_id = ? AND id = ?')
-      .run(guildId, ruleId);
-    return info.changes > 0;
+      .bind(guildId, ruleId)
+      .run();
+    return (res.meta.changes ?? 0) > 0;
   }
 
   // --- Deduplication ---
 
-  isItemSeen(guildId: string, accountId: number, itemKey: string): boolean {
-    const row = this.db
-      .prepare('SELECT 1 FROM seen_items WHERE guild_id = ? AND account_id = ? AND item_key = ?')
-      .get(guildId, accountId, itemKey);
-    return row !== undefined;
+  async isItemSeen(guildId: string, accountId: number, itemKey: string): Promise<boolean> {
+    const row = await this.db
+      .prepare('SELECT 1 AS ok FROM seen_items WHERE guild_id = ? AND account_id = ? AND item_key = ?')
+      .bind(guildId, accountId, itemKey)
+      .first<{ ok: number }>();
+    return row !== null;
   }
 
-  markItemSeen(guildId: string, accountId: number, itemKey: string): void {
-    this.db
+  async markItemSeen(guildId: string, accountId: number, itemKey: string): Promise<void> {
+    await this.db
       .prepare(
         `INSERT OR IGNORE INTO seen_items (guild_id, account_id, item_key, seen_at)
          VALUES (?, ?, ?, ?)`
       )
-      .run(guildId, accountId, itemKey, nowIso());
+      .bind(guildId, accountId, itemKey, nowIso())
+      .run();
   }
 
-  pruneSeenItems(maxAgeDays = 30): number {
+  async pruneSeenItems(maxAgeDays = 30): Promise<number> {
     const cutoff = new Date(Date.now() - maxAgeDays * 86_400_000).toISOString();
-    const info = this.db.prepare('DELETE FROM seen_items WHERE seen_at < ?').run(cutoff);
-    return info.changes;
+    const res = await this.db
+      .prepare('DELETE FROM seen_items WHERE seen_at < ?')
+      .bind(cutoff)
+      .run();
+    return res.meta.changes ?? 0;
   }
 
   // --- Notification History ---
 
-  recordNotification(entry: {
+  async recordNotification(entry: {
     guildId: string;
     ruleId: number | null;
     accountLogin: string;
@@ -650,14 +583,14 @@ export class BotDatabase {
     summary: string;
     url: string | null;
     channelId: string;
-  }): void {
-    this.db
+  }): Promise<void> {
+    await this.db
       .prepare(
         `INSERT INTO notification_history (
           guild_id, rule_id, account_login, repo_name, event_type, summary, url, channel_id, sent_at
         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`
       )
-      .run(
+      .bind(
         entry.guildId,
         entry.ruleId,
         entry.accountLogin,
@@ -667,13 +600,14 @@ export class BotDatabase {
         entry.url,
         entry.channelId,
         nowIso()
-      );
+      )
+      .run();
   }
 
-  listNotificationHistory(
+  async listNotificationHistory(
     guildId: string,
     options: { page?: number; pageSize?: number; repo?: string; eventType?: EventType } = {}
-  ): PaginatedResult<NotificationHistoryEntry> {
+  ): Promise<PaginatedResult<NotificationHistoryEntry>> {
     const page = Math.max(1, options.page ?? 1);
     const pageSize = Math.min(25, Math.max(1, options.pageSize ?? 8));
     const where: string[] = ['guild_id = ?'];
@@ -689,25 +623,28 @@ export class BotDatabase {
     }
 
     const whereSql = where.join(' AND ');
-    const countRow = this.db
+    const countRow = await this.db
       .prepare(`SELECT COUNT(*) AS cnt FROM notification_history WHERE ${whereSql}`)
-      .get(...params) as { cnt: number };
+      .bind(...params)
+      .first<{ cnt: number }>();
 
-    const total = countRow.cnt;
+    const total = countRow?.cnt ?? 0;
     const totalPages = Math.max(1, Math.ceil(total / pageSize));
-    const offset = (Math.min(page, totalPages) - 1) * pageSize;
+    const clampedPage = Math.min(page, totalPages);
+    const offset = (clampedPage - 1) * pageSize;
 
-    const rows = this.db
+    const rows = await this.db
       .prepare(
         `SELECT * FROM notification_history
          WHERE ${whereSql}
          ORDER BY id DESC
          LIMIT ? OFFSET ?`
       )
-      .all(...params, pageSize, offset) as NotificationHistoryRow[];
+      .bind(...params, pageSize, offset)
+      .all<NotificationHistoryRow>();
 
     return {
-      items: rows.map((r) => ({
+      items: rows.results.map((r) => ({
         id: r.id,
         guildId: r.guild_id,
         ruleId: r.rule_id,
@@ -720,7 +657,7 @@ export class BotDatabase {
         sentAt: r.sent_at
       })),
       total,
-      page: Math.min(page, totalPages),
+      page: clampedPage,
       pageSize,
       totalPages
     };
@@ -728,54 +665,58 @@ export class BotDatabase {
 
   // --- Audit Logs ---
 
-  recordAuditLog(entry: {
+  async recordAuditLog(entry: {
     guildId: string;
     userId: string;
     userTag: string;
     action: string;
     details: string;
-  }): void {
-    this.db
+  }): Promise<void> {
+    await this.db
       .prepare(
         `INSERT INTO audit_logs (guild_id, user_id, user_tag, action, details, created_at)
          VALUES (?, ?, ?, ?, ?, ?)`
       )
-      .run(
+      .bind(
         entry.guildId,
         entry.userId,
         entry.userTag,
         entry.action,
         redactSecrets(entry.details),
         nowIso()
-      );
+      )
+      .run();
   }
 
-  listAuditLogs(
+  async listAuditLogs(
     guildId: string,
     options: { page?: number; pageSize?: number } = {}
-  ): PaginatedResult<AuditLogEntry> {
+  ): Promise<PaginatedResult<AuditLogEntry>> {
     const page = Math.max(1, options.page ?? 1);
     const pageSize = Math.min(25, Math.max(1, options.pageSize ?? 8));
 
-    const countRow = this.db
+    const countRow = await this.db
       .prepare('SELECT COUNT(*) AS cnt FROM audit_logs WHERE guild_id = ?')
-      .get(guildId) as { cnt: number };
+      .bind(guildId)
+      .first<{ cnt: number }>();
 
-    const total = countRow.cnt;
+    const total = countRow?.cnt ?? 0;
     const totalPages = Math.max(1, Math.ceil(total / pageSize));
-    const offset = (Math.min(page, totalPages) - 1) * pageSize;
+    const clampedPage = Math.min(page, totalPages);
+    const offset = (clampedPage - 1) * pageSize;
 
-    const rows = this.db
+    const rows = await this.db
       .prepare(
         `SELECT * FROM audit_logs
          WHERE guild_id = ?
          ORDER BY id DESC
          LIMIT ? OFFSET ?`
       )
-      .all(guildId, pageSize, offset) as AuditLogRow[];
+      .bind(guildId, pageSize, offset)
+      .all<AuditLogRow>();
 
     return {
-      items: rows.map((r) => ({
+      items: rows.results.map((r) => ({
         id: r.id,
         guildId: r.guild_id,
         userId: r.user_id,
@@ -785,7 +726,7 @@ export class BotDatabase {
         createdAt: r.created_at
       })),
       total,
-      page: Math.min(page, totalPages),
+      page: clampedPage,
       pageSize,
       totalPages
     };

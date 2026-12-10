@@ -1,25 +1,39 @@
-import { REST, Routes } from 'discord.js';
-import { ALL_COMMANDS } from '../commands/registry.js';
-import { loadConfig } from '../config.js';
+import 'dotenv/config';
+import fs from 'node:fs';
+import path from 'node:path';
+import { COMMAND_DEFINITIONS } from '../commands/definitions.js';
+import { registerGlobalCommands, updateBotAvatar } from '../discord/api.js';
 import { logger } from '../utils/logger.js';
 
-export async function registerSlashCommands(
-  discordToken: string,
-  clientId: string
-): Promise<void> {
-  const rest = new REST({ version: '10' }).setToken(discordToken);
-  const body = ALL_COMMANDS.map((cmd) => cmd.data);
+async function main(): Promise<void> {
+  const discordToken = process.env.DISCORD_TOKEN?.trim();
+  const clientId = process.env.DISCORD_CLIENT_ID?.trim();
+  const syncAvatar = process.env.SYNC_BOT_AVATAR !== 'false';
 
-  logger.info(`Registering ${body.length} global slash commands...`);
-  await rest.put(Routes.applicationCommands(clientId), { body });
+  if (!discordToken || !clientId) {
+    throw new Error('DISCORD_TOKEN and DISCORD_CLIENT_ID environment variables are required.');
+  }
+
+  logger.info(`Registering ${COMMAND_DEFINITIONS.length} global slash commands...`);
+  await registerGlobalCommands(discordToken, clientId, COMMAND_DEFINITIONS);
   logger.info('Successfully registered global slash commands.');
+
+  if (syncAvatar) {
+    const iconPath = path.resolve(process.cwd(), 'assets', 'bot-icon.png');
+    if (fs.existsSync(iconPath)) {
+      const buf = fs.readFileSync(iconPath);
+      const dataUri = `data:image/png;base64,${buf.toString('base64')}`;
+      try {
+        await updateBotAvatar(discordToken, dataUri);
+        logger.info('Synced assets/bot-icon.png to Discord bot avatar.');
+      } catch (error) {
+        logger.warn('Could not sync bot avatar (may be rate-limited):', error);
+      }
+    }
+  }
 }
 
-// Run directly when invoked as a script: npm run register-commands
-if (import.meta.url === `file://${process.argv[1]}` || process.argv[1]?.endsWith('registerCommands.ts')) {
-  const config = loadConfig();
-  registerSlashCommands(config.discordToken, config.discordClientId).catch((error) => {
-    logger.error('Failed to register slash commands:', error);
-    process.exit(1);
-  });
-}
+main().catch((error) => {
+  logger.error('Failed to register commands:', error);
+  process.exit(1);
+});

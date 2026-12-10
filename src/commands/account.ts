@@ -1,151 +1,143 @@
-import { EmbedBuilder, GuildMember, MessageFlags, SlashCommandBuilder } from 'discord.js';
+import { editInteractionResponse } from '../discord/api.js';
 import { isBotAdmin } from '../discord/permissions.js';
+import { getDefaultPollInterval, getEncryptionKey } from '../env.js';
 import { decryptSecret } from '../utils/crypto.js';
-import type { SlashCommandModule } from './types.js';
+import { logger } from '../utils/logger.js';
+import {
+  autocompleteResult,
+  deferredEphemeral,
+  ephemeralEmbed,
+  ephemeralText,
+  getActorIdentity,
+  getFocusedOption,
+  getStringOption,
+  getSubcommandAndOptions,
+  type CommandHandler
+} from './types.js';
 
-export const accountCommand: SlashCommandModule = {
-  data: new SlashCommandBuilder()
-    .setName('account')
-    .setDescription('Manage tracked GitHub accounts for this server')
-    .addSubcommand((sub) =>
-      sub
-        .setName('add')
-        .setDescription('Add a GitHub user or organization to track')
-        .addStringOption((opt) =>
-          opt.setName('login').setDescription('GitHub username or org name').setRequired(true)
-        )
-    )
-    .addSubcommand((sub) =>
-      sub
-        .setName('remove')
-        .setDescription('Stop tracking a GitHub account and delete its rules')
-        .addStringOption((opt) =>
-          opt
-            .setName('login')
-            .setDescription('GitHub username or org name')
-            .setRequired(true)
-            .setAutocomplete(true)
-        )
-    )
-    .addSubcommand((sub) =>
-      sub.setName('list').setDescription('List all tracked GitHub accounts in this server')
-    )
-    .toJSON(),
-
+export const accountCommand: CommandHandler = {
+  name: 'account',
   async autocomplete(interaction, ctx) {
-    if (!interaction.guildId) return;
-    const focused = interaction.options.getFocused().toLowerCase();
-    const accounts = ctx.db.listTrackedAccounts(interaction.guildId);
+    if (!interaction.guild_id) return autocompleteResult([]);
+    const { options } = getSubcommandAndOptions(interaction);
+    const focused = getFocusedOption(options);
+    const query = (focused?.value ?? '').toLowerCase();
+
+    const accounts = await ctx.db.listTrackedAccounts(interaction.guild_id);
     const choices = accounts
-      .filter((a) => a.githubLogin.toLowerCase().includes(focused))
+      .filter((a) => a.githubLogin.toLowerCase().includes(query))
       .slice(0, 25)
       .map((a) => ({ name: `${a.githubLogin} (${a.accountType})`, value: a.githubLogin }));
-    await interaction.respond(choices);
+    return autocompleteResult(choices);
   },
 
   async execute(interaction, ctx) {
-    if (!interaction.guildId) {
-      await interaction.reply({
-        content: 'This command can only be used inside a Discord server.',
-        flags: MessageFlags.Ephemeral
-      });
-      return;
+    if (!interaction.guild_id) {
+      return ephemeralText('This command can only be used inside a Discord server.');
     }
 
-    const guildConfig = ctx.db.ensureGuildConfig(
-      interaction.guildId,
-      ctx.config.pollIntervalSeconds
-    );
-    const sub = interaction.options.getSubcommand();
+    const guildId = interaction.guild_id;
+    const guildConfig = await ctx.db.ensureGuildConfig(guildId, getDefaultPollInterval(ctx.env));
+    const { subcommand, options } = getSubcommandAndOptions(interaction);
 
-    if (sub === 'list') {
-      const accounts = ctx.db.listTrackedAccounts(interaction.guildId);
+    if (subcommand === 'list') {
+      const accounts = await ctx.db.listTrackedAccounts(guildId);
       if (accounts.length === 0) {
-        await interaction.reply({
-          content: 'No GitHub accounts are tracked yet. An admin can add one with `/account add`.',
-          flags: MessageFlags.Ephemeral
-        });
-        return;
-      }
-
-      const embed = new EmbedBuilder()
-        .setColor(0x5865f2)
-        .setTitle('Tracked GitHub Accounts')
-        .setDescription(
-          accounts
-            .map(
-              (a) =>
-                `• **${a.githubLogin}** (${a.accountType}) — ${a.baselineInitialized ? 'Synced' : 'Pending initial sync'}`
-            )
-            .join('\n')
+        return ephemeralText(
+          'No GitHub accounts are tracked yet. An admin can add one with `/account add`.'
         );
-
-      await interaction.reply({ embeds: [embed], flags: MessageFlags.Ephemeral });
-      return;
-    }
-
-    const member = interaction.member as GuildMember | null;
-    if (!isBotAdmin(member, guildConfig)) {
-      await interaction.reply({
-        content: 'You need Administrator, Manage Server, or the Bot Admin role to manage accounts.',
-        flags: MessageFlags.Ephemeral
-      });
-      return;
-    }
-
-    await interaction.deferReply({ flags: MessageFlags.Ephemeral });
-    const login = interaction.options.getString('login', true).trim();
-
-    if (sub === 'add') {
-      const existing = ctx.db.getTrackedAccountByLogin(interaction.guildId, login);
-      if (existing) {
-        await interaction.editReply({
-          content: `GitHub account \`${existing.githubLogin}\` is already being tracked.`
-        });
-        return;
       }
 
-      const token = guildConfig.githubTokenEnc
-        ? decryptSecret(guildConfig.githubTokenEnc, ctx.config.encryptionKey)
-        : ctx.config.githubToken;
-
-      const validated = await ctx.github.validateAccount(login, token);
-      ctx.db.addTrackedAccount(interaction.guildId, validated.login, validated.accountType);
-
-      ctx.db.recordAuditLog({
-        guildId: interaction.guildId,
-        userId: interaction.user.id,
-        userTag: interaction.user.tag,
-        action: 'ACCOUNT_ADDED',
-        details: `Added GitHub ${validated.accountType} "${validated.login}"`
-      });
-
-      await interaction.editReply({
-        content: `Added GitHub ${validated.accountType} **${validated.login}**. Next: create a notification rule with \`/rule create\`.`
-      });
-      return;
-    }
-
-    if (sub === 'remove') {
-      const removed = ctx.db.removeTrackedAccount(interaction.guildId, login);
-      if (!removed) {
-        await interaction.editReply({
-          content: `GitHub account \`${login}\` is not currently tracked.`
-        });
-        return;
-      }
-
-      ctx.db.recordAuditLog({
-        guildId: interaction.guildId,
-        userId: interaction.user.id,
-        userTag: interaction.user.tag,
-        action: 'ACCOUNT_REMOVED',
-        details: `Removed GitHub account "${login}" and its associated rules`
-      });
-
-      await interaction.editReply({
-        content: `Removed GitHub account **${login}** and its associated rules.`
+      return ephemeralEmbed({
+        color: 0x5865f2,
+        title: 'Tracked GitHub Accounts',
+        description: accounts
+          .map(
+            (a) =>
+              `• **${a.githubLogin}** (${a.accountType}) — ${a.baselineInitialized ? 'Synced' : 'Pending initial sync'}`
+          )
+          .join('\n')
       });
     }
+
+    if (!isBotAdmin(interaction.member, guildConfig)) {
+      return ephemeralText(
+        'You need Administrator, Manage Server, or the Bot Admin role to manage accounts.'
+      );
+    }
+
+    const login = getStringOption(options, 'login')?.trim();
+    if (!login) {
+      return ephemeralText('Please provide a GitHub `login`.');
+    }
+
+    ctx.executionCtx.waitUntil(
+      (async () => {
+        try {
+          if (subcommand === 'add') {
+            const existing = await ctx.db.getTrackedAccountByLogin(guildId, login);
+            if (existing) {
+              await editInteractionResponse(ctx.env.DISCORD_CLIENT_ID, interaction.token, {
+                content: `GitHub account \`${existing.githubLogin}\` is already being tracked.`
+              });
+              return;
+            }
+
+            const encryptionKey = await getEncryptionKey(ctx.env);
+            const token = guildConfig.githubTokenEnc
+              ? await decryptSecret(guildConfig.githubTokenEnc, encryptionKey)
+              : ctx.env.GITHUB_TOKEN?.trim() || undefined;
+
+            const validated = await ctx.github.validateAccount(login, token);
+            await ctx.db.addTrackedAccount(guildId, validated.login, validated.accountType);
+
+            const actor = getActorIdentity(interaction);
+            await ctx.db.recordAuditLog({
+              guildId,
+              userId: actor.userId,
+              userTag: actor.userTag,
+              action: 'ACCOUNT_ADDED',
+              details: `Added GitHub ${validated.accountType} "${validated.login}"`
+            });
+
+            await editInteractionResponse(ctx.env.DISCORD_CLIENT_ID, interaction.token, {
+              content: `Added GitHub ${validated.accountType} **${validated.login}**. Next: create a notification rule with \`/rule create\`.`
+            });
+            return;
+          }
+
+          if (subcommand === 'remove') {
+            const removed = await ctx.db.removeTrackedAccount(guildId, login);
+            if (!removed) {
+              await editInteractionResponse(ctx.env.DISCORD_CLIENT_ID, interaction.token, {
+                content: `GitHub account \`${login}\` is not currently tracked.`
+              });
+              return;
+            }
+
+            const actor = getActorIdentity(interaction);
+            await ctx.db.recordAuditLog({
+              guildId,
+              userId: actor.userId,
+              userTag: actor.userTag,
+              action: 'ACCOUNT_REMOVED',
+              details: `Removed GitHub account "${login}" and its associated rules`
+            });
+
+            await editInteractionResponse(ctx.env.DISCORD_CLIENT_ID, interaction.token, {
+              content: `Removed GitHub account **${login}** and its associated rules.`
+            });
+          }
+        } catch (error) {
+          const msg = error instanceof Error ? error.message : 'Unexpected error.';
+          logger.error('Account command failed:', error);
+          await editInteractionResponse(ctx.env.DISCORD_CLIENT_ID, interaction.token, {
+            content: `Error: ${msg}`
+          });
+        }
+      })()
+    );
+
+    return deferredEphemeral();
   }
 };

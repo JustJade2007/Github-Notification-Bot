@@ -1,30 +1,108 @@
+import fs from 'node:fs';
+import path from 'node:path';
+import Database from 'better-sqlite3';
 import { afterEach, describe, expect, it } from 'vitest';
 import { BotDatabase } from '../src/db/database.js';
 
-describe('BotDatabase', () => {
-  const dbs: BotDatabase[] = [];
+function createMockD1(sqlite: Database.Database): D1Database {
+  const migrationSql = fs.readFileSync(
+    path.resolve(process.cwd(), 'migrations', '0001_init.sql'),
+    'utf8'
+  );
+  sqlite.pragma('foreign_keys = ON');
+  sqlite.exec(migrationSql);
+
+  const makeStatement = (sql: string, params: unknown[] = []): D1PreparedStatement => {
+    const stmt = sqlite.prepare(sql);
+    return {
+      bind(...values: unknown[]) {
+        return makeStatement(sql, values);
+      },
+      async first<T = unknown>(colName?: string): Promise<T | null> {
+        const row = stmt.get(...params) as Record<string, unknown> | undefined;
+        if (!row) return null;
+        if (colName) return (row[colName] as T) ?? null;
+        return row as T;
+      },
+      async all<T = unknown>(): Promise<D1Result<T>> {
+        const results = stmt.all(...params) as T[];
+        return {
+          results,
+          success: true,
+          meta: {
+            duration: 0,
+            size_after: 0,
+            rows_read: results.length,
+            rows_written: 0,
+            last_row_id: 0,
+            changed_db: false,
+            changes: 0
+          }
+        };
+      },
+      async run<T = unknown>(): Promise<D1Result<T>> {
+        const info = stmt.run(...params);
+        return {
+          results: [] as T[],
+          success: true,
+          meta: {
+            duration: 0,
+            size_after: 0,
+            rows_read: 0,
+            rows_written: info.changes,
+            last_row_id: Number(info.lastInsertRowid),
+            changed_db: info.changes > 0,
+            changes: info.changes
+          }
+        };
+      },
+      async raw<T = unknown[]>(): Promise<T[]> {
+        return stmt.raw().all(...params) as T[];
+      }
+    } as D1PreparedStatement;
+  };
+
+  return {
+    prepare(sql: string) {
+      return makeStatement(sql);
+    },
+    async batch() {
+      return [];
+    },
+    async exec(sql: string) {
+      sqlite.exec(sql);
+      return { count: 0, duration: 0 };
+    },
+    async dump() {
+      return new ArrayBuffer(0);
+    }
+  } as unknown as D1Database;
+}
+
+describe('BotDatabase (D1)', () => {
+  const sqlites: Database.Database[] = [];
 
   function createDb(): BotDatabase {
-    const db = new BotDatabase(':memory:');
-    dbs.push(db);
-    return db;
+    const sqlite = new Database(':memory:');
+    sqlites.push(sqlite);
+    return new BotDatabase(createMockD1(sqlite));
   }
 
   afterEach(() => {
-    while (dbs.length > 0) {
-      dbs.pop()?.close();
+    while (sqlites.length > 0) {
+      sqlites.pop()?.close();
     }
   });
 
-  it('manages guild config, accounts, rules, and deduplication', () => {
+  it('manages guild config, accounts, rules, and deduplication', async () => {
     const db = createDb();
-    const cfg = db.ensureGuildConfig('guild-1', 120);
+    const cfg = await db.ensureGuildConfig('guild-1', 120);
     expect(cfg.pollIntervalSeconds).toBe(120);
 
-    const account = db.addTrackedAccount('guild-1', 'octocat', 'user');
+    const account = await db.addTrackedAccount('guild-1', 'octocat', 'user');
     expect(account.baselineInitialized).toBe(false);
 
-    const rule = db.createRule({
+    const rule = await db.createRule({
       guildId: 'guild-1',
       accountId: account.id,
       name: 'all-commits',
@@ -35,40 +113,40 @@ describe('BotDatabase', () => {
     });
     expect(rule.enabled).toBe(true);
 
-    expect(db.isItemSeen('guild-1', account.id, 'event:1')).toBe(false);
-    db.markItemSeen('guild-1', account.id, 'event:1');
-    expect(db.isItemSeen('guild-1', account.id, 'event:1')).toBe(true);
+    expect(await db.isItemSeen('guild-1', account.id, 'event:1')).toBe(false);
+    await db.markItemSeen('guild-1', account.id, 'event:1');
+    expect(await db.isItemSeen('guild-1', account.id, 'event:1')).toBe(true);
   });
 
-  it('redacts secrets when recording audit logs and paginates history', () => {
+  it('redacts secrets when recording audit logs and paginates history', async () => {
     const db = createDb();
-    db.ensureGuildConfig('guild-1');
+    await db.ensureGuildConfig('guild-1');
 
-    db.recordAuditLog({
+    await db.recordAuditLog({
       guildId: 'guild-1',
       userId: 'user-1',
-      userTag: 'admin#0001',
+      userTag: 'admin',
       action: 'TEST',
       details: 'Attempted https://discord.com/api/webhooks/123456/secretTokenHere'
     });
 
-    const logs = db.listAuditLogs('guild-1');
+    const logs = await db.listAuditLogs('guild-1');
     expect(logs.items).toHaveLength(1);
     expect(logs.items[0]?.details).toContain('[REDACTED_WEBHOOK_URL]');
     expect(logs.items[0]?.details).not.toContain('secretTokenHere');
 
-    db.recordNotification({
+    await db.recordNotification({
       guildId: 'guild-1',
       ruleId: null,
       accountLogin: 'octocat',
       repoName: 'octocat/hello',
       eventType: 'releases',
-      summary: 'Released v0.1.0',
-      url: 'https://github.com/octocat/hello/releases/tag/v0.1.0',
+      summary: 'Released v0.2.0',
+      url: 'https://github.com/octocat/hello/releases/tag/v0.2.0',
       channelId: 'chan-1'
     });
 
-    const history = db.listNotificationHistory('guild-1', { eventType: 'releases' });
+    const history = await db.listNotificationHistory('guild-1', { eventType: 'releases' });
     expect(history.total).toBe(1);
     expect(history.items[0]?.repoName).toBe('octocat/hello');
   });

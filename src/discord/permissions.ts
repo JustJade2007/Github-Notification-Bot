@@ -1,14 +1,29 @@
-import { PermissionsBitField, type GuildMember } from 'discord.js';
 import type { GuildConfig } from '../db/types.js';
+import type { APIGuildMember } from './types.js';
+
+const ADMINISTRATOR_FLAG = 1n << 3n;
+const MANAGE_GUILD_FLAG = 1n << 5n;
+
+function hasPermissionBit(member: APIGuildMember | undefined, flag: bigint): boolean {
+  if (!member?.permissions) return false;
+  try {
+    return (BigInt(member.permissions) & flag) === flag;
+  } catch {
+    return false;
+  }
+}
 
 /**
- * Returns true if the member has Administrator, ManageGuild, or the configured Bot Admin role.
+ * Returns true if the member has Administrator, Manage Server, or the configured Bot Admin role.
  */
-export function isBotAdmin(member: GuildMember | null, guildConfig: GuildConfig | null): boolean {
+export function isBotAdmin(
+  member: APIGuildMember | undefined,
+  guildConfig: GuildConfig | null
+): boolean {
   if (!member) return false;
-  if (member.permissions.has(PermissionsBitField.Flags.Administrator)) return true;
-  if (member.permissions.has(PermissionsBitField.Flags.ManageGuild)) return true;
-  if (guildConfig?.adminRoleId && member.roles.cache.has(guildConfig.adminRoleId)) {
+  if (hasPermissionBit(member, ADMINISTRATOR_FLAG)) return true;
+  if (hasPermissionBit(member, MANAGE_GUILD_FLAG)) return true;
+  if (guildConfig?.adminRoleId && member.roles.includes(guildConfig.adminRoleId)) {
     return true;
   }
   return false;
@@ -17,7 +32,6 @@ export function isBotAdmin(member: GuildMember | null, guildConfig: GuildConfig 
 /**
  * Returns true only if the member has Discord Administrator permission.
  */
-export function isStrictAdmin(member: GuildMember | null): boolean {
-  if (!member) return false;
-  return member.permissions.has(PermissionsBitField.Flags.Administrator);
+export function isStrictAdmin(member: APIGuildMember | undefined): boolean {
+  return hasPermissionBit(member, ADMINISTRATOR_FLAG);
 }

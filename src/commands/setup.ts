@@ -1,14 +1,21 @@
 import {
-  ChannelType,
-  EmbedBuilder,
-  GuildMember,
-  MessageFlags,
-  SlashCommandBuilder
-} from 'discord.js';
+  editInteractionResponse,
+  ensureChannelWebhook,
+  sendWebhookNotification
+} from '../discord/api.js';
 import { isBotAdmin } from '../discord/permissions.js';
-import { ensureChannelWebhook, sendWebhookNotification } from '../discord/webhooks.js';
+import { getDefaultPollInterval, getEncryptionKey } from '../env.js';
 import { decryptSecret } from '../utils/crypto.js';
-import type { SlashCommandModule } from './types.js';
+import { logger } from '../utils/logger.js';
+import {
+  deferredEphemeral,
+  ephemeralText,
+  getActorIdentity,
+  getIntegerOption,
+  getStringOption,
+  getSubcommandAndOptions,
+  type CommandHandler
+} from './types.js';
 
 function resolveChannelId(
   pickedChannelId: string | null,
@@ -21,260 +28,232 @@ function resolveChannelId(
   return null;
 }
 
-export const setupCommand: SlashCommandModule = {
-  data: new SlashCommandBuilder()
-    .setName('setup')
-    .setDescription('Quickly configure default notification channel and first GitHub account')
-    .addChannelOption((opt) =>
-      opt
-        .setName('channel')
-        .setDescription('Text channel to send notifications to')
-        .addChannelTypes(ChannelType.GuildText)
-    )
-    .addStringOption((opt) =>
-      opt
-        .setName('channel_id')
-        .setDescription('Raw Discord channel ID (alternative to channel picker)')
-    )
-    .addStringOption((opt) =>
-      opt
-        .setName('github_account')
-        .setDescription('GitHub username or organization to track')
-    )
-    .addIntegerOption((opt) =>
-      opt
-        .setName('poll_interval')
-        .setDescription('Polling interval in seconds (60-3600)')
-        .setMinValue(60)
-        .setMaxValue(3600)
-    )
-    .toJSON(),
-
+export const setupCommand: CommandHandler = {
+  name: 'setup',
   async execute(interaction, ctx) {
-    if (!interaction.guildId) {
-      await interaction.reply({
-        content: 'This command can only be used inside a Discord server.',
-        flags: MessageFlags.Ephemeral
-      });
-      return;
+    if (!interaction.guild_id) {
+      return ephemeralText('This command can only be used inside a Discord server.');
     }
 
-    const guildConfig = ctx.db.ensureGuildConfig(
-      interaction.guildId,
-      ctx.config.pollIntervalSeconds
-    );
-    const member = interaction.member as GuildMember | null;
-    if (!isBotAdmin(member, guildConfig)) {
-      await interaction.reply({
-        content: 'You need Administrator, Manage Server, or the Bot Admin role to run `/setup`.',
-        flags: MessageFlags.Ephemeral
-      });
-      return;
+    const guildId = interaction.guild_id;
+    const guildConfig = await ctx.db.ensureGuildConfig(guildId, getDefaultPollInterval(ctx.env));
+    if (!isBotAdmin(interaction.member, guildConfig)) {
+      return ephemeralText(
+        'You need Administrator, Manage Server, or the Bot Admin role to run `/setup`.'
+      );
     }
 
-    const picked = interaction.options.getChannel('channel');
-    const rawId = interaction.options.getString('channel_id');
-    const channelId = resolveChannelId(picked?.id ?? null, rawId);
-    const githubLogin = interaction.options.getString('github_account')?.trim();
-    const pollInterval = interaction.options.getInteger('poll_interval');
+    const { options } = getSubcommandAndOptions(interaction);
+    const picked = getStringOption(options, 'channel');
+    const rawId = getStringOption(options, 'channel_id');
+    const channelId = resolveChannelId(picked, rawId);
+    const githubLogin = getStringOption(options, 'github_account')?.trim();
+    const pollInterval = getIntegerOption(options, 'poll_interval');
 
     if (!channelId && !githubLogin && !pollInterval) {
-      await interaction.reply({
-        content: 'Provide at least a `channel` (or `channel_id`), `github_account`, or `poll_interval`.',
-        flags: MessageFlags.Ephemeral
-      });
-      return;
-    }
-
-    await interaction.deferReply({ flags: MessageFlags.Ephemeral });
-
-    const summaryLines: string[] = [];
-
-    if (channelId) {
-      const ensured = await ensureChannelWebhook(
-        ctx.client,
-        interaction.guildId,
-        channelId,
-        ctx.config.encryptionKey,
-        guildConfig.defaultWebhookId,
-        guildConfig.defaultWebhookTokenEnc
+      return ephemeralText(
+        'Provide at least a `channel` (or `channel_id`), `github_account`, or `poll_interval`.'
       );
-      ctx.db.setDefaultChannelWebhook(
-        interaction.guildId,
-        channelId,
-        ensured.webhookId,
-        ensured.webhookTokenEnc
-      );
-      summaryLines.push(`• Default channel set to <#${channelId}> (webhook auto-configured).`);
     }
 
-    if (pollInterval) {
-      ctx.db.setPollInterval(interaction.guildId, pollInterval);
-      summaryLines.push(`• Poll interval set to **${pollInterval}s**.`);
-    }
+    ctx.executionCtx.waitUntil(
+      (async () => {
+        try {
+          const encryptionKey = await getEncryptionKey(ctx.env);
+          const summaryLines: string[] = [];
 
-    if (githubLogin) {
-      const existing = ctx.db.getTrackedAccountByLogin(interaction.guildId, githubLogin);
-      if (existing) {
-        summaryLines.push(`• GitHub account \`${existing.githubLogin}\` is already tracked.`);
-      } else {
-        const token = guildConfig.githubTokenEnc
-          ? decryptSecret(guildConfig.githubTokenEnc, ctx.config.encryptionKey)
-          : ctx.config.githubToken;
-        const validated = await ctx.github.validateAccount(githubLogin, token);
-        ctx.db.addTrackedAccount(interaction.guildId, validated.login, validated.accountType);
-        summaryLines.push(
-          `• Added GitHub ${validated.accountType} \`${validated.login}\` (baseline will sync silently on next poll).`
-        );
-      }
-    }
+          if (channelId) {
+            const ensured = await ensureChannelWebhook(
+              ctx.env.DISCORD_TOKEN,
+              ctx.env.DISCORD_CLIENT_ID,
+              guildId,
+              channelId,
+              encryptionKey,
+              guildConfig.defaultWebhookId,
+              guildConfig.defaultWebhookTokenEnc
+            );
+            await ctx.db.setDefaultChannelWebhook(
+              guildId,
+              channelId,
+              ensured.webhookId,
+              ensured.webhookTokenEnc
+            );
+            summaryLines.push(
+              `• Default channel set to <#${channelId}> (webhook auto-configured).`
+            );
+          }
 
-    ctx.db.recordAuditLog({
-      guildId: interaction.guildId,
-      userId: interaction.user.id,
-      userTag: interaction.user.tag,
-      action: 'SETUP_UPDATED',
-      details: summaryLines.join(' ')
-    });
+          if (pollInterval) {
+            await ctx.db.setPollInterval(guildId, pollInterval);
+            summaryLines.push(`• Poll interval set to **${pollInterval}s**.`);
+          }
 
-    await interaction.editReply({
-      content: `**Setup Updated**\n${summaryLines.join('\n')}\n\nNext: use \`/rule create\` to choose which events, repos, and role pings to send.`
-    });
+          if (githubLogin) {
+            const existing = await ctx.db.getTrackedAccountByLogin(guildId, githubLogin);
+            if (existing) {
+              summaryLines.push(
+                `• GitHub account \`${existing.githubLogin}\` is already tracked.`
+              );
+            } else {
+              const token = guildConfig.githubTokenEnc
+                ? await decryptSecret(guildConfig.githubTokenEnc, encryptionKey)
+                : ctx.env.GITHUB_TOKEN?.trim() || undefined;
+              const validated = await ctx.github.validateAccount(githubLogin, token);
+              await ctx.db.addTrackedAccount(guildId, validated.login, validated.accountType);
+              summaryLines.push(
+                `• Added GitHub ${validated.accountType} \`${validated.login}\` (baseline will sync silently on next poll).`
+              );
+            }
+          }
+
+          const actor = getActorIdentity(interaction);
+          await ctx.db.recordAuditLog({
+            guildId,
+            userId: actor.userId,
+            userTag: actor.userTag,
+            action: 'SETUP_UPDATED',
+            details: summaryLines.join(' ')
+          });
+
+          await editInteractionResponse(ctx.env.DISCORD_CLIENT_ID, interaction.token, {
+            content: `**Setup Updated**\n${summaryLines.join('\n')}\n\nNext: use \`/rule create\` to choose which events, repos, and role pings to send.`
+          });
+        } catch (error) {
+          const msg = error instanceof Error ? error.message : 'Unexpected error during setup.';
+          logger.error('Setup command failed:', error);
+          await editInteractionResponse(ctx.env.DISCORD_CLIENT_ID, interaction.token, {
+            content: `Error: ${msg}`
+          });
+        }
+      })()
+    );
+
+    return deferredEphemeral();
   }
 };
 
-export const channelCommand: SlashCommandModule = {
-  data: new SlashCommandBuilder()
-    .setName('channel')
-    .setDescription('Manage the default notification channel and webhook')
-    .addSubcommand((sub) =>
-      sub
-        .setName('set')
-        .setDescription('Set the default notification channel (auto-creates a webhook)')
-        .addChannelOption((opt) =>
-          opt
-            .setName('channel')
-            .setDescription('Text channel')
-            .addChannelTypes(ChannelType.GuildText)
-        )
-        .addStringOption((opt) =>
-          opt.setName('channel_id').setDescription('Raw Discord channel ID')
-        )
-    )
-    .addSubcommand((sub) =>
-      sub.setName('test').setDescription('Send a test embed via the configured webhook')
-    )
-    .toJSON(),
-
+export const channelCommand: CommandHandler = {
+  name: 'channel',
   async execute(interaction, ctx) {
-    if (!interaction.guildId) {
-      await interaction.reply({
-        content: 'This command can only be used inside a Discord server.',
-        flags: MessageFlags.Ephemeral
-      });
-      return;
+    if (!interaction.guild_id) {
+      return ephemeralText('This command can only be used inside a Discord server.');
     }
 
-    const guildConfig = ctx.db.ensureGuildConfig(
-      interaction.guildId,
-      ctx.config.pollIntervalSeconds
+    const guildId = interaction.guild_id;
+    const guildConfig = await ctx.db.ensureGuildConfig(guildId, getDefaultPollInterval(ctx.env));
+    if (!isBotAdmin(interaction.member, guildConfig)) {
+      return ephemeralText(
+        'You need Administrator, Manage Server, or the Bot Admin role to manage channels.'
+      );
+    }
+
+    const { subcommand, options } = getSubcommandAndOptions(interaction);
+
+    ctx.executionCtx.waitUntil(
+      (async () => {
+        try {
+          const encryptionKey = await getEncryptionKey(ctx.env);
+
+          if (subcommand === 'set') {
+            const picked = getStringOption(options, 'channel');
+            const rawId = getStringOption(options, 'channel_id');
+            const channelId = resolveChannelId(picked, rawId);
+
+            if (!channelId) {
+              await editInteractionResponse(ctx.env.DISCORD_CLIENT_ID, interaction.token, {
+                content: 'Please provide a valid `channel` or numeric `channel_id`.'
+              });
+              return;
+            }
+
+            const ensured = await ensureChannelWebhook(
+              ctx.env.DISCORD_TOKEN,
+              ctx.env.DISCORD_CLIENT_ID,
+              guildId,
+              channelId,
+              encryptionKey,
+              guildConfig.defaultWebhookId,
+              guildConfig.defaultWebhookTokenEnc
+            );
+            await ctx.db.setDefaultChannelWebhook(
+              guildId,
+              channelId,
+              ensured.webhookId,
+              ensured.webhookTokenEnc
+            );
+
+            const actor = getActorIdentity(interaction);
+            await ctx.db.recordAuditLog({
+              guildId,
+              userId: actor.userId,
+              userTag: actor.userTag,
+              action: 'CHANNEL_SET',
+              details: `Set default notification channel to <#${channelId}>`
+            });
+
+            await editInteractionResponse(ctx.env.DISCORD_CLIENT_ID, interaction.token, {
+              content: `Default notification channel set to <#${channelId}>. Webhook is ready.`
+            });
+            return;
+          }
+
+          if (subcommand === 'test') {
+            if (!guildConfig.defaultChannelId) {
+              await editInteractionResponse(ctx.env.DISCORD_CLIENT_ID, interaction.token, {
+                content: 'No default channel is configured yet. Run `/channel set` first.'
+              });
+              return;
+            }
+
+            const ensured = await ensureChannelWebhook(
+              ctx.env.DISCORD_TOKEN,
+              ctx.env.DISCORD_CLIENT_ID,
+              guildId,
+              guildConfig.defaultChannelId,
+              encryptionKey,
+              guildConfig.defaultWebhookId,
+              guildConfig.defaultWebhookTokenEnc
+            );
+
+            if (
+              ensured.webhookId !== guildConfig.defaultWebhookId ||
+              ensured.webhookTokenEnc !== guildConfig.defaultWebhookTokenEnc
+            ) {
+              await ctx.db.setDefaultChannelWebhook(
+                guildId,
+                guildConfig.defaultChannelId,
+                ensured.webhookId,
+                ensured.webhookTokenEnc
+              );
+            }
+
+            const token = await decryptSecret(ensured.webhookTokenEnc, encryptionKey);
+            await sendWebhookNotification(ensured.webhookId, token, {
+              embeds: [
+                {
+                  color: 0x5865f2,
+                  title: 'Webhook Test Successful',
+                  description:
+                    'GitHub Notification Bot is connected and ready to deliver embeds here.',
+                  timestamp: new Date().toISOString()
+                }
+              ]
+            });
+
+            await editInteractionResponse(ctx.env.DISCORD_CLIENT_ID, interaction.token, {
+              content: `Test notification sent to <#${guildConfig.defaultChannelId}>.`
+            });
+          }
+        } catch (error) {
+          const msg = error instanceof Error ? error.message : 'Unexpected error.';
+          logger.error('Channel command failed:', error);
+          await editInteractionResponse(ctx.env.DISCORD_CLIENT_ID, interaction.token, {
+            content: `Error: ${msg}`
+          });
+        }
+      })()
     );
-    const member = interaction.member as GuildMember | null;
-    if (!isBotAdmin(member, guildConfig)) {
-      await interaction.reply({
-        content: 'You need Administrator, Manage Server, or the Bot Admin role to manage channels.',
-        flags: MessageFlags.Ephemeral
-      });
-      return;
-    }
 
-    const sub = interaction.options.getSubcommand();
-    await interaction.deferReply({ flags: MessageFlags.Ephemeral });
-
-    if (sub === 'set') {
-      const picked = interaction.options.getChannel('channel');
-      const rawId = interaction.options.getString('channel_id');
-      const channelId = resolveChannelId(picked?.id ?? null, rawId);
-
-      if (!channelId) {
-        await interaction.editReply({
-          content: 'Please provide a valid `channel` or numeric `channel_id`.'
-        });
-        return;
-      }
-
-      const ensured = await ensureChannelWebhook(
-        ctx.client,
-        interaction.guildId,
-        channelId,
-        ctx.config.encryptionKey,
-        guildConfig.defaultWebhookId,
-        guildConfig.defaultWebhookTokenEnc
-      );
-      ctx.db.setDefaultChannelWebhook(
-        interaction.guildId,
-        channelId,
-        ensured.webhookId,
-        ensured.webhookTokenEnc
-      );
-
-      ctx.db.recordAuditLog({
-        guildId: interaction.guildId,
-        userId: interaction.user.id,
-        userTag: interaction.user.tag,
-        action: 'CHANNEL_SET',
-        details: `Set default notification channel to <#${channelId}>`
-      });
-
-      await interaction.editReply({
-        content: `Default notification channel set to <#${channelId}>. Webhook is ready.`
-      });
-      return;
-    }
-
-    if (sub === 'test') {
-      if (!guildConfig.defaultChannelId) {
-        await interaction.editReply({
-          content: 'No default channel is configured yet. Run `/channel set` first.'
-        });
-        return;
-      }
-
-      const ensured = await ensureChannelWebhook(
-        ctx.client,
-        interaction.guildId,
-        guildConfig.defaultChannelId,
-        ctx.config.encryptionKey,
-        guildConfig.defaultWebhookId,
-        guildConfig.defaultWebhookTokenEnc
-      );
-
-      if (
-        ensured.webhookId !== guildConfig.defaultWebhookId ||
-        ensured.webhookTokenEnc !== guildConfig.defaultWebhookTokenEnc
-      ) {
-        ctx.db.setDefaultChannelWebhook(
-          interaction.guildId,
-          guildConfig.defaultChannelId,
-          ensured.webhookId,
-          ensured.webhookTokenEnc
-        );
-      }
-
-      const token = decryptSecret(ensured.webhookTokenEnc, ctx.config.encryptionKey);
-      const testEmbed = new EmbedBuilder()
-        .setColor(0x5865f2)
-        .setTitle('Webhook Test Successful')
-        .setDescription('GitHub Notification Bot is connected and ready to deliver embeds here.')
-        .setTimestamp(new Date());
-
-      await sendWebhookNotification(ensured.webhookId, token, {
-        embeds: [testEmbed]
-      });
-
-      await interaction.editReply({
-        content: `Test notification sent to <#${guildConfig.defaultChannelId}>.`
-      });
-    }
+    return deferredEphemeral();
   }
 };

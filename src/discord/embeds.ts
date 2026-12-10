@@ -1,6 +1,6 @@
-import { EmbedBuilder, type ColorResolvable } from 'discord.js';
 import type { EventType, NotificationRule } from '../db/types.js';
 import type { GitHubUpdate } from '../github/types.js';
+import type { APIEmbed, APIEmbedField } from './types.js';
 
 export const EVENT_COLORS: Record<EventType, number> = {
   commits: 0x5865f2, // Discord Blurple
@@ -24,7 +24,7 @@ export const EVENT_LABELS: Record<EventType, string> = {
   workflows: 'GitHub Actions'
 };
 
-function parseEmbedColor(hex: string | null, fallback: number): ColorResolvable {
+function parseEmbedColor(hex: string | null, fallback: number): number {
   if (!hex) return fallback;
   const normalized = hex.trim().replace(/^#/, '');
   if (/^[0-9a-fA-F]{6}$/.test(normalized)) {
@@ -60,21 +60,22 @@ export function renderMessageContent(update: GitHubUpdate, rule: NotificationRul
   return replaced.trim();
 }
 
-export function buildUpdateEmbed(update: GitHubUpdate, rule: NotificationRule): EmbedBuilder {
+export function buildUpdateEmbed(update: GitHubUpdate, rule: NotificationRule): APIEmbed {
   const color = parseEmbedColor(rule.embedColor, EVENT_COLORS[update.eventType]);
-  const embed = new EmbedBuilder()
-    .setColor(color)
-    .setTitle(update.title.slice(0, 256))
-    .setURL(update.url)
-    .setAuthor({
+  const embed: APIEmbed = {
+    color,
+    title: update.title.slice(0, 256),
+    url: update.url,
+    author: {
       name: `${update.authorLogin} • ${update.repoFullName}`,
-      iconURL: update.authorAvatarUrl ?? undefined,
+      icon_url: update.authorAvatarUrl ?? undefined,
       url: update.authorUrl ?? update.repoUrl
-    })
-    .setFooter({
+    },
+    footer: {
       text: `${EVENT_LABELS[update.eventType]} • Rule: ${rule.name}`
-    })
-    .setTimestamp(new Date(update.timestamp));
+    },
+    timestamp: new Date(update.timestamp).toISOString()
+  };
 
   if (update.eventType === 'commits' && update.commits && update.commits.length > 0) {
     const maxShown = 5;
@@ -89,12 +90,12 @@ export function buildUpdateEmbed(update: GitHubUpdate, rule: NotificationRule): 
         `… and **${remaining}** more commit${remaining === 1 ? '' : 's'} ([View diff](${update.compareUrl ?? update.url}))`
       );
     }
-    embed.setDescription(lines.join('\n').slice(0, 1800));
+    embed.description = lines.join('\n').slice(0, 1800);
   } else if (update.description) {
-    embed.setDescription(update.description.slice(0, 1000));
+    embed.description = update.description.slice(0, 1000);
   }
 
-  const fields: Array<{ name: string; value: string; inline?: boolean }> = [];
+  const fields: APIEmbedField[] = [];
   if (update.branch) {
     fields.push({ name: 'Branch', value: `\`${update.branch}\``, inline: true });
   }
@@ -105,7 +106,7 @@ export function buildUpdateEmbed(update: GitHubUpdate, rule: NotificationRule): 
     }
   }
   if (fields.length > 0) {
-    embed.addFields(fields.slice(0, 6));
+    embed.fields = fields.slice(0, 6);
   }
 
   return embed;

@@ -1,18 +1,20 @@
-import {
-  ChannelType,
-  EmbedBuilder,
-  GuildMember,
-  MessageFlags,
-  SlashCommandBuilder
-} from 'discord.js';
-import {
-  ALL_EVENT_TYPES,
-  type EventType,
-  type RepoMode
-} from '../db/types.js';
+import { ALL_EVENT_TYPES, type EventType, type RepoMode } from '../db/types.js';
+import { editInteractionResponse, ensureChannelWebhook } from '../discord/api.js';
 import { isBotAdmin } from '../discord/permissions.js';
-import { ensureChannelWebhook } from '../discord/webhooks.js';
-import type { SlashCommandModule } from './types.js';
+import { getDefaultPollInterval, getEncryptionKey } from '../env.js';
+import { logger } from '../utils/logger.js';
+import {
+  autocompleteResult,
+  deferredEphemeral,
+  ephemeralEmbed,
+  ephemeralText,
+  getActorIdentity,
+  getBooleanOption,
+  getFocusedOption,
+  getStringOption,
+  getSubcommandAndOptions,
+  type CommandHandler
+} from './types.js';
 
 function parseEventsInput(raw: string): EventType[] {
   const trimmed = raw.trim().toLowerCase();
@@ -61,172 +63,28 @@ function parseRoleIds(primaryRoleId: string | null, extraRolesRaw: string | null
   return [...ids];
 }
 
-export const ruleCommand: SlashCommandModule = {
-  data: new SlashCommandBuilder()
-    .setName('rule')
-    .setDescription('Create, edit, and view GitHub notification rules')
-    .addSubcommand((sub) =>
-      sub
-        .setName('create')
-        .setDescription('Create a new notification rule')
-        .addStringOption((opt) =>
-          opt.setName('name').setDescription('Unique name for this rule').setRequired(true)
-        )
-        .addStringOption((opt) =>
-          opt
-            .setName('account')
-            .setDescription('Tracked GitHub account')
-            .setRequired(true)
-            .setAutocomplete(true)
-        )
-        .addStringOption((opt) =>
-          opt
-            .setName('events')
-            .setDescription(
-              'Comma-separated: commits,releases,prs,issues,repos,branches_tags,stars_forks,workflows (or "all")'
-            )
-            .setRequired(true)
-        )
-        .addStringOption((opt) =>
-          opt
-            .setName('repo_mode')
-            .setDescription('Which repositories this rule applies to')
-            .addChoices(
-              { name: 'All repositories', value: 'all' },
-              { name: 'Only listed repositories', value: 'include' },
-              { name: 'All except listed repositories', value: 'exclude' }
-            )
-        )
-        .addStringOption((opt) =>
-          opt.setName('repos').setDescription('Comma-separated repo names (e.g. my-repo,owner/api)')
-        )
-        .addStringOption((opt) =>
-          opt
-            .setName('branch_filter')
-            .setDescription('Comma-separated branch patterns (e.g. main,release/*)')
-        )
-        .addBooleanOption((opt) =>
-          opt.setName('include_prereleases').setDescription('Include pre-releases for release events')
-        )
-        .addRoleOption((opt) =>
-          opt.setName('role').setDescription('Role to ping when this rule triggers')
-        )
-        .addStringOption((opt) =>
-          opt.setName('extra_roles').setDescription('Additional role IDs or @mentions')
-        )
-        .addStringOption((opt) =>
-          opt
-            .setName('message_template')
-            .setDescription('Custom message ({repo}, {account}, {event}, {branch}, {author}, {tag}, {roles}, {url})')
-        )
-        .addStringOption((opt) =>
-          opt.setName('color').setDescription('Hex embed color (e.g. #5865F2)')
-        )
-        .addChannelOption((opt) =>
-          opt
-            .setName('channel')
-            .setDescription('Override channel for this rule')
-            .addChannelTypes(ChannelType.GuildText)
-        )
-        .addStringOption((opt) =>
-          opt.setName('channel_id').setDescription('Override raw channel ID for this rule')
-        )
-        .addStringOption((opt) =>
-          opt.setName('webhook_name').setDescription('Custom webhook display name')
-        )
-    )
-    .addSubcommand((sub) =>
-      sub
-        .setName('edit')
-        .setDescription('Edit an existing notification rule')
-        .addStringOption((opt) =>
-          opt
-            .setName('rule')
-            .setDescription('Rule to edit')
-            .setRequired(true)
-            .setAutocomplete(true)
-        )
-        .addStringOption((opt) =>
-          opt.setName('events').setDescription('New comma-separated events or "all"')
-        )
-        .addStringOption((opt) =>
-          opt
-            .setName('repo_mode')
-            .setDescription('Repository filter mode')
-            .addChoices(
-              { name: 'All repositories', value: 'all' },
-              { name: 'Only listed repositories', value: 'include' },
-              { name: 'All except listed repositories', value: 'exclude' }
-            )
-        )
-        .addStringOption((opt) =>
-          opt.setName('repos').setDescription('Comma-separated repo names')
-        )
-        .addStringOption((opt) =>
-          opt.setName('branch_filter').setDescription('Branch patterns (use "none" to clear)')
-        )
-        .addBooleanOption((opt) =>
-          opt.setName('include_prereleases').setDescription('Include pre-releases')
-        )
-        .addRoleOption((opt) => opt.setName('role').setDescription('Primary role to ping'))
-        .addStringOption((opt) =>
-          opt.setName('extra_roles').setDescription('Additional role IDs (use "none" to clear all)')
-        )
-        .addStringOption((opt) =>
-          opt.setName('message_template').setDescription('Custom message template ("none" to clear)')
-        )
-        .addStringOption((opt) =>
-          opt.setName('color').setDescription('Hex color ("none" to reset)')
-        )
-    )
-    .addSubcommand((sub) =>
-      sub
-        .setName('toggle')
-        .setDescription('Enable or disable a notification rule')
-        .addStringOption((opt) =>
-          opt
-            .setName('rule')
-            .setDescription('Rule to toggle')
-            .setRequired(true)
-            .setAutocomplete(true)
-        )
-    )
-    .addSubcommand((sub) =>
-      sub
-        .setName('delete')
-        .setDescription('Delete a notification rule')
-        .addStringOption((opt) =>
-          opt
-            .setName('rule')
-            .setDescription('Rule to delete')
-            .setRequired(true)
-            .setAutocomplete(true)
-        )
-    )
-    .addSubcommand((sub) =>
-      sub.setName('list').setDescription('View all notification rules configured in this server')
-    )
-    .toJSON(),
-
+export const ruleCommand: CommandHandler = {
+  name: 'rule',
   async autocomplete(interaction, ctx) {
-    if (!interaction.guildId) return;
-    const focused = interaction.options.getFocused(true);
+    if (!interaction.guild_id) return autocompleteResult([]);
+    const { options } = getSubcommandAndOptions(interaction);
+    const focused = getFocusedOption(options);
+    if (!focused) return autocompleteResult([]);
     const query = focused.value.toLowerCase();
 
     if (focused.name === 'account') {
-      const accounts = ctx.db.listTrackedAccounts(interaction.guildId);
-      await interaction.respond(
+      const accounts = await ctx.db.listTrackedAccounts(interaction.guild_id);
+      return autocompleteResult(
         accounts
           .filter((a) => a.githubLogin.toLowerCase().includes(query))
           .slice(0, 25)
           .map((a) => ({ name: a.githubLogin, value: a.githubLogin }))
       );
-      return;
     }
 
     if (focused.name === 'rule') {
-      const rules = ctx.db.listRulesForGuild(interaction.guildId);
-      await interaction.respond(
+      const rules = await ctx.db.listRulesForGuild(interaction.guild_id);
+      return autocompleteResult(
         rules
           .filter((r) => r.name.toLowerCase().includes(query))
           .slice(0, 25)
@@ -236,246 +94,257 @@ export const ruleCommand: SlashCommandModule = {
           }))
       );
     }
+
+    return autocompleteResult([]);
   },
 
   async execute(interaction, ctx) {
-    if (!interaction.guildId) {
-      await interaction.reply({
-        content: 'This command can only be used inside a Discord server.',
-        flags: MessageFlags.Ephemeral
-      });
-      return;
+    if (!interaction.guild_id) {
+      return ephemeralText('This command can only be used inside a Discord server.');
     }
 
-    const guildConfig = ctx.db.ensureGuildConfig(
-      interaction.guildId,
-      ctx.config.pollIntervalSeconds
-    );
-    const sub = interaction.options.getSubcommand();
+    const guildId = interaction.guild_id;
+    const guildConfig = await ctx.db.ensureGuildConfig(guildId, getDefaultPollInterval(ctx.env));
+    const { subcommand, options } = getSubcommandAndOptions(interaction);
 
-    if (sub === 'list') {
-      const rules = ctx.db.listRulesForGuild(interaction.guildId);
+    if (subcommand === 'list') {
+      const rules = await ctx.db.listRulesForGuild(guildId);
       if (rules.length === 0) {
-        await interaction.reply({
-          content: 'No notification rules configured yet.',
-          flags: MessageFlags.Ephemeral
-        });
-        return;
+        return ephemeralText('No notification rules configured yet.');
       }
 
-      const embed = new EmbedBuilder()
-        .setColor(0x5865f2)
-        .setTitle(`Notification Rules (${rules.length})`)
-        .setDescription(
-          rules
-            .slice(0, 15)
-            .map((r) => {
-              const status = r.enabled ? 'Enabled' : 'Disabled';
-              const targetChannel = r.channelId ?? guildConfig.defaultChannelId;
-              const channelText = targetChannel ? `<#${targetChannel}>` : 'No channel';
-              const repoText =
-                r.repoMode === 'all'
-                  ? 'All repos'
-                  : `${r.repoMode}: ${r.repoList.join(', ') || 'none'}`;
-              const rolesText =
-                r.roleIds.length > 0 ? r.roleIds.map((id) => `<@&${id}>`).join(' ') : 'None';
-              return [
-                `**${r.name}** [${status}] — Account: \`${r.accountLogin ?? r.accountId}\``,
-                `Events: \`${r.events.join(', ')}\` • Repos: ${repoText}`,
-                `Channel: ${channelText} • Pings: ${rolesText}${r.branchFilter ? ` • Branches: \`${r.branchFilter}\`` : ''}`
-              ].join('\n');
-            })
-            .join('\n\n')
-        );
-
-      await interaction.reply({ embeds: [embed], flags: MessageFlags.Ephemeral });
-      return;
+      return ephemeralEmbed({
+        color: 0x5865f2,
+        title: `Notification Rules (${rules.length})`,
+        description: rules
+          .slice(0, 15)
+          .map((r) => {
+            const status = r.enabled ? 'Enabled' : 'Disabled';
+            const targetChannel = r.channelId ?? guildConfig.defaultChannelId;
+            const channelText = targetChannel ? `<#${targetChannel}>` : 'No channel';
+            const repoText =
+              r.repoMode === 'all'
+                ? 'All repos'
+                : `${r.repoMode}: ${r.repoList.join(', ') || 'none'}`;
+            const rolesText =
+              r.roleIds.length > 0 ? r.roleIds.map((id) => `<@&${id}>`).join(' ') : 'None';
+            return [
+              `**${r.name}** [${status}] — Account: \`${r.accountLogin ?? r.accountId}\``,
+              `Events: \`${r.events.join(', ')}\` • Repos: ${repoText}`,
+              `Channel: ${channelText} • Pings: ${rolesText}${r.branchFilter ? ` • Branches: \`${r.branchFilter}\`` : ''}`
+            ].join('\n');
+          })
+          .join('\n\n')
+      });
     }
 
-    const member = interaction.member as GuildMember | null;
-    if (!isBotAdmin(member, guildConfig)) {
-      await interaction.reply({
-        content: 'You need Administrator, Manage Server, or the Bot Admin role to modify rules.',
-        flags: MessageFlags.Ephemeral
-      });
-      return;
+    if (!isBotAdmin(interaction.member, guildConfig)) {
+      return ephemeralText(
+        'You need Administrator, Manage Server, or the Bot Admin role to modify rules.'
+      );
     }
 
-    await interaction.deferReply({ flags: MessageFlags.Ephemeral });
+    ctx.executionCtx.waitUntil(
+      (async () => {
+        try {
+          const actor = getActorIdentity(interaction);
 
-    if (sub === 'create') {
-      const name = interaction.options.getString('name', true).trim();
-      const accountLogin = interaction.options.getString('account', true).trim();
-      const eventsRaw = interaction.options.getString('events', true);
-      const repoMode = (interaction.options.getString('repo_mode') ?? 'all') as RepoMode;
-      const repoList = parseCsvList(interaction.options.getString('repos'));
-      const branchFilter = interaction.options.getString('branch_filter')?.trim() || null;
-      const includePrereleases = interaction.options.getBoolean('include_prereleases') ?? false;
-      const role = interaction.options.getRole('role');
-      const extraRoles = interaction.options.getString('extra_roles');
-      const roleIds = parseRoleIds(role?.id ?? null, extraRoles);
-      const messageTemplate = interaction.options.getString('message_template')?.trim() || null;
-      const embedColor = interaction.options.getString('color')?.trim() || null;
-      const pickedChannel = interaction.options.getChannel('channel');
-      const rawChannelId = interaction.options.getString('channel_id')?.trim() || null;
-      const webhookName = interaction.options.getString('webhook_name')?.trim() || null;
+          if (subcommand === 'create') {
+            const name = (getStringOption(options, 'name') ?? '').trim();
+            const accountLogin = (getStringOption(options, 'account') ?? '').trim();
+            const eventsRaw = getStringOption(options, 'events') ?? '';
+            const repoMode = (getStringOption(options, 'repo_mode') ?? 'all') as RepoMode;
+            const repoList = parseCsvList(getStringOption(options, 'repos'));
+            const branchFilter = getStringOption(options, 'branch_filter')?.trim() || null;
+            const includePrereleases = getBooleanOption(options, 'include_prereleases') ?? false;
+            const roleId = getStringOption(options, 'role');
+            const extraRoles = getStringOption(options, 'extra_roles');
+            const roleIds = parseRoleIds(roleId, extraRoles);
+            const messageTemplate = getStringOption(options, 'message_template')?.trim() || null;
+            const embedColor = getStringOption(options, 'color')?.trim() || null;
+            const pickedChannel = getStringOption(options, 'channel');
+            const rawChannelId = getStringOption(options, 'channel_id')?.trim() || null;
+            const webhookName = getStringOption(options, 'webhook_name')?.trim() || null;
 
-      if (ctx.db.getRuleByName(interaction.guildId, name)) {
-        await interaction.editReply({ content: `A rule named \`${name}\` already exists.` });
-        return;
-      }
+            if (await ctx.db.getRuleByName(guildId, name)) {
+              await editInteractionResponse(ctx.env.DISCORD_CLIENT_ID, interaction.token, {
+                content: `A rule named \`${name}\` already exists.`
+              });
+              return;
+            }
 
-      const account = ctx.db.getTrackedAccountByLogin(interaction.guildId, accountLogin);
-      if (!account) {
-        await interaction.editReply({
-          content: `GitHub account \`${accountLogin}\` is not tracked. Add it first with \`/account add\`.`
-        });
-        return;
-      }
+            const account = await ctx.db.getTrackedAccountByLogin(guildId, accountLogin);
+            if (!account) {
+              await editInteractionResponse(ctx.env.DISCORD_CLIENT_ID, interaction.token, {
+                content: `GitHub account \`${accountLogin}\` is not tracked. Add it first with \`/account add\`.`
+              });
+              return;
+            }
 
-      if (repoMode !== 'all' && repoList.length === 0) {
-        await interaction.editReply({
-          content: `When \`repo_mode\` is \`${repoMode}\`, you must specify \`repos\`.`
-        });
-        return;
-      }
+            if (repoMode !== 'all' && repoList.length === 0) {
+              await editInteractionResponse(ctx.env.DISCORD_CLIENT_ID, interaction.token, {
+                content: `When \`repo_mode\` is \`${repoMode}\`, you must specify \`repos\`.`
+              });
+              return;
+            }
 
-      const events = parseEventsInput(eventsRaw);
+            const events = parseEventsInput(eventsRaw);
 
-      let overrideChannelId: string | null = null;
-      let overrideWebhookId: string | null = null;
-      let overrideWebhookTokenEnc: string | null = null;
+            let overrideChannelId: string | null = null;
+            let overrideWebhookId: string | null = null;
+            let overrideWebhookTokenEnc: string | null = null;
 
-      if (pickedChannel?.id) {
-        overrideChannelId = pickedChannel.id;
-      } else if (rawChannelId && /^\d{17,22}$/.test(rawChannelId)) {
-        overrideChannelId = rawChannelId;
-      }
+            if (pickedChannel) {
+              overrideChannelId = pickedChannel;
+            } else if (rawChannelId && /^\d{17,22}$/.test(rawChannelId)) {
+              overrideChannelId = rawChannelId;
+            }
 
-      if (overrideChannelId) {
-        const ensured = await ensureChannelWebhook(
-          ctx.client,
-          interaction.guildId,
-          overrideChannelId,
-          ctx.config.encryptionKey,
-          null,
-          null,
-          webhookName ?? 'GitHub Updates'
-        );
-        overrideWebhookId = ensured.webhookId;
-        overrideWebhookTokenEnc = ensured.webhookTokenEnc;
-      }
+            if (overrideChannelId) {
+              const encryptionKey = await getEncryptionKey(ctx.env);
+              const ensured = await ensureChannelWebhook(
+                ctx.env.DISCORD_TOKEN,
+                ctx.env.DISCORD_CLIENT_ID,
+                guildId,
+                overrideChannelId,
+                encryptionKey,
+                null,
+                null,
+                webhookName ?? 'GitHub Updates'
+              );
+              overrideWebhookId = ensured.webhookId;
+              overrideWebhookTokenEnc = ensured.webhookTokenEnc;
+            }
 
-      const created = ctx.db.createRule({
-        guildId: interaction.guildId,
-        accountId: account.id,
-        name,
-        repoMode,
-        repoList,
-        events,
-        branchFilter,
-        includePrereleases,
-        roleIds,
-        messageTemplate,
-        embedColor,
-        webhookName,
-        channelId: overrideChannelId,
-        webhookId: overrideWebhookId,
-        webhookTokenEnc: overrideWebhookTokenEnc
-      });
+            const created = await ctx.db.createRule({
+              guildId,
+              accountId: account.id,
+              name,
+              repoMode,
+              repoList,
+              events,
+              branchFilter,
+              includePrereleases,
+              roleIds,
+              messageTemplate,
+              embedColor,
+              webhookName,
+              channelId: overrideChannelId,
+              webhookId: overrideWebhookId,
+              webhookTokenEnc: overrideWebhookTokenEnc
+            });
 
-      ctx.db.recordAuditLog({
-        guildId: interaction.guildId,
-        userId: interaction.user.id,
-        userTag: interaction.user.tag,
-        action: 'RULE_CREATED',
-        details: `Created rule "${created.name}" for ${account.githubLogin} (${events.join(', ')})`
-      });
+            await ctx.db.recordAuditLog({
+              guildId,
+              userId: actor.userId,
+              userTag: actor.userTag,
+              action: 'RULE_CREATED',
+              details: `Created rule "${created.name}" for ${account.githubLogin} (${events.join(', ')})`
+            });
 
-      await interaction.editReply({
-        content: `Created rule **${created.name}** for \`${account.githubLogin}\` tracking \`${events.join(', ')}\`.`
-      });
-      return;
-    }
+            await editInteractionResponse(ctx.env.DISCORD_CLIENT_ID, interaction.token, {
+              content: `Created rule **${created.name}** for \`${account.githubLogin}\` tracking \`${events.join(', ')}\`.`
+            });
+            return;
+          }
 
-    const ruleName = interaction.options.getString('rule', true).trim();
-    const existing = ctx.db.getRuleByName(interaction.guildId, ruleName);
-    if (!existing) {
-      await interaction.editReply({ content: `Rule \`${ruleName}\` was not found.` });
-      return;
-    }
+          const ruleName = (getStringOption(options, 'rule') ?? '').trim();
+          const existing = await ctx.db.getRuleByName(guildId, ruleName);
+          if (!existing) {
+            await editInteractionResponse(ctx.env.DISCORD_CLIENT_ID, interaction.token, {
+              content: `Rule \`${ruleName}\` was not found.`
+            });
+            return;
+          }
 
-    if (sub === 'toggle') {
-      const updated = ctx.db.updateRule(existing.id, { enabled: !existing.enabled })!;
-      ctx.db.recordAuditLog({
-        guildId: interaction.guildId,
-        userId: interaction.user.id,
-        userTag: interaction.user.tag,
-        action: 'RULE_TOGGLED',
-        details: `${updated.enabled ? 'Enabled' : 'Disabled'} rule "${updated.name}"`
-      });
-      await interaction.editReply({
-        content: `Rule **${updated.name}** is now **${updated.enabled ? 'Enabled' : 'Disabled'}**.`
-      });
-      return;
-    }
+          if (subcommand === 'toggle') {
+            const updated = (await ctx.db.updateRule(existing.id, {
+              enabled: !existing.enabled
+            }))!;
+            await ctx.db.recordAuditLog({
+              guildId,
+              userId: actor.userId,
+              userTag: actor.userTag,
+              action: 'RULE_TOGGLED',
+              details: `${updated.enabled ? 'Enabled' : 'Disabled'} rule "${updated.name}"`
+            });
+            await editInteractionResponse(ctx.env.DISCORD_CLIENT_ID, interaction.token, {
+              content: `Rule **${updated.name}** is now **${updated.enabled ? 'Enabled' : 'Disabled'}**.`
+            });
+            return;
+          }
 
-    if (sub === 'delete') {
-      ctx.db.deleteRule(interaction.guildId, existing.id);
-      ctx.db.recordAuditLog({
-        guildId: interaction.guildId,
-        userId: interaction.user.id,
-        userTag: interaction.user.tag,
-        action: 'RULE_DELETED',
-        details: `Deleted rule "${existing.name}"`
-      });
-      await interaction.editReply({ content: `Deleted rule **${existing.name}**.` });
-      return;
-    }
+          if (subcommand === 'delete') {
+            await ctx.db.deleteRule(guildId, existing.id);
+            await ctx.db.recordAuditLog({
+              guildId,
+              userId: actor.userId,
+              userTag: actor.userTag,
+              action: 'RULE_DELETED',
+              details: `Deleted rule "${existing.name}"`
+            });
+            await editInteractionResponse(ctx.env.DISCORD_CLIENT_ID, interaction.token, {
+              content: `Deleted rule **${existing.name}**.`
+            });
+            return;
+          }
 
-    if (sub === 'edit') {
-      const eventsRaw = interaction.options.getString('events');
-      const repoMode = interaction.options.getString('repo_mode') as RepoMode | null;
-      const reposRaw = interaction.options.getString('repos');
-      const branchFilterRaw = interaction.options.getString('branch_filter');
-      const includePrereleases = interaction.options.getBoolean('include_prereleases');
-      const role = interaction.options.getRole('role');
-      const extraRolesRaw = interaction.options.getString('extra_roles');
-      const templateRaw = interaction.options.getString('message_template');
-      const colorRaw = interaction.options.getString('color');
+          if (subcommand === 'edit') {
+            const eventsRaw = getStringOption(options, 'events');
+            const repoMode = getStringOption(options, 'repo_mode') as RepoMode | null;
+            const reposRaw = getStringOption(options, 'repos');
+            const branchFilterRaw = getStringOption(options, 'branch_filter');
+            const includePrereleases = getBooleanOption(options, 'include_prereleases');
+            const roleId = getStringOption(options, 'role');
+            const extraRolesRaw = getStringOption(options, 'extra_roles');
+            const templateRaw = getStringOption(options, 'message_template');
+            const colorRaw = getStringOption(options, 'color');
 
-      const patch: Parameters<typeof ctx.db.updateRule>[1] = {};
-      if (eventsRaw) patch.events = parseEventsInput(eventsRaw);
-      if (repoMode) patch.repoMode = repoMode;
-      if (reposRaw !== null) patch.repoList = parseCsvList(reposRaw);
-      if (branchFilterRaw !== null) {
-        patch.branchFilter =
-          branchFilterRaw.trim().toLowerCase() === 'none' ? null : branchFilterRaw.trim();
-      }
-      if (includePrereleases !== null) patch.includePrereleases = includePrereleases;
-      if (extraRolesRaw?.trim().toLowerCase() === 'none') {
-        patch.roleIds = [];
-      } else if (role || extraRolesRaw !== null) {
-        patch.roleIds = parseRoleIds(role?.id ?? null, extraRolesRaw);
-      }
-      if (templateRaw !== null) {
-        patch.messageTemplate =
-          templateRaw.trim().toLowerCase() === 'none' ? null : templateRaw.trim();
-      }
-      if (colorRaw !== null) {
-        patch.embedColor = colorRaw.trim().toLowerCase() === 'none' ? null : colorRaw.trim();
-      }
+            const patch: Parameters<typeof ctx.db.updateRule>[1] = {};
+            if (eventsRaw) patch.events = parseEventsInput(eventsRaw);
+            if (repoMode) patch.repoMode = repoMode;
+            if (reposRaw !== null) patch.repoList = parseCsvList(reposRaw);
+            if (branchFilterRaw !== null) {
+              patch.branchFilter =
+                branchFilterRaw.trim().toLowerCase() === 'none' ? null : branchFilterRaw.trim();
+            }
+            if (includePrereleases !== null) patch.includePrereleases = includePrereleases;
+            if (extraRolesRaw?.trim().toLowerCase() === 'none') {
+              patch.roleIds = [];
+            } else if (roleId || extraRolesRaw !== null) {
+              patch.roleIds = parseRoleIds(roleId, extraRolesRaw);
+            }
+            if (templateRaw !== null) {
+              patch.messageTemplate =
+                templateRaw.trim().toLowerCase() === 'none' ? null : templateRaw.trim();
+            }
+            if (colorRaw !== null) {
+              patch.embedColor = colorRaw.trim().toLowerCase() === 'none' ? null : colorRaw.trim();
+            }
 
-      const updated = ctx.db.updateRule(existing.id, patch)!;
-      ctx.db.recordAuditLog({
-        guildId: interaction.guildId,
-        userId: interaction.user.id,
-        userTag: interaction.user.tag,
-        action: 'RULE_EDITED',
-        details: `Edited rule "${updated.name}" (${Object.keys(patch).join(', ') || 'no changes'})`
-      });
+            const updated = (await ctx.db.updateRule(existing.id, patch))!;
+            await ctx.db.recordAuditLog({
+              guildId,
+              userId: actor.userId,
+              userTag: actor.userTag,
+              action: 'RULE_EDITED',
+              details: `Edited rule "${updated.name}" (${Object.keys(patch).join(', ') || 'no changes'})`
+            });
 
-      await interaction.editReply({ content: `Updated rule **${updated.name}**.` });
-    }
+            await editInteractionResponse(ctx.env.DISCORD_CLIENT_ID, interaction.token, {
+              content: `Updated rule **${updated.name}**.`
+            });
+          }
+        } catch (error) {
+          const msg = error instanceof Error ? error.message : 'Unexpected error.';
+          logger.error('Rule command failed:', error);
+          await editInteractionResponse(ctx.env.DISCORD_CLIENT_ID, interaction.token, {
+            content: `Error: ${msg}`
+          });
+        }
+      })()
+    );
+
+    return deferredEphemeral();
   }
 };

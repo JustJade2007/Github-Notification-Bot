@@ -34,20 +34,20 @@ describe('embeds & templates', () => {
       repoFullName: 'octo/bot',
       repoShortName: 'bot',
       repoUrl: 'https://github.com/octo/bot',
-      title: 'Release published: bot v0.1.0',
+      title: 'Release published: bot v0.2.0',
       description: 'Initial release notes.',
-      url: 'https://github.com/octo/bot/releases/tag/v0.1.0',
+      url: 'https://github.com/octo/bot/releases/tag/v0.2.0',
       authorLogin: 'octo',
       authorAvatarUrl: null,
       authorUrl: null,
       branch: null,
-      tag: 'v0.1.0',
+      tag: 'v0.2.0',
       isPrerelease: false,
       timestamp: '2026-01-01T00:00:00Z'
     };
 
     const content = renderMessageContent(update, baseRule);
-    expect(content).toBe('<@&999> New Release on octo/bot (v0.1.0)');
+    expect(content).toBe('<@&999> New Release on octo/bot (v0.2.0)');
   });
 
   it('caps commit list in embed description and adds compare link', () => {
@@ -80,7 +80,7 @@ describe('embeds & templates', () => {
       timestamp: '2026-01-01T00:00:00Z'
     };
 
-    const embed = buildUpdateEmbed(update, baseRule).toJSON();
+    const embed = buildUpdateEmbed(update, baseRule);
     expect(embed.description).toContain('… and **3** more commits');
     expect(embed.color).toBe(0x00d4ff);
   });

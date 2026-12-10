@@ -1,193 +1,153 @@
-import {
-  ActionRowBuilder,
-  GuildMember,
-  MessageFlags,
-  ModalBuilder,
-  SlashCommandBuilder,
-  TextInputBuilder,
-  TextInputStyle
-} from 'discord.js';
 import { isBotAdmin, isStrictAdmin } from '../discord/permissions.js';
+import { InteractionResponseType } from '../discord/types.js';
+import { getDefaultPollInterval, getEncryptionKey } from '../env.js';
 import { encryptSecret } from '../utils/crypto.js';
-import type { SlashCommandModule } from './types.js';
+import {
+  ephemeralText,
+  getActorIdentity,
+  getBooleanOption,
+  getIntegerOption,
+  getStringOption,
+  getSubcommandAndOptions,
+  jsonResponse,
+  type CommandHandler
+} from './types.js';
 
 export const GITHUB_TOKEN_MODAL_ID = 'config_github_token_modal';
 const GITHUB_TOKEN_INPUT_ID = 'github_pat_input';
 
-export const configCommand: SlashCommandModule = {
-  data: new SlashCommandBuilder()
-    .setName('config')
-    .setDescription('Configure polling, Bot Admin role, and GitHub authentication')
-    .addSubcommand((sub) =>
-      sub
-        .setName('poll-interval')
-        .setDescription('Set how often GitHub is polled for updates (60-3600 seconds)')
-        .addIntegerOption((opt) =>
-          opt
-            .setName('seconds')
-            .setDescription('Polling interval in seconds')
-            .setRequired(true)
-            .setMinValue(60)
-            .setMaxValue(3600)
-        )
-    )
-    .addSubcommand((sub) =>
-      sub
-        .setName('admin-role')
-        .setDescription('Set or clear the custom Bot Admin role (Administrator only)')
-        .addRoleOption((opt) =>
-          opt.setName('role').setDescription('Role to grant Bot Admin access (omit to clear)')
-        )
-    )
-    .addSubcommand((sub) =>
-      sub
-        .setName('github-token')
-        .setDescription('Securely set or clear a server-specific GitHub PAT (Administrator only)')
-        .addBooleanOption((opt) =>
-          opt.setName('clear').setDescription('Set true to remove the stored GitHub PAT')
-        )
-    )
-    .toJSON(),
-
+export const configCommand: CommandHandler = {
+  name: 'config',
   async execute(interaction, ctx) {
-    if (!interaction.guildId) {
-      await interaction.reply({
-        content: 'This command can only be used inside a Discord server.',
-        flags: MessageFlags.Ephemeral
-      });
-      return;
+    if (!interaction.guild_id) {
+      return ephemeralText('This command can only be used inside a Discord server.');
     }
 
-    const guildConfig = ctx.db.ensureGuildConfig(
-      interaction.guildId,
-      ctx.config.pollIntervalSeconds
-    );
-    const member = interaction.member as GuildMember | null;
-    const sub = interaction.options.getSubcommand();
+    const guildId = interaction.guild_id;
+    const guildConfig = await ctx.db.ensureGuildConfig(guildId, getDefaultPollInterval(ctx.env));
+    const { subcommand, options } = getSubcommandAndOptions(interaction);
+    const actor = getActorIdentity(interaction);
 
-    if (sub === 'poll-interval') {
-      if (!isBotAdmin(member, guildConfig)) {
-        await interaction.reply({
-          content: 'You need Administrator, Manage Server, or the Bot Admin role to change poll interval.',
-          flags: MessageFlags.Ephemeral
-        });
-        return;
+    if (subcommand === 'poll-interval') {
+      if (!isBotAdmin(interaction.member, guildConfig)) {
+        return ephemeralText(
+          'You need Administrator, Manage Server, or the Bot Admin role to change poll interval.'
+        );
       }
 
-      const seconds = interaction.options.getInteger('seconds', true);
-      ctx.db.setPollInterval(interaction.guildId, seconds);
-      ctx.db.recordAuditLog({
-        guildId: interaction.guildId,
-        userId: interaction.user.id,
-        userTag: interaction.user.tag,
+      const seconds = getIntegerOption(options, 'seconds');
+      if (!seconds) {
+        return ephemeralText('Please provide a valid `seconds` value (120-3600).');
+      }
+
+      await ctx.db.setPollInterval(guildId, seconds);
+      await ctx.db.recordAuditLog({
+        guildId,
+        userId: actor.userId,
+        userTag: actor.userTag,
         action: 'POLL_INTERVAL_UPDATED',
         details: `Set poll interval to ${seconds}s`
       });
 
-      await interaction.reply({
-        content: `Polling interval updated to **${seconds} seconds**.`,
-        flags: MessageFlags.Ephemeral
-      });
-      return;
+      return ephemeralText(`Polling interval updated to **${seconds} seconds**.`);
     }
 
-    if (!isStrictAdmin(member)) {
-      await interaction.reply({
-        content: 'Only a Discord **Administrator** can manage the Bot Admin role or GitHub token.',
-        flags: MessageFlags.Ephemeral
-      });
-      return;
+    if (!isStrictAdmin(interaction.member)) {
+      return ephemeralText(
+        'Only a Discord **Administrator** can manage the Bot Admin role or GitHub token.'
+      );
     }
 
-    if (sub === 'admin-role') {
-      const role = interaction.options.getRole('role');
-      ctx.db.setAdminRole(interaction.guildId, role?.id ?? null);
-      ctx.db.recordAuditLog({
-        guildId: interaction.guildId,
-        userId: interaction.user.id,
-        userTag: interaction.user.tag,
+    if (subcommand === 'admin-role') {
+      const roleId = getStringOption(options, 'role');
+      await ctx.db.setAdminRole(guildId, roleId ?? null);
+      await ctx.db.recordAuditLog({
+        guildId,
+        userId: actor.userId,
+        userTag: actor.userTag,
         action: 'ADMIN_ROLE_UPDATED',
-        details: role ? `Set Bot Admin role to @${role.name} (${role.id})` : 'Cleared Bot Admin role'
+        details: roleId ? `Set Bot Admin role to ${roleId}` : 'Cleared Bot Admin role'
       });
 
-      await interaction.reply({
-        content: role
-          ? `Bot Admin role set to <@&${role.id}>.`
-          : 'Cleared custom Bot Admin role.',
-        flags: MessageFlags.Ephemeral
-      });
-      return;
+      return ephemeralText(
+        roleId ? `Bot Admin role set to <@&${roleId}>.` : 'Cleared custom Bot Admin role.'
+      );
     }
 
-    if (sub === 'github-token') {
-      const clear = interaction.options.getBoolean('clear') ?? false;
+    if (subcommand === 'github-token') {
+      const clear = getBooleanOption(options, 'clear') ?? false;
       if (clear) {
-        ctx.db.setGuildGithubToken(interaction.guildId, null);
-        ctx.db.recordAuditLog({
-          guildId: interaction.guildId,
-          userId: interaction.user.id,
-          userTag: interaction.user.tag,
+        await ctx.db.setGuildGithubToken(guildId, null);
+        await ctx.db.recordAuditLog({
+          guildId,
+          userId: actor.userId,
+          userTag: actor.userTag,
           action: 'GITHUB_TOKEN_CLEARED',
           details: 'Cleared server GitHub Personal Access Token'
         });
-        await interaction.reply({
-          content: 'Cleared the stored GitHub token for this server.',
-          flags: MessageFlags.Ephemeral
-        });
-        return;
+        return ephemeralText('Cleared the stored GitHub token for this server.');
       }
 
-      const modal = new ModalBuilder()
-        .setCustomId(GITHUB_TOKEN_MODAL_ID)
-        .setTitle('Configure GitHub Personal Access Token');
-
-      const tokenInput = new TextInputBuilder()
-        .setCustomId(GITHUB_TOKEN_INPUT_ID)
-        .setLabel('GitHub PAT (encrypted at rest, never shown)')
-        .setStyle(TextInputStyle.Short)
-        .setPlaceholder('ghp_... or github_pat_...')
-        .setRequired(true);
-
-      modal.addComponents(new ActionRowBuilder<TextInputBuilder>().addComponents(tokenInput));
-      await interaction.showModal(modal);
+      return jsonResponse({
+        type: InteractionResponseType.MODAL,
+        data: {
+          custom_id: GITHUB_TOKEN_MODAL_ID,
+          title: 'Configure GitHub Personal Access Token',
+          components: [
+            {
+              type: 1,
+              components: [
+                {
+                  type: 4,
+                  custom_id: GITHUB_TOKEN_INPUT_ID,
+                  label: 'GitHub PAT (encrypted at rest, never shown)',
+                  style: 1,
+                  placeholder: 'ghp_... or github_pat_...',
+                  required: true
+                }
+              ]
+            }
+          ]
+        }
+      });
     }
+
+    return ephemeralText('Unknown config subcommand.');
   },
 
   async handleModal(interaction, ctx) {
-    if (!interaction.guildId || interaction.customId !== GITHUB_TOKEN_MODAL_ID) return;
-
-    const member = interaction.member as GuildMember | null;
-    if (!isStrictAdmin(member)) {
-      await interaction.reply({
-        content: 'Only a Discord Administrator can set the GitHub token.',
-        flags: MessageFlags.Ephemeral
-      });
-      return;
+    if (!interaction.guild_id || interaction.data?.custom_id !== GITHUB_TOKEN_MODAL_ID) {
+      return ephemeralText('Invalid modal submission.');
     }
 
-    const token = interaction.fields.getTextInputValue(GITHUB_TOKEN_INPUT_ID).trim();
-    if (!token) {
-      await interaction.reply({
-        content: 'Token cannot be empty.',
-        flags: MessageFlags.Ephemeral
-      });
-      return;
+    if (!isStrictAdmin(interaction.member)) {
+      return ephemeralText('Only a Discord Administrator can set the GitHub token.');
     }
 
-    const encrypted = encryptSecret(token, ctx.config.encryptionKey);
-    ctx.db.setGuildGithubToken(interaction.guildId, encrypted);
-    ctx.db.recordAuditLog({
-      guildId: interaction.guildId,
-      userId: interaction.user.id,
-      userTag: interaction.user.tag,
+    const tokenValue = interaction.data?.components
+      ?.flatMap((row) => row.components)
+      .find((c) => c.custom_id === GITHUB_TOKEN_INPUT_ID)
+      ?.value?.trim();
+
+    if (!tokenValue) {
+      return ephemeralText('Token cannot be empty.');
+    }
+
+    const encryptionKey = await getEncryptionKey(ctx.env);
+    const encrypted = await encryptSecret(tokenValue, encryptionKey);
+    await ctx.db.setGuildGithubToken(interaction.guild_id, encrypted);
+
+    const actor = getActorIdentity(interaction);
+    await ctx.db.recordAuditLog({
+      guildId: interaction.guild_id,
+      userId: actor.userId,
+      userTag: actor.userTag,
       action: 'GITHUB_TOKEN_SET',
       details: 'Updated server GitHub Personal Access Token (value redacted)'
     });
 
-    await interaction.reply({
-      content:
-        'GitHub token encrypted and saved securely. It will never be displayed in any command or log.',
-      flags: MessageFlags.Ephemeral
-    });
+    return ephemeralText(
+      'GitHub token encrypted and saved securely. It will never be displayed in any command or log.'
+    );
   }
 };
