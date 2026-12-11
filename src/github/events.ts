@@ -40,8 +40,11 @@ export function parseGitHubEvent(
             author?: { name?: string };
           }>)
         : [];
+      const before = typeof payload.before === 'string' ? payload.before : '';
+      const head = typeof payload.head === 'string' ? payload.head : '';
       const size = typeof payload.size === 'number' ? payload.size : rawCommits.length;
-      if (size === 0 && rawCommits.length === 0) return null;
+
+      if (size === 0 && rawCommits.length === 0 && !head) return null;
 
       const commits: CommitSummary[] = rawCommits.map((c) => {
         const sha = (c.sha ?? '').slice(0, 7) || 'commit';
@@ -54,14 +57,19 @@ export function parseGitHubEvent(
         };
       });
 
-      const before = typeof payload.before === 'string' ? payload.before : '';
-      const head = typeof payload.head === 'string' ? payload.head : '';
       const compareUrl =
         before && head && !/^0+$/.test(before)
           ? `${repoUrl}/compare/${before.slice(0, 7)}...${head.slice(0, 7)}`
-          : `${repoUrl}/commits/${encodeURIComponent(branch)}`;
+          : head
+            ? `${repoUrl}/commit/${head}`
+            : `${repoUrl}/commits/${encodeURIComponent(branch)}`;
 
       const count = size || commits.length;
+      const title =
+        count > 0
+          ? `${count} new commit${count === 1 ? '' : 's'} pushed to ${repoShort}:${branch}`
+          : `New push to ${repoShort}:${branch}`;
+
       return {
         itemKey: `event:${event.id}`,
         eventType: 'commits',
@@ -69,7 +77,7 @@ export function parseGitHubEvent(
         repoFullName,
         repoShortName: repoShort,
         repoUrl,
-        title: `${count} new commit${count === 1 ? '' : 's'} pushed to ${repoShort}:${branch}`,
+        title,
         description: '',
         url: compareUrl,
         authorLogin,
@@ -81,6 +89,8 @@ export function parseGitHubEvent(
         commits,
         totalCommits: count,
         compareUrl,
+        beforeSha: before || null,
+        headSha: head || null,
         timestamp: event.created_at
       };
     }

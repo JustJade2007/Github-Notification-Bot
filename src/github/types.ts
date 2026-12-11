@@ -26,6 +26,8 @@ export interface GitHubUpdate {
   commits?: CommitSummary[];
   totalCommits?: number;
   compareUrl?: string;
+  beforeSha?: string | null;
+  headSha?: string | null;
   metadataFields?: Array<{ name: string; value: string; inline?: boolean }>;
   timestamp: string;
 }

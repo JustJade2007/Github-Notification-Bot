@@ -2,6 +2,13 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.2.1] - 2026-12-10
+
+### Fixed
+- Stopped `.github/workflows/ci-deploy.yml` from uploading the ephemeral GitHub Actions `secrets.GITHUB_TOKEN` to Cloudflare Workers (now uses optional `GH_PAT` and deletes any stale `GITHUB_TOKEN` secret when unset).
+- Updated `parseGitHubEvent` and `GitHubPoller` to handle slim GitHub `PushEvent` payloads (which omit `commits` and `size`) by hydrating commit details via the GitHub Compare/Commit API before building embeds.
+- Added automatic unauthenticated `401` retry fallback in `GitHubClient` and `Poll Status` reporting in `/status`.
+
 ## [0.2.0] - 2026-12-10
 
 ### Changed

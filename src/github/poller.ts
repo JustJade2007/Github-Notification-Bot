@@ -39,9 +39,12 @@ export class GitHubPoller {
 
       const nowIso = new Date().toISOString();
       await this.db.setMeta('last_poll_cycle_at', nowIso);
+      await this.db.setMeta('last_poll_status', 'OK');
       const rate = this.github.getRateLimitStatus();
       await this.db.setMeta('github_rate_limit', JSON.stringify(rate));
     } catch (error) {
+      const msg = error instanceof Error ? error.message : String(error);
+      await this.db.setMeta('last_poll_status', `Error: ${msg.slice(0, 120)}`).catch(() => undefined);
       logger.error('Unexpected error during scheduled poll cycle:', error);
     }
   }
@@ -125,8 +128,30 @@ export class GitHubPoller {
         await this.db.markItemSeen(account.guildId, account.id, update.itemKey);
 
         const matched = matchRules(update, rules);
-        for (const rule of matched) {
-          await this.dispatchNotification(update, rule, guildConfig, encryptionKey);
+        if (matched.length > 0) {
+          if (
+            update.eventType === 'commits' &&
+            (!update.commits || update.commits.length === 0) &&
+            update.headSha
+          ) {
+            const hydrated = await this.github.fetchPushCommits(
+              update.repoFullName,
+              update.beforeSha,
+              update.headSha,
+              token
+            );
+            if (hydrated && hydrated.commits.length > 0) {
+              update.commits = hydrated.commits;
+              update.totalCommits = hydrated.totalCommits;
+              update.compareUrl = hydrated.compareUrl;
+              update.url = hydrated.compareUrl;
+              update.title = `${hydrated.totalCommits} new commit${hydrated.totalCommits === 1 ? '' : 's'} pushed to ${update.repoShortName}:${update.branch ?? 'unknown'}`;
+            }
+          }
+
+          for (const rule of matched) {
+            await this.dispatchNotification(update, rule, guildConfig, encryptionKey);
+          }
         }
       }
 

@@ -136,6 +136,7 @@ export const statusCommand: CommandHandler = {
   name: 'status',
   async execute(interaction, ctx) {
     const lastCycle = await ctx.db.getMeta('last_poll_cycle_at');
+    const lastStatus = await ctx.db.getMeta('last_poll_status');
     const rateRaw = await ctx.db.getMeta('github_rate_limit');
     let rateText = 'Not yet polled';
     if (rateRaw) {
@@ -153,7 +154,7 @@ export const statusCommand: CommandHandler = {
       color: 0x2ea44f,
       title: 'GitHub Notification Bot — Status',
       fields: [
-        { name: 'Version', value: 'v0.2.0', inline: true },
+        { name: 'Version', value: 'v0.2.1', inline: true },
         { name: 'Runtime', value: 'Cloudflare Workers + D1', inline: true },
         { name: 'Tracked Accounts', value: `${accounts.length}`, inline: true },
         {
@@ -161,6 +162,7 @@ export const statusCommand: CommandHandler = {
           value: lastCycle ? `<t:${Math.floor(Date.parse(lastCycle) / 1000)}:R>` : 'Pending',
           inline: true
         },
+        { name: 'Poll Status', value: lastStatus ?? 'Pending', inline: true },
         { name: 'GitHub Rate Limit', value: rateText, inline: true }
       ]
     });

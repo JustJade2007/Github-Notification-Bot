@@ -1,6 +1,6 @@
 # GitHub Notification Bot
 
-A 100% free, serverless Discord bot (`v0.2.0`) running on **Cloudflare Workers + Cloudflare D1 (SQLite)** with **Discord HTTP Interactions** and a **2-minute Cron Trigger**, deployed automatically via GitHub Actions.
+A 100% free, serverless Discord bot (`v0.2.1`) running on **Cloudflare Workers + Cloudflare D1 (SQLite)** with **Discord HTTP Interactions** and a **2-minute Cron Trigger**, deployed automatically via GitHub Actions.
 
 ## Features
 
@@ -59,7 +59,7 @@ A 100% free, serverless Discord bot (`v0.2.0`) running on **Cloudflare Workers +
 - `DISCORD_CLIENT_ID` *(or `DISCORD_APPLICATION_ID`)*
 - `DISCORD_PUBLIC_KEY`
 - `ENCRYPTION_KEY` *(recommended: 64-char hex key via `node -e "console.log(require('crypto').randomBytes(32).toString('hex'))"`)
-- `GITHUB_TOKEN` *(optional host-level fallback PAT)*
+- `GH_PAT` *(optional host-level fallback GitHub Personal Access Token)*
 
 ---
 

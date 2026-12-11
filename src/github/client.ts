@@ -1,18 +1,26 @@
 import type { AccountType } from '../db/types.js';
+import { logger } from '../utils/logger.js';
 import type {
   AccountValidationResult,
+  CommitSummary,
   RateLimitStatus,
   RawGitHubEvent,
   RawWorkflowRun
 } from './types.js';
 
 const GITHUB_API_BASE = 'https://api.github.com';
-const USER_AGENT = 'Github-Notification-Bot/0.1.0';
+const USER_AGENT = 'Github-Notification-Bot/0.2.1';
 
 export interface EventsFetchResult {
   notModified: boolean;
   etag: string | null;
   events: RawGitHubEvent[];
+}
+
+export interface PushCommitsResult {
+  commits: CommitSummary[];
+  totalCommits: number;
+  compareUrl: string;
 }
 
 export class GitHubClient {
@@ -57,12 +65,30 @@ export class GitHubClient {
     }
   }
 
+  private async fetchWithAuthFallback(
+    url: string,
+    token?: string,
+    etag?: string | null
+  ): Promise<Response> {
+    const res = await fetch(url, { headers: this.buildHeaders(token, etag) });
+    this.updateRateLimit(res.headers);
+
+    if (res.status === 401 && token) {
+      logger.warn('GitHub API returned 401 with configured token; retrying unauthenticated.');
+      const retry = await fetch(url, { headers: this.buildHeaders(undefined, etag) });
+      this.updateRateLimit(retry.headers);
+      return retry;
+    }
+
+    return res;
+  }
+
   async validateAccount(login: string, token?: string): Promise<AccountValidationResult> {
     const cleanLogin = login.trim();
-    const res = await fetch(`${GITHUB_API_BASE}/users/${encodeURIComponent(cleanLogin)}`, {
-      headers: this.buildHeaders(token)
-    });
-    this.updateRateLimit(res.headers);
+    const res = await this.fetchWithAuthFallback(
+      `${GITHUB_API_BASE}/users/${encodeURIComponent(cleanLogin)}`,
+      token
+    );
 
     if (res.status === 404) {
       throw new Error(`GitHub account "${cleanLogin}" was not found.`);
@@ -100,10 +126,16 @@ export class GitHubClient {
           ? `${GITHUB_API_BASE}/users/${encodeURIComponent(login)}/events?per_page=50`
           : `${GITHUB_API_BASE}/users/${encodeURIComponent(login)}/events/public?per_page=50`;
 
-    const res = await fetch(endpoint, {
-      headers: this.buildHeaders(token, etag)
-    });
-    this.updateRateLimit(res.headers);
+    let res = await this.fetchWithAuthFallback(endpoint, token, etag);
+    // If authenticated /users/{login}/events failed with 401 and retried unauthenticated,
+    // /events requires auth for private events; fall back to /events/public if needed.
+    if (!res.ok && res.status !== 304 && accountType === 'user' && token) {
+      res = await this.fetchWithAuthFallback(
+        `${GITHUB_API_BASE}/users/${encodeURIComponent(login)}/events/public?per_page=50`,
+        undefined,
+        etag
+      );
+    }
 
     if (res.status === 304) {
       return {
@@ -125,6 +157,82 @@ export class GitHubClient {
     };
   }
 
+  async fetchPushCommits(
+    repoFullName: string,
+    beforeSha: string | null | undefined,
+    headSha: string,
+    token?: string
+  ): Promise<PushCommitsResult | null> {
+    const repoUrl = `https://github.com/${repoFullName}`;
+    const hasValidBefore = Boolean(beforeSha && !/^0+$/.test(beforeSha));
+
+    if (hasValidBefore) {
+      const compareEndpoint = `${GITHUB_API_BASE}/repos/${repoFullName}/compare/${beforeSha}...${headSha}`;
+      const res = await this.fetchWithAuthFallback(compareEndpoint, token);
+      if (res.ok) {
+        const data = (await res.json()) as {
+          html_url?: string;
+          total_commits?: number;
+          commits?: Array<{
+            sha?: string;
+            html_url?: string;
+            commit?: {
+              message?: string;
+              author?: { name?: string };
+            };
+            author?: { login?: string };
+          }>;
+        };
+
+        const raw = data.commits ?? [];
+        const commits: CommitSummary[] = raw.map((c) => {
+          const fullSha = c.sha ?? '';
+          const firstLine = (c.commit?.message ?? 'Commit').split('\n')[0] ?? 'Commit';
+          return {
+            sha: fullSha.slice(0, 7) || 'commit',
+            message: firstLine.length > 72 ? `${firstLine.slice(0, 71)}…` : firstLine,
+            authorName: c.commit?.author?.name ?? c.author?.login ?? 'unknown',
+            url: c.html_url ?? `${repoUrl}/commit/${fullSha}`
+          };
+        });
+
+        return {
+          commits,
+          totalCommits: data.total_commits ?? commits.length,
+          compareUrl: data.html_url ?? `${repoUrl}/compare/${beforeSha!.slice(0, 7)}...${headSha.slice(0, 7)}`
+        };
+      }
+    }
+
+    const singleEndpoint = `${GITHUB_API_BASE}/repos/${repoFullName}/commits/${headSha}`;
+    const res = await this.fetchWithAuthFallback(singleEndpoint, token);
+    if (!res.ok) return null;
+
+    const data = (await res.json()) as {
+      sha?: string;
+      html_url?: string;
+      commit?: {
+        message?: string;
+        author?: { name?: string };
+      };
+      author?: { login?: string };
+    };
+    const fullSha = data.sha ?? headSha;
+    const firstLine = (data.commit?.message ?? 'Commit').split('\n')[0] ?? 'Commit';
+    return {
+      commits: [
+        {
+          sha: fullSha.slice(0, 7) || 'commit',
+          message: firstLine.length > 72 ? `${firstLine.slice(0, 71)}…` : firstLine,
+          authorName: data.commit?.author?.name ?? data.author?.login ?? 'unknown',
+          url: data.html_url ?? `${repoUrl}/commit/${fullSha}`
+        }
+      ],
+      totalCommits: 1,
+      compareUrl: data.html_url ?? `${repoUrl}/commit/${fullSha}`
+    };
+  }
+
   async fetchAccountRepos(
     login: string,
     accountType: AccountType,
@@ -135,10 +243,7 @@ export class GitHubClient {
         ? `${GITHUB_API_BASE}/orgs/${encodeURIComponent(login)}/repos?sort=pushed&per_page=20`
         : `${GITHUB_API_BASE}/users/${encodeURIComponent(login)}/repos?sort=pushed&per_page=20`;
 
-    const res = await fetch(endpoint, {
-      headers: this.buildHeaders(token)
-    });
-    this.updateRateLimit(res.headers);
+    const res = await this.fetchWithAuthFallback(endpoint, token);
 
     if (!res.ok) {
       throw new Error(`GitHub repos API returned ${res.status} for ${login}`);
@@ -153,10 +258,7 @@ export class GitHubClient {
     token?: string
   ): Promise<RawWorkflowRun[]> {
     const endpoint = `${GITHUB_API_BASE}/repos/${repoFullName}/actions/runs?status=completed&per_page=10`;
-    const res = await fetch(endpoint, {
-      headers: this.buildHeaders(token)
-    });
-    this.updateRateLimit(res.headers);
+    const res = await this.fetchWithAuthFallback(endpoint, token);
 
     if (!res.ok) {
       return [];
