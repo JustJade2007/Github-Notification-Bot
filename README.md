@@ -30,6 +30,9 @@ A 100% free, serverless Discord bot (`v0.2.26`) running on **Cloudflare Workers 
 ### `/status` Command
 ![Status Command](assets/examples/status-command.png)
 
+### Interactive Rule Editor (`/rule edit`)
+![Interactive Rule Editor](assets/examples/edituiexample.png)
+
 ---
 
 ## Get Your Free Cloudflare Workers Endpoint & Set Up Discord

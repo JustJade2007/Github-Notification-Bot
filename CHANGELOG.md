@@ -7,6 +7,9 @@ All notable changes to this project will be documented in this file.
 ### Fixed
 - Fixed a bash quoting syntax error in `.github/workflows/ci-deploy.yml` (`Clean up merged or deleted branches from D1 on release push`) by passing the D1 query results via `ROWS_JSON` into a single-quoted `node --input-type=module` heredoc and using `execFileSync` argument arrays instead of nested `execSync` shell strings.
 
+### Changed
+- Added the interactive `/rule edit` UI screenshot to `README.md` and organized example screenshots under `assets/examples/`.
+
 ## [0.2.25] - 2026-12-10
 
 ### Changed
