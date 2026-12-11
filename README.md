@@ -1,6 +1,6 @@
 # GitHub Notification Bot
 
-A 100% free, serverless Discord bot (`v0.2.17`) running on **Cloudflare Workers + Cloudflare D1 (SQLite)** with **Discord HTTP Interactions** and a **2-minute Cron Trigger**, deployed automatically via GitHub Actions.
+A 100% free, serverless Discord bot (`v0.2.18`) running on **Cloudflare Workers + Cloudflare D1 (SQLite)** with **Discord HTTP Interactions** and a **2-minute Cron Trigger**, deployed automatically via GitHub Actions.
 
 ## Features
 
@@ -126,3 +126,10 @@ A 100% free, serverless Discord bot (`v0.2.17`) running on **Cloudflare Workers 
 - `/help [topic]` — View commands, event types, visible repositories, templates, preset colors, and permissions.
 - `/changelog [version]` — View recent updates or a specific version from `CHANGELOG.md`.
 - `/feedback` — Open the repository's GitHub Issues page to submit bug reports or feature requests.
+- `/credit` — View the creator's GitHub profile, repository link, and license.
+
+---
+
+## License
+
+Licensed under the **Creative Commons Attribution-NonCommercial 4.0 International (CC BY-NC 4.0)** license — see [LICENSE](LICENSE). You are free to copy and use this project with proper attribution, provided it is not used for any commercial or monetary gain.

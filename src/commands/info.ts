@@ -162,7 +162,7 @@ export const statusCommand: CommandHandler = {
       color: 0x2ea44f,
       title: 'GitHub Notification Bot — Status',
       fields: [
-        { name: 'Version', value: 'v0.2.17', inline: true },
+        { name: 'Version', value: 'v0.2.18', inline: true },
         { name: 'Runtime', value: 'Cloudflare Workers + D1', inline: true },
         { name: 'Tracked Accounts', value: `${accounts.length}`, inline: true },
         {
@@ -267,7 +267,7 @@ export const helpCommand: CommandHandler = {
           {
             name: 'Everyone',
             value:
-              'Can run `/settings`, `/rule list`, `/account list`, `/history notifications`, `/history changes`, `/status`, `/changelog`, `/feedback`, and `/help`.'
+              'Can run `/settings`, `/rule list`, `/account list`, `/history notifications`, `/history changes`, `/status`, `/changelog`, `/feedback`, `/credit`, and `/help`.'
           },
           {
             name: 'Bot Admins (Administrator, Manage Server, or Bot Admin Role)',
@@ -392,7 +392,8 @@ export const helpCommand: CommandHandler = {
             '`/history notifications | changes` — View past GitHub updates or admin edits',
             '`/status` — Check bot version, last poll cycle & GitHub API rate limit',
             '`/changelog` — View recent bot updates from `CHANGELOG.md`',
-            '`/feedback` — Open the GitHub Issues page to report bugs or request features'
+            '`/feedback` — Open the GitHub Issues page to report bugs or request features',
+            '`/credit` — View bot creator, GitHub repository link, and license'
           ].join('\n')
         }
       ]
@@ -439,6 +440,71 @@ export const feedbackCommand: CommandHandler = {
                 style: 5,
                 label: 'View Existing Issues',
                 url: REPO_ISSUES_URL
+              }
+            ]
+          }
+        ]
+      }
+    });
+  }
+};
+
+const CREATOR_GITHUB_URL = 'https://github.com/JustJade2007';
+const REPO_URL = 'https://github.com/JustJade2007/Github-Notification-Bot';
+const LICENSE_URL = 'https://creativecommons.org/licenses/by-nc/4.0/';
+
+export const creditCommand: CommandHandler = {
+  name: 'credit',
+  async execute() {
+    return jsonResponse({
+      type: InteractionResponseType.CHANNEL_MESSAGE_WITH_SOURCE,
+      data: {
+        flags: MessageFlags.EPHEMERAL,
+        embeds: [
+          {
+            color: 0x5865f2,
+            title: 'GitHub Notification Bot — Credits & License',
+            thumbnail: { url: 'https://github.com/JustJade2007.png' },
+            fields: [
+              {
+                name: 'Creator',
+                value: `[@JustJade2007](${CREATOR_GITHUB_URL})`,
+                inline: true
+              },
+              {
+                name: 'Repository',
+                value: `[JustJade2007/Github-Notification-Bot](${REPO_URL})`,
+                inline: true
+              },
+              {
+                name: 'License',
+                value: `[CC BY-NC 4.0](${LICENSE_URL}) — Free to copy and use with attribution; non-commercial use only.`,
+                inline: false
+              }
+            ]
+          }
+        ],
+        components: [
+          {
+            type: 1,
+            components: [
+              {
+                type: 2,
+                style: 5,
+                label: 'GitHub Profile',
+                url: CREATOR_GITHUB_URL
+              },
+              {
+                type: 2,
+                style: 5,
+                label: 'Bot Repository',
+                url: REPO_URL
+              },
+              {
+                type: 2,
+                style: 5,
+                label: 'License (CC BY-NC 4.0)',
+                url: LICENSE_URL
               }
             ]
           }

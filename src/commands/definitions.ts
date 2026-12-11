@@ -498,13 +498,17 @@ export const COMMAND_DEFINITIONS: APICommandDefinition[] = [
     description: 'Submit a bug report, feature request, or feedback on GitHub'
   },
   {
+    name: 'credit',
+    description: 'View bot creator credits, GitHub repository link, and license'
+  },
+  {
     name: 'changelog',
     description: 'View recent bot updates from CHANGELOG.md',
     options: [
       {
         type: Opt.STRING,
         name: 'version',
-        description: 'Specific version to view (e.g. 0.2.17), or omit for latest'
+        description: 'Specific version to view (e.g. 0.2.18), or omit for latest'
       }
     ]
   }

@@ -1,4 +1,6 @@
 import { describe, expect, it } from 'vitest';
+import { creditCommand } from '../src/commands/info.js';
+import type { CommandContext } from '../src/commands/types.js';
 import {
   buildRuleBuilderMessage,
   buildSetupPanel,
@@ -145,5 +147,31 @@ describe('interactive Discord UI builders', () => {
         }
       }
     }
+  });
+
+  it('renders /credit response with creator GitHub, bot repo, and CC BY-NC 4.0 license links', async () => {
+    const res = await creditCommand.execute(
+      { id: '1', application_id: '2', type: 2, token: 'tok' },
+      {} as CommandContext
+    );
+    const body = (await res.json()) as {
+      type: number;
+      data: {
+        flags: number;
+        embeds: Array<{ fields?: Array<{ value: string }> }>;
+        components: Array<{ components: Array<{ label: string; url: string }> }>;
+      };
+    };
+
+    expect(body.type).toBe(4);
+    const serialized = JSON.stringify(body.data);
+    expect(serialized).toContain('https://github.com/JustJade2007');
+    expect(serialized).toContain('https://github.com/JustJade2007/Github-Notification-Bot');
+    expect(serialized).toContain('https://creativecommons.org/licenses/by-nc/4.0/');
+    expect(body.data.components[0]?.components.map((b) => b.url)).toEqual([
+      'https://github.com/JustJade2007',
+      'https://github.com/JustJade2007/Github-Notification-Bot',
+      'https://creativecommons.org/licenses/by-nc/4.0/'
+    ]);
   });
 });

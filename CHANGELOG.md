@@ -2,6 +2,12 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.2.18] - 2026-12-10
+
+### Added
+- Added official **Creative Commons Attribution-NonCommercial 4.0 International (CC BY-NC 4.0)** `LICENSE` file.
+- Added `/credit` slash command (available to everyone) linking to `@JustJade2007`, the `JustJade2007/Github-Notification-Bot` repository, and the CC BY-NC 4.0 license.
+
 ## [0.2.17] - 2026-12-10
 
 ### Added
