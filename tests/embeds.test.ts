@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { NotificationRule } from '../src/db/types.js';
+import { sanitizeWebhookName } from '../src/discord/api.js';
 import { buildUpdateEmbed, renderMessageContent } from '../src/discord/embeds.js';
 import type { GitHubUpdate } from '../src/github/types.js';
 
@@ -83,5 +84,11 @@ describe('embeds & templates', () => {
     const embed = buildUpdateEmbed(update, baseRule);
     expect(embed.description).toContain('… and **3** more commits');
     expect(embed.color).toBe(0x00d4ff);
+  });
+
+  it('sanitizes forbidden Discord webhook usernames', () => {
+    expect(sanitizeWebhookName('Discord Bot Updates')).toBe('Bot Updates');
+    expect(sanitizeWebhookName('Discord', 'GitHub Updates')).toBe('GitHub Updates');
+    expect(sanitizeWebhookName('Clyde Bot')).toBe('Bot');
   });
 });

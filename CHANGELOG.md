@@ -2,6 +2,11 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.2.4] - 2026-12-10
+
+### Fixed
+- Added `sanitizeWebhookName()` in `src/discord/api.ts` to strip Discord-forbidden webhook username words (`discord`, `clyde`, `everyone`, `here`), preventing `400 Invalid Form Body (code 50035)` errors when a rule's `webhook_name` contains them.
+
 ## [0.2.3] - 2026-12-10
 
 ### Added

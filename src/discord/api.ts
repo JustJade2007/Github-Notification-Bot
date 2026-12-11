@@ -4,6 +4,27 @@ import type { APICommandDefinition, APIEmbed } from './types.js';
 
 const DISCORD_API_BASE = 'https://discord.com/api/v10';
 
+/**
+ * Sanitizes a webhook username so it complies with Discord's restrictions
+ * (forbids substrings like "discord" and "clyde", length 1-80).
+ */
+export function sanitizeWebhookName(
+  name: string | undefined,
+  fallback?: string
+): string | undefined {
+  if (!name) return fallback;
+  const cleaned = name
+    .replace(/\b(?:discord|clyde|everyone|here)\b/gi, '')
+    .replace(/discord|clyde/gi, '')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .slice(0, 80);
+  if (cleaned.length < 2) {
+    return fallback;
+  }
+  return cleaned;
+}
+
 interface DiscordWebhookRecord {
   id: string;
   token?: string;
@@ -144,7 +165,7 @@ export async function ensureChannelWebhook(
       'X-Audit-Log-Reason': 'Auto-created by GitHub Notification Bot'
     },
     body: JSON.stringify({
-      name: webhookName.slice(0, 80) || 'GitHub Updates',
+      name: sanitizeWebhookName(webhookName, 'GitHub Updates') ?? 'GitHub Updates',
       avatar: WEBHOOK_ICON_DATA_URI
     })
   });
@@ -186,7 +207,7 @@ export async function sendWebhookNotification(
     body: JSON.stringify({
       content: payload.content,
       embeds: payload.embeds,
-      username: payload.username,
+      username: sanitizeWebhookName(payload.username),
       allowed_mentions: {
         roles: payload.roleIds ?? []
       }
