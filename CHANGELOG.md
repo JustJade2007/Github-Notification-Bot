@@ -7,6 +7,7 @@ All notable changes to this project will be documented in this file.
 ### Added
 - Added `/changelog` slash command (available to everyone) that fetches and formats `CHANGELOG.md` from the repository, with an optional `version` filter and a direct link button to the full file on GitHub.
 - Added Discord notification and command example screenshots to `README.md` (`assets/examples/`).
+- Removed hardcoded personal endpoint URL from `wrangler.toml` and `README.md`; added optional `CLOUDFLARE_CUSTOM_DOMAIN` secret injection in `.github/workflows/ci-deploy.yml` and step-by-step instructions for obtaining a free Cloudflare Workers endpoint.
 
 ## [0.2.14] - 2026-12-10
 
@@ -120,7 +121,7 @@ All notable changes to this project will be documented in this file.
 - Replaced `setInterval` polling with Cloudflare Workers **Cron Trigger** (`*/2 * * * *`).
 - Updated `.github/workflows/ci-deploy.yml` to provision/migrate D1, deploy via `wrangler deploy`, sync Worker secrets, and register global slash commands using `CLOUDFLARE_API_TOKEN` and `CLOUDFLARE_ACCOUNT_ID`.
 - Updated `start.bat` to apply local D1 migrations and launch `wrangler dev`.
-- Configured custom domain route (`discordbot.justjade.cc`) in `wrangler.toml`.
+- Configured custom domain route support in `wrangler.toml`.
 
 ### Removed
 - Removed Docker and PaaS hosting files (`Dockerfile`, `docker-compose.yml`, `fly.toml`, `render.yaml`, `railway.json`) and legacy Node gateway entrypoint.

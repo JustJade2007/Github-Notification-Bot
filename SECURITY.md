@@ -18,4 +18,5 @@ If you discover a security vulnerability in this repository, please open a priva
   - Only Discord `Administrator` users can assign the Bot Admin role or set/clear the server's GitHub PAT.
 - **Production Requirements**:
   - Always set a strong 64-character hex `ENCRYPTION_KEY` via Wrangler secrets or GitHub Actions secrets.
+  - Configure any custom domain via the `CLOUDFLARE_CUSTOM_DOMAIN` GitHub Actions secret rather than committing private endpoint URLs to `wrangler.toml`.
   - Never commit `.env`, `.dev.vars`, `.wrangler/`, or `*.sqlite` files (all excluded in `.gitignore`).

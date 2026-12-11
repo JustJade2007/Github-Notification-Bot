@@ -32,20 +32,30 @@ A 100% free, serverless Discord bot (`v0.2.15`) running on **Cloudflare Workers 
 
 ---
 
-## Discord Bot Setup & Invite URL
+## Get Your Free Cloudflare Workers Endpoint & Set Up Discord
 
-1. Create an application in the [Discord Developer Portal](https://discord.com/developers/applications).
-2. Copy:
-   - **Public Key** (`DISCORD_PUBLIC_KEY`) from **General Information**
-   - **Application / Client ID** (`DISCORD_CLIENT_ID`) from **General Information**
-   - **Bot Token** (`DISCORD_TOKEN`) from **Bot**
-3. Deploy the Worker first (via GitHub Actions or `npm run deploy`) so you have your Worker URL or custom domain (e.g. `https://discordbot.justjade.cc`).
-4. In the Discord Developer Portal under **General Information → Interactions Endpoint URL**, set:
+1. **Create a free Cloudflare account & Workers subdomain**:
+   - Sign up at [dash.cloudflare.com](https://dash.cloudflare.com/) (free tier includes 100,000 requests/day, D1 SQLite, and Cron Triggers).
+   - Go to **Workers & Pages → Overview** and register your free `<your-subdomain>.workers.dev` subdomain.
+   - Copy your **Account ID** (`CLOUDFLARE_ACCOUNT_ID`) from the Cloudflare dashboard sidebar, and create an API token (`CLOUDFLARE_API_TOKEN`) under **My Profile → API Tokens** using the **Edit Cloudflare Workers** template (include **D1: Edit** permission).
+2. **Create a Discord Application**:
+   - Create an application in the [Discord Developer Portal](https://discord.com/developers/applications).
+   - Copy:
+     - **Public Key** (`DISCORD_PUBLIC_KEY`) from **General Information**
+     - **Application / Client ID** (`DISCORD_CLIENT_ID`) from **General Information**
+     - **Bot Token** (`DISCORD_TOKEN`) from **Bot**
+3. **Deploy the Worker** (via GitHub Actions or `npm run deploy`) to get your live endpoint URL:
    ```
-   https://discordbot.justjade.cc/interactions
+   https://github-notification-bot.<your-subdomain>.workers.dev
    ```
-   Discord will send an Ed25519-signed `PING` to verify it.
-5. Invite the bot to your server:
+   *(Optional: if you own a domain on Cloudflare and want to use it without committing it to `wrangler.toml`, set `CLOUDFLARE_CUSTOM_DOMAIN` in your GitHub Actions secrets.)*
+4. **Verify in Discord**:
+   - In the Discord Developer Portal under **General Information → Interactions Endpoint URL**, paste:
+     ```
+     https://github-notification-bot.<your-subdomain>.workers.dev/interactions
+     ```
+   - Click **Save Changes** (Discord will verify the Ed25519 signature automatically).
+5. **Invite the bot to your server**:
    - **Scopes**: `bot`, `applications.commands`
    - **Bot Permissions**: `View Channels`, `Send Messages`, `Embed Links`, `Manage Webhooks` (`536890368`)
    - URL format:
@@ -68,6 +78,7 @@ A 100% free, serverless Discord bot (`v0.2.15`) running on **Cloudflare Workers 
 ### Required GitHub Repository Secrets
 - `CLOUDFLARE_API_TOKEN`
 - `CLOUDFLARE_ACCOUNT_ID`
+- `CLOUDFLARE_CUSTOM_DOMAIN` *(optional: binds a private custom domain at deploy time without committing it to `wrangler.toml`)*
 - `DISCORD_TOKEN` *(or `DISCORD_BOT_TOKEN`)*
 - `DISCORD_CLIENT_ID` *(or `DISCORD_APPLICATION_ID`)*
 - `DISCORD_PUBLIC_KEY`
