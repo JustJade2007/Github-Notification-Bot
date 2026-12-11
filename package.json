@@ -1,0 +1,36 @@
+{
+  "name": "github-notification-bot",
+  "version": "0.2.25",
+  "license": "CC-BY-NC-4.0",
+  "description": "Cloudflare Workers Discord bot for customizable GitHub repository notifications via webhooks and D1.",
+  "type": "module",
+  "main": "src/worker.ts",
+  "scripts": {
+    "dev": "wrangler dev",
+    "build": "wrangler deploy --dry-run --outdir dist",
+    "deploy": "wrangler deploy",
+    "typecheck": "tsc --noEmit",
+    "lint": "eslint src tests",
+    "test": "vitest run",
+    "db:migrate:local": "wrangler d1 migrations apply github-notification-bot-db --local",
+    "db:migrate:remote": "wrangler d1 migrations apply github-notification-bot-db --remote",
+    "register-commands": "tsx src/scripts/registerCommands.ts"
+  },
+  "devDependencies": {
+    "@cloudflare/workers-types": "^4.20250214.0",
+    "@eslint/js": "^9.21.0",
+    "@types/better-sqlite3": "^7.6.13",
+    "@types/node": "^22.13.5",
+    "better-sqlite3": "^11.8.1",
+    "dotenv": "^16.4.7",
+    "eslint": "^9.21.0",
+    "tsx": "^4.19.3",
+    "typescript": "^5.8.2",
+    "typescript-eslint": "^8.25.0",
+    "vitest": "^3.0.7",
+    "wrangler": "^3.109.2"
+  },
+  "engines": {
+    "node": ">=22.0.0"
+  }
+}

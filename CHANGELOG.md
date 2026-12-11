@@ -1,0 +1,229 @@
+# Changelog
+
+All notable changes to this project will be documented in this file.
+
+## [0.2.25] - 2026-12-10
+
+### Changed
+- Expanded `SECURITY.md` with a comprehensive security policy covering supported versions, Ed25519 request verification, AES-256-GCM encryption at rest, secret redaction, RBAC, session-bound interactive UI controls, SQL/mention safety, and multi-branch Worker routing & CI/CD isolation.
+
+## [0.2.24] - 2026-12-10
+
+### Added
+- Added an interactive **Refresh** button to the `/status` embed so users can update the poll cycle, status, and GitHub rate limit in place without re-running `/status`.
+
+## [0.2.23] - 2026-12-10
+
+### Changed
+- Automatically syncs each server's default `Bot Release Updates` rule (when it still exists) to match the server's selected `/config branch`, and reverts its `branch_filter` back to `release` when the beta branch is merged, closed, or deleted.
+
+## [0.2.22] - 2026-12-10
+
+### Added
+- **Per-Server Branch Selection & Dynamic Branch Worker Routing**:
+  - Added `/config branch` (Administrator only) with live autocomplete so each Discord server can independently switch between `release` and any currently deployed beta branch.
+  - Added D1 migration `migrations/0005_guild_branch.sql` (`guild_configs.deploy_branch` and `deployed_branches` table).
+  - Updated `src/worker.ts` to route guild interactions to each server's selected branch Worker (while keeping `/config branch` handled safely on `release`) and automatically fall back to `release` if a branch is removed.
+  - Updated `.github/workflows/ci-deploy.yml` to deploy non-`release` branches as dedicated branch Workers (`github-notification-bot-b-<branch>`), register them in D1, and automatically delete the branch Worker and revert servers to `release` when a branch is merged, closed, or deleted.
+
+## [0.2.22] - 2026-12-10
+
+### Added
+- **Per-Server Branch Selection & Dynamic Branch Worker Routing**:
+  - Added `/config branch` (Administrator only) with live autocomplete so each Discord server can independently switch between `release` and any currently deployed beta branch.
+  - Added D1 migration `migrations/0005_guild_branch.sql` (`guild_configs.deploy_branch` and `deployed_branches` table).
+  - Updated `src/worker.ts` to route guild interactions to each server's selected branch Worker (while keeping `/config branch` handled safely on `release`) and automatically fall back to `release` if a branch is removed.
+  - Updated `.github/workflows/ci-deploy.yml` to deploy non-`release` branches as dedicated branch Workers (`github-notification-bot-b-<branch>`), register them in D1, and automatically delete the branch Worker and revert servers to `release` when a branch is merged, closed, or deleted.
+
+## [0.2.21] - 2026-12-10
+
+### Changed
+- Updated the default `Bot Release Updates` rule created for brand-new servers to track `commits`, `pr_created`, and `pr_merged` on the `release` branch of `JustJade2007/Github-Notification-Bot`.
+
+## [0.2.20] - 2026-12-10
+
+### Changed
+- Updated `.github/workflows/ci-deploy.yml` with a **Beta Branch Deployment Gate**:
+  - Automatic deployments are restricted to the `release` branch (`production` environment) by default.
+  - Admins can deploy any existing branch via **Actions → Run workflow** using GitHub's native branch selector with `allow_beta_deploy` checked (`beta` environment), which sets `ACTIVE_DEPLOY_BRANCH`.
+  - Merging the active beta branch into `release` (or running `reset_to_release`) automatically resets `ACTIVE_DEPLOY_BRANCH` back to `release`.
+
+## [0.2.20] - 2026-12-10
+
+### Changed
+- Updated `.github/workflows/ci-deploy.yml` with a **Beta Branch Deployment Gate**:
+  - Automatic deployments are restricted to the `release` branch (`production` environment) by default.
+  - Admins can deploy any existing branch via **Actions → Run workflow** using GitHub's native branch selector with `allow_beta_deploy` checked (`beta` environment), which sets `ACTIVE_DEPLOY_BRANCH`.
+  - Merging the active beta branch into `release` (or running `reset_to_release`) automatically resets `ACTIVE_DEPLOY_BRANCH` back to `release`.
+
+## [0.2.19] - 2026-12-10
+
+### Added
+- Per-rule **Role-Ping Cooldown** (`ping_cooldown`, default **30 minutes**, customizable `0–1440` minutes via `/rule create`, `/rule edit`, and the interactive Rule Builder UI, with D1 migration `migrations/0004_ping_cooldown.sql`).
+- When multiple updates match the same rule within the cooldown window, notification embeds are still delivered without re-pinging the configured roles.
+
+## [0.2.18] - 2026-12-10
+
+### Added
+- Added official **Creative Commons Attribution-NonCommercial 4.0 International (CC BY-NC 4.0)** `LICENSE` file.
+- Added `/credit` slash command (available to everyone) linking to `@JustJade2007`, the `JustJade2007/Github-Notification-Bot` repository, and the CC BY-NC 4.0 license.
+
+## [0.2.18] - 2026-12-10
+
+### Added
+- Added official **Creative Commons Attribution-NonCommercial 4.0 International (CC BY-NC 4.0)** `LICENSE` file.
+- Added `/credit` slash command (available to everyone) linking to `@JustJade2007`, the `JustJade2007/Github-Notification-Bot` repository, and the CC BY-NC 4.0 license.
+
+## [0.2.17] - 2026-12-10
+
+### Added
+- **Interactive Discord UI** for `/setup`, `/rule create`, and `/rule edit` when invoked with no arguments (or partial arguments):
+  - `/setup` opens an interactive panel with a Discord Channel picker, Poll Interval selector, **Add GitHub Account** modal, and **Create a Rule →** shortcut.
+  - `/rule create` opens a tabbed **Rule Builder** (`Basics & Events`, `Repos & Branches`, `Pings & Style`) with a multi-select event checklist (all 17 event types), live GitHub repository multi-select, Role & Channel pickers, preset color selector, pre-release/preview toggles, and **Name & Text** / **Wildcards & Branches** modals.
+  - `/rule edit` (with no arguments) opens a **Rule Picker** dropdown and loads the selected rule into the tabbed editor with **Save**, **Enable/Disable**, and **Delete** (with confirmation).
+  - Passing full arguments directly to `/setup`, `/rule create`, or `/rule edit` continues to work as a one-shot command.
+
+## [0.2.16] - 2026-12-10
+
+### Added
+- Granular event types for **Issues** (`issue_created`, `issue_deleted`, `issue_modified`, `issue_comment`), **Pull Requests** (`pr_created`, `pr_comment`, `pr_merged`), and **Account Repositories** (`repo_created`, `repo_deleted`), selectable individually in `/rule create`, `/rule edit`, `/rule test`, and `/history notifications`.
+- Preserved backward compatibility for existing umbrella event categories (`issues`, `prs`, `repos`), which automatically match their respective granular sub-events.
+- Added `PullRequestReviewCommentEvent`, `PullRequestReviewEvent`, and `IssueCommentEvent` parsing in `src/github/events.ts`.
+- Added lightweight D1 snapshot diffing in `GitHubPoller` (`fetchAccountRepoDetails` and `fetchRepoIssues`) to reliably detect repository creations/deletions and issue edits/deletions even when GitHub's Events API omits them.
+
+## [0.2.15] - 2026-12-10
+
+### Added
+- Added `/changelog` slash command (available to everyone) that fetches and formats `CHANGELOG.md` from the repository, with an optional `version` filter and a direct link button to the full file on GitHub.
+- Added Discord notification and command example screenshots to `README.md` (`assets/examples/`).
+- Removed hardcoded personal endpoint URL from `wrangler.toml` and `README.md`; added optional `CLOUDFLARE_CUSTOM_DOMAIN` secret injection in `.github/workflows/ci-deploy.yml` and step-by-step instructions for obtaining a free Cloudflare Workers endpoint.
+
+## [0.2.14] - 2026-12-10
+
+### Added
+- Added `/feedback` slash command (available to everyone) with direct link buttons to the repository's GitHub Issues page (`/issues` and `/issues/new/choose`).
+
+## [0.2.14] - 2026-12-10
+
+### Added
+- Added `/feedback` slash command (available to everyone) with direct link buttons to the repository's GitHub Issues page (`/issues` and `/issues/new/choose`).
+
+## [0.2.13] - 2026-12-10
+
+### Added
+- Contributor attribution and GitHub profile pictures (PFPs) at the bottom of **Pull Request** and **Commit** notification embeds:
+  - Hydrates all commit authors on Pull Requests (`fetchPullRequestContributors`) and Push comparisons (`fetchPushCommits`), and merges contributors across batched commit updates.
+  - Displays a `Contributors (N)` field with clickable GitHub profile links, sets the footer icon to the lead contributor's GitHub PFP, and appends compact contributor PFP cards when multiple contributors are present.
+
+## [0.2.13] - 2026-12-10
+
+### Added
+- Contributor attribution and GitHub profile pictures (PFPs) at the bottom of **Pull Request** and **Commit** notification embeds:
+  - Hydrates all commit authors on Pull Requests (`fetchPullRequestContributors`) and Push comparisons (`fetchPushCommits`), and merges contributors across batched commit updates.
+  - Displays a `Contributors (N)` field with clickable GitHub profile links, sets the footer icon to the lead contributor's GitHub PFP, and appends compact contributor PFP cards when multiple contributors are present.
+
+## [0.2.12] - 2026-12-10
+
+### Added
+- Admin `/rule test` command to simulate any GitHub event (`commits`, `releases`, `prs`, `issues`, `repos`, `branches_tags`, `stars_forks`, `workflows`) on a hypothetical repository/branch, explain exact mismatch reasons if filtered out, preview the rendered embed ephemerally, or optionally send it to the rule's channel (`send: true`).
+
+## [0.2.12] - 2026-12-10
+
+### Added
+- Admin `/rule test` command to simulate any GitHub event (`commits`, `releases`, `prs`, `issues`, `repos`, `branches_tags`, `stars_forks`, `workflows`) on a hypothetical repository/branch, explain exact mismatch reasons if filtered out, preview the rendered embed ephemerally, or optionally send it to the rule's channel (`send: true`).
+
+## [0.2.11] - 2026-12-10
+
+### Added
+- Automatically creates a default `Bot Release Updates` rule (tracking commits to the `release` branch of `JustJade2007/Github-Notification-Bot`) when a brand-new Discord server initializes for the first time, without modifying any existing servers.
+
+## [0.2.10] - 2026-12-10
+
+### Added
+- Added `branch_mode` (`default` = primary/default branch only, `all` = all branches, `include` = only listed branches, `exclude` = all except listed branches) to `/rule create` and `/rule edit` (with D1 migration `migrations/0003_branch_mode.sql`).
+- Added multi-branch direct commit polling (`fetchRepoBranches` + `fetchRepoDefaultBranch`) so rules tracking `all`, `include`, or `exclude` branches detect commits on non-default branches (such as `beta-test`) immediately while keeping `0` extra `/commits` calls when branch heads haven't changed.
+
+## [0.2.9] - 2026-12-10
+
+### Added
+- Rich repository image previews and author thumbnails on notification embeds:
+  - Extracts non-badge screenshots from release notes, release image assets, pull requests, and issue bodies.
+  - Generates GitHub OpenGraph social preview cards for public repositories on releases, PRs, issues, repo events, and stars/forks.
+  - Added per-rule `show_previews` toggle and custom `image_url` banner support on `/rule create` and `/rule edit` (with D1 migration `migrations/0002_rule_previews.sql`).
+
+## [0.2.8] - 2026-12-10
+
+### Added
+- Topic-based `/help` options: `Overview & Commands`, `Event Types & Filters`, `Visible Repositories` (live list of visible repos for each tracked account), `Message Templates & Placeholders`, `Preset Embed Colors`, and `Permissions & Security`.
+
+## [0.2.8] - 2026-12-10
+
+### Added
+- Topic-based `/help` options: `Overview & Commands`, `Event Types & Filters`, `Visible Repositories` (live list of visible repos for each tracked account), `Message Templates & Placeholders`, `Preset Embed Colors`, and `Permissions & Security`.
+
+## [0.2.7] - 2026-12-10
+
+### Changed
+- Batched multiple updates matching the same rule within a poll cycle into a single Discord webhook message (and merged multiple commits on the same repository/branch into a single combined embed).
+
+## [0.2.6] - 2026-12-10
+
+### Added
+- Added preset embed color names (`blurple`, `cyan`, `green`, `red`, `orange`, `amber`, `yellow`, `purple`, `pink`, `teal`, `blue`, `white`, `dark`) with Discord slash-command autocomplete on `/rule create` and `/rule edit` alongside custom hex codes.
+
+## [0.2.5] - 2026-12-10
+
+### Changed
+- `/rule create` and `/rule edit` now automatically default `repo_mode` to `include` when `repos` is provided without an explicit mode, and `all` when both are empty.
+
+## [0.2.4] - 2026-12-10
+
+### Fixed
+- Added `sanitizeWebhookName()` in `src/discord/api.ts` to strip Discord-forbidden webhook username words (`discord`, `clyde`, `everyone`, `here`), preventing `400 Invalid Form Body (code 50035)` errors when a rule's `webhook_name` contains them.
+
+## [0.2.3] - 2026-12-10
+
+### Added
+- Secret-redacted per-account poll diagnostics, webhook dispatch errors, and GitHub rate-limit reporting in `/poll` and `/status` (`last_poll_status`).
+- Error propagation in `fetchRecentRepoCommits` when GitHub returns non-2xx responses (such as `403` rate limits).
+
+## [0.2.2] - 2026-12-10
+
+### Added
+- Direct repository commit polling in `GitHubPoller` (`fetchRecentRepoCommits`) for explicit `include` rules and recently pushed repos so commits on new repositories are detected immediately even when GitHub's Events API lags or omits them.
+- Admin `/poll` slash command to trigger an immediate poll cycle on demand and report accounts checked, notifications sent, and poll status.
+
+## [0.2.1] - 2026-12-10
+
+### Fixed
+- Stopped `.github/workflows/ci-deploy.yml` from uploading the ephemeral GitHub Actions `secrets.GITHUB_TOKEN` to Cloudflare Workers (now uses optional `GH_PAT` and deletes any stale `GITHUB_TOKEN` secret when unset).
+- Updated `parseGitHubEvent` and `GitHubPoller` to handle slim GitHub `PushEvent` payloads (which omit `commits` and `size`) by hydrating commit details via the GitHub Compare/Commit API before building embeds.
+- Added automatic unauthenticated `401` retry fallback in `GitHubClient` and `Poll Status` reporting in `/status`.
+
+## [0.2.0] - 2026-12-10
+
+### Changed
+- Migrated from an always-on Node.js/Docker process to a **Cloudflare Workers** serverless architecture (`wrangler.toml`) with zero runtime npm dependencies.
+- Replaced `discord.js` gateway client with **Discord HTTP Interactions** (`Ed25519` Web Crypto signature verification + Discord REST API v10).
+- Replaced local `better-sqlite3` runtime storage with **Cloudflare D1** and SQL migrations (`migrations/0001_init.sql`).
+- Replaced Node `node:crypto` runtime encryption with **Web Crypto API (`crypto.subtle`)** AES-256-GCM.
+- Replaced `setInterval` polling with Cloudflare Workers **Cron Trigger** (`*/2 * * * *`).
+- Updated `.github/workflows/ci-deploy.yml` to provision/migrate D1, deploy via `wrangler deploy`, sync Worker secrets, and register global slash commands using `CLOUDFLARE_API_TOKEN` and `CLOUDFLARE_ACCOUNT_ID`.
+- Updated `start.bat` to apply local D1 migrations and launch `wrangler dev`.
+- Configured custom domain route support in `wrangler.toml`.
+
+### Removed
+- Removed Docker and PaaS hosting files (`Dockerfile`, `docker-compose.yml`, `fly.toml`, `render.yaml`, `railway.json`) and legacy Node gateway entrypoint.
+
+### Fixed
+- Added `NODE-ED25519` fallback in `src/discord/verify.ts` for Cloudflare Workers Ed25519 signature verification, safe secret-readiness flags on `GET /health`, and per-secret conditional syncing in `.github/workflows/ci-deploy.yml`.
+- Supported `DISCORD_BOT_TOKEN` and `DISCORD_APPLICATION_ID` as fallback GitHub Actions secret names in `.github/workflows/ci-deploy.yml`.
+- Added safe Ed25519 key/runtime diagnostics (`ed25519`) to `GET /health` without exposing any secret values.
+
+## [0.1.0] - 2026-12-10
+
+### Added
+- Initial Discord GitHub Notification Bot with multi-account polling, flexible rule engine, auto-managed webhooks, AES-256-GCM secret encryption, role-based permissions, and audit/notification history.
+
+### Fixed
+- Moved secret checks in `.github/workflows/ci-deploy.yml` `deploy` job to job-level `env:` variables so step `if:` conditions do not reference the `secrets` context directly.

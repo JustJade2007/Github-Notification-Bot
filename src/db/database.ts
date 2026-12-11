@@ -1,0 +1,908 @@
+import { redactSecrets } from '../utils/redact.js';
+import {
+  expandEventTypeFilter,
+  type AccountType,
+  type AuditLogEntry,
+  type BranchMode,
+  type DeployedBranch,
+  type EventType,
+  type GuildConfig,
+  type NotificationHistoryEntry,
+  type NotificationRule,
+  type PaginatedResult,
+  type RepoMode,
+  type TrackedAccount
+} from './types.js';
+
+interface GuildConfigRow {
+  guild_id: string;
+  default_channel_id: string | null;
+  default_webhook_id: string | null;
+  default_webhook_token_enc: string | null;
+  admin_role_id: string | null;
+  github_token_enc: string | null;
+  poll_interval_seconds: number;
+  deploy_branch?: string;
+  created_at: string;
+  updated_at: string;
+}
+
+interface DeployedBranchRow {
+  branch: string;
+  worker_name: string;
+  worker_url: string;
+  commit_sha: string | null;
+  updated_at: string;
+}
+
+interface TrackedAccountRow {
+  id: number;
+  guild_id: string;
+  github_login: string;
+  account_type: AccountType;
+  last_event_id: string | null;
+  etag: string | null;
+  last_polled_at: string | null;
+  baseline_initialized: number;
+  created_at: string;
+}
+
+interface NotificationRuleRow {
+  id: number;
+  guild_id: string;
+  account_id: number;
+  account_login?: string;
+  name: string;
+  repo_mode: RepoMode;
+  repo_list: string;
+  events: string;
+  branch_mode: BranchMode;
+  branch_filter: string | null;
+  include_prereleases: number;
+  role_ids: string;
+  ping_cooldown_minutes: number;
+  last_ping_at: string | null;
+  message_template: string | null;
+  embed_color: string | null;
+  show_previews: number;
+  image_url: string | null;
+  webhook_name: string | null;
+  channel_id: string | null;
+  webhook_id: string | null;
+  webhook_token_enc: string | null;
+  enabled: number;
+  created_at: string;
+  updated_at: string;
+}
+
+interface NotificationHistoryRow {
+  id: number;
+  guild_id: string;
+  rule_id: number | null;
+  account_login: string;
+  repo_name: string;
+  event_type: EventType;
+  summary: string;
+  url: string | null;
+  channel_id: string;
+  sent_at: string;
+}
+
+interface AuditLogRow {
+  id: number;
+  guild_id: string;
+  user_id: string;
+  user_tag: string;
+  action: string;
+  details: string;
+  created_at: string;
+}
+
+const DEFAULT_BOT_ACCOUNT = 'JustJade2007';
+const DEFAULT_BOT_REPO = 'Github-Notification-Bot';
+const DEFAULT_BOT_BRANCH = 'release';
+const DEFAULT_BOT_RULE_NAME = 'Bot Release Updates';
+
+function nowIso(): string {
+  return new Date().toISOString();
+}
+
+function safeJsonArray<T>(raw: string): T[] {
+  try {
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) ? (parsed as T[]) : [];
+  } catch {
+    return [];
+  }
+}
+
+export class BotDatabase {
+  constructor(private readonly db: D1Database) {}
+
+  // --- Bot Meta ---
+
+  async getMeta(key: string): Promise<string | null> {
+    const row = await this.db
+      .prepare('SELECT value FROM bot_meta WHERE key = ?')
+      .bind(key)
+      .first<{ value: string }>();
+    return row?.value ?? null;
+  }
+
+  async setMeta(key: string, value: string): Promise<void> {
+    await this.db
+      .prepare(
+        `INSERT INTO bot_meta (key, value) VALUES (?, ?)
+         ON CONFLICT(key) DO UPDATE SET value = excluded.value`
+      )
+      .bind(key, value)
+      .run();
+  }
+
+  async deleteMeta(key: string): Promise<void> {
+    await this.db.prepare('DELETE FROM bot_meta WHERE key = ?').bind(key).run();
+  }
+
+  // --- Guild Config ---
+
+  private mapGuildConfig(row: GuildConfigRow): GuildConfig {
+    return {
+      guildId: row.guild_id,
+      defaultChannelId: row.default_channel_id,
+      defaultWebhookId: row.default_webhook_id,
+      defaultWebhookTokenEnc: row.default_webhook_token_enc,
+      adminRoleId: row.admin_role_id,
+      githubTokenEnc: row.github_token_enc,
+      pollIntervalSeconds: row.poll_interval_seconds,
+      deployBranch: row.deploy_branch ?? 'release',
+      createdAt: row.created_at,
+      updatedAt: row.updated_at
+    };
+  }
+
+  async getGuildConfig(guildId: string): Promise<GuildConfig | null> {
+    const row = await this.db
+      .prepare('SELECT * FROM guild_configs WHERE guild_id = ?')
+      .bind(guildId)
+      .first<GuildConfigRow>();
+    return row ? this.mapGuildConfig(row) : null;
+  }
+
+  async ensureGuildConfig(guildId: string, defaultPollInterval = 120): Promise<GuildConfig> {
+    const existing = await this.getGuildConfig(guildId);
+    if (existing) return existing;
+    const now = nowIso();
+    await this.db
+      .prepare(
+        `INSERT INTO guild_configs (guild_id, poll_interval_seconds, created_at, updated_at)
+         VALUES (?, ?, ?, ?)`
+      )
+      .bind(guildId, defaultPollInterval, now, now)
+      .run();
+
+    // Seed default bot release updates rule only for brand-new servers
+    const account = await this.addTrackedAccount(guildId, DEFAULT_BOT_ACCOUNT, 'user');
+    await this.createRule({
+      guildId,
+      accountId: account.id,
+      name: DEFAULT_BOT_RULE_NAME,
+      repoMode: 'include',
+      repoList: [DEFAULT_BOT_REPO],
+      events: ['commits', 'pr_created', 'pr_merged'],
+      branchMode: 'include',
+      branchFilter: DEFAULT_BOT_BRANCH,
+      showPreviews: true
+    });
+
+    return (await this.getGuildConfig(guildId))!;
+  }
+
+  async setDefaultChannelWebhook(
+    guildId: string,
+    channelId: string,
+    webhookId: string,
+    webhookTokenEnc: string
+  ): Promise<GuildConfig> {
+    await this.ensureGuildConfig(guildId);
+    await this.db
+      .prepare(
+        `UPDATE guild_configs
+         SET default_channel_id = ?, default_webhook_id = ?, default_webhook_token_enc = ?, updated_at = ?
+         WHERE guild_id = ?`
+      )
+      .bind(channelId, webhookId, webhookTokenEnc, nowIso(), guildId)
+      .run();
+    return (await this.getGuildConfig(guildId))!;
+  }
+
+  async setAdminRole(guildId: string, roleId: string | null): Promise<GuildConfig> {
+    await this.ensureGuildConfig(guildId);
+    await this.db
+      .prepare('UPDATE guild_configs SET admin_role_id = ?, updated_at = ? WHERE guild_id = ?')
+      .bind(roleId, nowIso(), guildId)
+      .run();
+    return (await this.getGuildConfig(guildId))!;
+  }
+
+  async setGuildGithubToken(guildId: string, tokenEnc: string | null): Promise<GuildConfig> {
+    await this.ensureGuildConfig(guildId);
+    await this.db
+      .prepare('UPDATE guild_configs SET github_token_enc = ?, updated_at = ? WHERE guild_id = ?')
+      .bind(tokenEnc, nowIso(), guildId)
+      .run();
+    return (await this.getGuildConfig(guildId))!;
+  }
+
+  async setPollInterval(guildId: string, seconds: number): Promise<GuildConfig> {
+    await this.ensureGuildConfig(guildId);
+    await this.db
+      .prepare(
+        'UPDATE guild_configs SET poll_interval_seconds = ?, updated_at = ? WHERE guild_id = ?'
+      )
+      .bind(seconds, nowIso(), guildId)
+      .run();
+    return (await this.getGuildConfig(guildId))!;
+  }
+
+  async setGuildDeployBranch(guildId: string, branch: string): Promise<GuildConfig> {
+    await this.ensureGuildConfig(guildId);
+    const now = nowIso();
+    await this.db
+      .prepare('UPDATE guild_configs SET deploy_branch = ?, updated_at = ? WHERE guild_id = ?')
+      .bind(branch, now, guildId)
+      .run();
+    await this.db
+      .prepare(
+        `UPDATE notification_rules
+         SET branch_mode = 'include', branch_filter = ?, updated_at = ?
+         WHERE guild_id = ? AND LOWER(name) = LOWER(?)`
+      )
+      .bind(branch, now, guildId, DEFAULT_BOT_RULE_NAME)
+      .run();
+    return (await this.getGuildConfig(guildId))!;
+  }
+
+  // --- Deployed Branches ---
+
+  async listDeployedBranches(): Promise<DeployedBranch[]> {
+    const res = await this.db
+      .prepare('SELECT * FROM deployed_branches ORDER BY updated_at DESC, branch ASC')
+      .all<DeployedBranchRow>();
+    return res.results.map((r) => ({
+      branch: r.branch,
+      workerName: r.worker_name,
+      workerUrl: r.worker_url,
+      commitSha: r.commit_sha,
+      updatedAt: r.updated_at
+    }));
+  }
+
+  async getDeployedBranch(branch: string): Promise<DeployedBranch | null> {
+    const row = await this.db
+      .prepare('SELECT * FROM deployed_branches WHERE LOWER(branch) = LOWER(?)')
+      .bind(branch)
+      .first<DeployedBranchRow>();
+    if (!row) return null;
+    return {
+      branch: row.branch,
+      workerName: row.worker_name,
+      workerUrl: row.worker_url,
+      commitSha: row.commit_sha,
+      updatedAt: row.updated_at
+    };
+  }
+
+  async upsertDeployedBranch(entry: {
+    branch: string;
+    workerName: string;
+    workerUrl: string;
+    commitSha?: string | null;
+  }): Promise<void> {
+    await this.db
+      .prepare(
+        `INSERT INTO deployed_branches (branch, worker_name, worker_url, commit_sha, updated_at)
+         VALUES (?, ?, ?, ?, ?)
+         ON CONFLICT(branch) DO UPDATE SET
+           worker_name = excluded.worker_name,
+           worker_url = excluded.worker_url,
+           commit_sha = excluded.commit_sha,
+           updated_at = excluded.updated_at`
+      )
+      .bind(entry.branch, entry.workerName, entry.workerUrl, entry.commitSha ?? null, nowIso())
+      .run();
+  }
+
+  async removeDeployedBranch(branch: string): Promise<void> {
+    const now = nowIso();
+    await this.db
+      .prepare('DELETE FROM deployed_branches WHERE LOWER(branch) = LOWER(?)')
+      .bind(branch)
+      .run();
+    await this.db
+      .prepare(
+        `UPDATE notification_rules
+         SET branch_mode = 'include', branch_filter = 'release', updated_at = ?
+         WHERE LOWER(name) = LOWER(?)
+           AND guild_id IN (SELECT guild_id FROM guild_configs WHERE LOWER(deploy_branch) = LOWER(?))`
+      )
+      .bind(now, DEFAULT_BOT_RULE_NAME, branch)
+      .run();
+    await this.db
+      .prepare(
+        `UPDATE guild_configs SET deploy_branch = 'release', updated_at = ? WHERE LOWER(deploy_branch) = LOWER(?)`
+      )
+      .bind(now, branch)
+      .run();
+  }
+
+  // --- Tracked Accounts ---
+
+  private mapAccount(row: TrackedAccountRow): TrackedAccount {
+    return {
+      id: row.id,
+      guildId: row.guild_id,
+      githubLogin: row.github_login,
+      accountType: row.account_type,
+      lastEventId: row.last_event_id,
+      etag: row.etag,
+      lastPolledAt: row.last_polled_at,
+      baselineInitialized: row.baseline_initialized === 1,
+      createdAt: row.created_at
+    };
+  }
+
+  async addTrackedAccount(
+    guildId: string,
+    githubLogin: string,
+    accountType: AccountType
+  ): Promise<TrackedAccount> {
+    await this.ensureGuildConfig(guildId);
+    const now = nowIso();
+    await this.db
+      .prepare(
+        `INSERT INTO tracked_accounts (guild_id, github_login, account_type, created_at)
+         VALUES (?, ?, ?, ?)`
+      )
+      .bind(guildId, githubLogin, accountType, now)
+      .run();
+    return (await this.getTrackedAccountByLogin(guildId, githubLogin))!;
+  }
+
+  async getTrackedAccountById(id: number): Promise<TrackedAccount | null> {
+    const row = await this.db
+      .prepare('SELECT * FROM tracked_accounts WHERE id = ?')
+      .bind(id)
+      .first<TrackedAccountRow>();
+    return row ? this.mapAccount(row) : null;
+  }
+
+  async getTrackedAccountByLogin(
+    guildId: string,
+    githubLogin: string
+  ): Promise<TrackedAccount | null> {
+    const row = await this.db
+      .prepare(
+        'SELECT * FROM tracked_accounts WHERE guild_id = ? AND LOWER(github_login) = LOWER(?)'
+      )
+      .bind(guildId, githubLogin)
+      .first<TrackedAccountRow>();
+    return row ? this.mapAccount(row) : null;
+  }
+
+  async listTrackedAccounts(guildId?: string): Promise<TrackedAccount[]> {
+    const result = guildId
+      ? await this.db
+          .prepare('SELECT * FROM tracked_accounts WHERE guild_id = ? ORDER BY github_login ASC')
+          .bind(guildId)
+          .all<TrackedAccountRow>()
+      : await this.db
+          .prepare('SELECT * FROM tracked_accounts ORDER BY id ASC')
+          .all<TrackedAccountRow>();
+    return result.results.map((r) => this.mapAccount(r));
+  }
+
+  async removeTrackedAccount(guildId: string, githubLogin: string): Promise<boolean> {
+    const res = await this.db
+      .prepare('DELETE FROM tracked_accounts WHERE guild_id = ? AND LOWER(github_login) = LOWER(?)')
+      .bind(guildId, githubLogin)
+      .run();
+    return (res.meta.changes ?? 0) > 0;
+  }
+
+  async updateAccountPollState(
+    accountId: number,
+    fields: {
+      etag?: string | null;
+      lastEventId?: string | null;
+      lastPolledAt?: string;
+      baselineInitialized?: boolean;
+    }
+  ): Promise<void> {
+    const sets: string[] = [];
+    const values: unknown[] = [];
+
+    if (fields.etag !== undefined) {
+      sets.push('etag = ?');
+      values.push(fields.etag);
+    }
+    if (fields.lastEventId !== undefined) {
+      sets.push('last_event_id = ?');
+      values.push(fields.lastEventId);
+    }
+    if (fields.lastPolledAt !== undefined) {
+      sets.push('last_polled_at = ?');
+      values.push(fields.lastPolledAt);
+    }
+    if (fields.baselineInitialized !== undefined) {
+      sets.push('baseline_initialized = ?');
+      values.push(fields.baselineInitialized ? 1 : 0);
+    }
+
+    if (sets.length === 0) return;
+    values.push(accountId);
+    await this.db
+      .prepare(`UPDATE tracked_accounts SET ${sets.join(', ')} WHERE id = ?`)
+      .bind(...values)
+      .run();
+  }
+
+  // --- Notification Rules ---
+
+  private mapRule(row: NotificationRuleRow): NotificationRule {
+    return {
+      id: row.id,
+      guildId: row.guild_id,
+      accountId: row.account_id,
+      accountLogin: row.account_login,
+      name: row.name,
+      repoMode: row.repo_mode,
+      repoList: safeJsonArray<string>(row.repo_list),
+      events: safeJsonArray<EventType>(row.events),
+      branchMode: row.branch_mode ?? 'default',
+      branchFilter: row.branch_filter,
+      includePrereleases: row.include_prereleases === 1,
+      roleIds: safeJsonArray<string>(row.role_ids),
+      pingCooldownMinutes: row.ping_cooldown_minutes ?? 30,
+      lastPingAt: row.last_ping_at ?? null,
+      messageTemplate: row.message_template,
+      embedColor: row.embed_color,
+      showPreviews: row.show_previews !== 0,
+      imageUrl: row.image_url,
+      webhookName: row.webhook_name,
+      channelId: row.channel_id,
+      webhookId: row.webhook_id,
+      webhookTokenEnc: row.webhook_token_enc,
+      enabled: row.enabled === 1,
+      createdAt: row.created_at,
+      updatedAt: row.updated_at
+    };
+  }
+
+  async createRule(input: {
+    guildId: string;
+    accountId: number;
+    name: string;
+    repoMode: RepoMode;
+    repoList: string[];
+    events: EventType[];
+    branchMode?: BranchMode;
+    branchFilter?: string | null;
+    includePrereleases?: boolean;
+    roleIds?: string[];
+    pingCooldownMinutes?: number;
+    messageTemplate?: string | null;
+    embedColor?: string | null;
+    showPreviews?: boolean;
+    imageUrl?: string | null;
+    webhookName?: string | null;
+    channelId?: string | null;
+    webhookId?: string | null;
+    webhookTokenEnc?: string | null;
+  }): Promise<NotificationRule> {
+    const now = nowIso();
+    const res = await this.db
+      .prepare(
+        `INSERT INTO notification_rules (
+          guild_id, account_id, name, repo_mode, repo_list, events,
+          branch_mode, branch_filter, include_prereleases, role_ids, ping_cooldown_minutes,
+          message_template, embed_color, show_previews, image_url, webhook_name,
+          channel_id, webhook_id, webhook_token_enc, enabled, created_at, updated_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?)`
+      )
+      .bind(
+        input.guildId,
+        input.accountId,
+        input.name,
+        input.repoMode,
+        JSON.stringify(input.repoList),
+        JSON.stringify(input.events),
+        input.branchMode ?? 'default',
+        input.branchFilter ?? null,
+        input.includePrereleases ? 1 : 0,
+        JSON.stringify(input.roleIds ?? []),
+        input.pingCooldownMinutes ?? 30,
+        input.messageTemplate ?? null,
+        input.embedColor ?? null,
+        input.showPreviews === false ? 0 : 1,
+        input.imageUrl ?? null,
+        input.webhookName ?? null,
+        input.channelId ?? null,
+        input.webhookId ?? null,
+        input.webhookTokenEnc ?? null,
+        now,
+        now
+      )
+      .run();
+    const rowId = res.meta.last_row_id;
+    return (await this.getRuleById(Number(rowId)))!;
+  }
+
+  async getRuleById(ruleId: number): Promise<NotificationRule | null> {
+    const row = await this.db
+      .prepare(
+        `SELECT r.*, a.github_login AS account_login
+         FROM notification_rules r
+         JOIN tracked_accounts a ON a.id = r.account_id
+         WHERE r.id = ?`
+      )
+      .bind(ruleId)
+      .first<NotificationRuleRow>();
+    return row ? this.mapRule(row) : null;
+  }
+
+  async getRuleByName(guildId: string, name: string): Promise<NotificationRule | null> {
+    const row = await this.db
+      .prepare(
+        `SELECT r.*, a.github_login AS account_login
+         FROM notification_rules r
+         JOIN tracked_accounts a ON a.id = r.account_id
+         WHERE r.guild_id = ? AND LOWER(r.name) = LOWER(?)`
+      )
+      .bind(guildId, name)
+      .first<NotificationRuleRow>();
+    return row ? this.mapRule(row) : null;
+  }
+
+  async listRulesForGuild(guildId: string): Promise<NotificationRule[]> {
+    const res = await this.db
+      .prepare(
+        `SELECT r.*, a.github_login AS account_login
+         FROM notification_rules r
+         JOIN tracked_accounts a ON a.id = r.account_id
+         WHERE r.guild_id = ?
+         ORDER BY r.id ASC`
+      )
+      .bind(guildId)
+      .all<NotificationRuleRow>();
+    return res.results.map((r) => this.mapRule(r));
+  }
+
+  async listRulesForAccount(accountId: number): Promise<NotificationRule[]> {
+    const res = await this.db
+      .prepare(
+        `SELECT r.*, a.github_login AS account_login
+         FROM notification_rules r
+         JOIN tracked_accounts a ON a.id = r.account_id
+         WHERE r.account_id = ?
+         ORDER BY r.id ASC`
+      )
+      .bind(accountId)
+      .all<NotificationRuleRow>();
+    return res.results.map((r) => this.mapRule(r));
+  }
+
+  async updateRule(
+    ruleId: number,
+    patch: Partial<{
+      name: string;
+      repoMode: RepoMode;
+      repoList: string[];
+      events: EventType[];
+      branchMode: BranchMode;
+      branchFilter: string | null;
+      includePrereleases: boolean;
+      roleIds: string[];
+      pingCooldownMinutes: number;
+      messageTemplate: string | null;
+      embedColor: string | null;
+      showPreviews: boolean;
+      imageUrl: string | null;
+      webhookName: string | null;
+      channelId: string | null;
+      webhookId: string | null;
+      webhookTokenEnc: string | null;
+      enabled: boolean;
+    }>
+  ): Promise<NotificationRule | null> {
+    const sets: string[] = [];
+    const values: unknown[] = [];
+
+    if (patch.name !== undefined) {
+      sets.push('name = ?');
+      values.push(patch.name);
+    }
+    if (patch.repoMode !== undefined) {
+      sets.push('repo_mode = ?');
+      values.push(patch.repoMode);
+    }
+    if (patch.repoList !== undefined) {
+      sets.push('repo_list = ?');
+      values.push(JSON.stringify(patch.repoList));
+    }
+    if (patch.events !== undefined) {
+      sets.push('events = ?');
+      values.push(JSON.stringify(patch.events));
+    }
+    if (patch.branchMode !== undefined) {
+      sets.push('branch_mode = ?');
+      values.push(patch.branchMode);
+    }
+    if (patch.branchFilter !== undefined) {
+      sets.push('branch_filter = ?');
+      values.push(patch.branchFilter);
+    }
+    if (patch.includePrereleases !== undefined) {
+      sets.push('include_prereleases = ?');
+      values.push(patch.includePrereleases ? 1 : 0);
+    }
+    if (patch.roleIds !== undefined) {
+      sets.push('role_ids = ?');
+      values.push(JSON.stringify(patch.roleIds));
+    }
+    if (patch.pingCooldownMinutes !== undefined) {
+      sets.push('ping_cooldown_minutes = ?');
+      values.push(patch.pingCooldownMinutes);
+    }
+    if (patch.messageTemplate !== undefined) {
+      sets.push('message_template = ?');
+      values.push(patch.messageTemplate);
+    }
+    if (patch.embedColor !== undefined) {
+      sets.push('embed_color = ?');
+      values.push(patch.embedColor);
+    }
+    if (patch.showPreviews !== undefined) {
+      sets.push('show_previews = ?');
+      values.push(patch.showPreviews ? 1 : 0);
+    }
+    if (patch.imageUrl !== undefined) {
+      sets.push('image_url = ?');
+      values.push(patch.imageUrl);
+    }
+    if (patch.webhookName !== undefined) {
+      sets.push('webhook_name = ?');
+      values.push(patch.webhookName);
+    }
+    if (patch.channelId !== undefined) {
+      sets.push('channel_id = ?');
+      values.push(patch.channelId);
+    }
+    if (patch.webhookId !== undefined) {
+      sets.push('webhook_id = ?');
+      values.push(patch.webhookId);
+    }
+    if (patch.webhookTokenEnc !== undefined) {
+      sets.push('webhook_token_enc = ?');
+      values.push(patch.webhookTokenEnc);
+    }
+    if (patch.enabled !== undefined) {
+      sets.push('enabled = ?');
+      values.push(patch.enabled ? 1 : 0);
+    }
+
+    if (sets.length === 0) return this.getRuleById(ruleId);
+    sets.push('updated_at = ?');
+    values.push(nowIso(), ruleId);
+
+    await this.db
+      .prepare(`UPDATE notification_rules SET ${sets.join(', ')} WHERE id = ?`)
+      .bind(...values)
+      .run();
+    return this.getRuleById(ruleId);
+  }
+
+  async deleteRule(guildId: string, ruleId: number): Promise<boolean> {
+    const res = await this.db
+      .prepare('DELETE FROM notification_rules WHERE guild_id = ? AND id = ?')
+      .bind(guildId, ruleId)
+      .run();
+    return (res.meta.changes ?? 0) > 0;
+  }
+
+  async recordRulePing(ruleId: number, pingedAt = nowIso()): Promise<void> {
+    await this.db
+      .prepare('UPDATE notification_rules SET last_ping_at = ? WHERE id = ?')
+      .bind(pingedAt, ruleId)
+      .run();
+  }
+
+  // --- Deduplication ---
+
+  async isItemSeen(guildId: string, accountId: number, itemKey: string): Promise<boolean> {
+    const row = await this.db
+      .prepare('SELECT 1 AS ok FROM seen_items WHERE guild_id = ? AND account_id = ? AND item_key = ?')
+      .bind(guildId, accountId, itemKey)
+      .first<{ ok: number }>();
+    return row !== null;
+  }
+
+  async markItemSeen(guildId: string, accountId: number, itemKey: string): Promise<void> {
+    await this.db
+      .prepare(
+        `INSERT OR IGNORE INTO seen_items (guild_id, account_id, item_key, seen_at)
+         VALUES (?, ?, ?, ?)`
+      )
+      .bind(guildId, accountId, itemKey, nowIso())
+      .run();
+  }
+
+  async pruneSeenItems(maxAgeDays = 30): Promise<number> {
+    const cutoff = new Date(Date.now() - maxAgeDays * 86_400_000).toISOString();
+    const res = await this.db
+      .prepare('DELETE FROM seen_items WHERE seen_at < ?')
+      .bind(cutoff)
+      .run();
+    return res.meta.changes ?? 0;
+  }
+
+  // --- Notification History ---
+
+  async recordNotification(entry: {
+    guildId: string;
+    ruleId: number | null;
+    accountLogin: string;
+    repoName: string;
+    eventType: EventType;
+    summary: string;
+    url: string | null;
+    channelId: string;
+  }): Promise<void> {
+    await this.db
+      .prepare(
+        `INSERT INTO notification_history (
+          guild_id, rule_id, account_login, repo_name, event_type, summary, url, channel_id, sent_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`
+      )
+      .bind(
+        entry.guildId,
+        entry.ruleId,
+        entry.accountLogin,
+        entry.repoName,
+        entry.eventType,
+        redactSecrets(entry.summary),
+        entry.url,
+        entry.channelId,
+        nowIso()
+      )
+      .run();
+  }
+
+  async listNotificationHistory(
+    guildId: string,
+    options: { page?: number; pageSize?: number; repo?: string; eventType?: EventType } = {}
+  ): Promise<PaginatedResult<NotificationHistoryEntry>> {
+    const page = Math.max(1, options.page ?? 1);
+    const pageSize = Math.min(25, Math.max(1, options.pageSize ?? 8));
+    const where: string[] = ['guild_id = ?'];
+    const params: unknown[] = [guildId];
+
+    if (options.repo) {
+      where.push('LOWER(repo_name) LIKE LOWER(?)');
+      params.push(`%${options.repo}%`);
+    }
+    if (options.eventType) {
+      const expanded = expandEventTypeFilter(options.eventType);
+      where.push(`event_type IN (${expanded.map(() => '?').join(', ')})`);
+      params.push(...expanded);
+    }
+
+    const whereSql = where.join(' AND ');
+    const countRow = await this.db
+      .prepare(`SELECT COUNT(*) AS cnt FROM notification_history WHERE ${whereSql}`)
+      .bind(...params)
+      .first<{ cnt: number }>();
+
+    const total = countRow?.cnt ?? 0;
+    const totalPages = Math.max(1, Math.ceil(total / pageSize));
+    const clampedPage = Math.min(page, totalPages);
+    const offset = (clampedPage - 1) * pageSize;
+
+    const rows = await this.db
+      .prepare(
+        `SELECT * FROM notification_history
+         WHERE ${whereSql}
+         ORDER BY id DESC
+         LIMIT ? OFFSET ?`
+      )
+      .bind(...params, pageSize, offset)
+      .all<NotificationHistoryRow>();
+
+    return {
+      items: rows.results.map((r) => ({
+        id: r.id,
+        guildId: r.guild_id,
+        ruleId: r.rule_id,
+        accountLogin: r.account_login,
+        repoName: r.repo_name,
+        eventType: r.event_type,
+        summary: r.summary,
+        url: r.url,
+        channelId: r.channel_id,
+        sentAt: r.sent_at
+      })),
+      total,
+      page: clampedPage,
+      pageSize,
+      totalPages
+    };
+  }
+
+  // --- Audit Logs ---
+
+  async recordAuditLog(entry: {
+    guildId: string;
+    userId: string;
+    userTag: string;
+    action: string;
+    details: string;
+  }): Promise<void> {
+    await this.db
+      .prepare(
+        `INSERT INTO audit_logs (guild_id, user_id, user_tag, action, details, created_at)
+         VALUES (?, ?, ?, ?, ?, ?)`
+      )
+      .bind(
+        entry.guildId,
+        entry.userId,
+        entry.userTag,
+        entry.action,
+        redactSecrets(entry.details),
+        nowIso()
+      )
+      .run();
+  }
+
+  async listAuditLogs(
+    guildId: string,
+    options: { page?: number; pageSize?: number } = {}
+  ): Promise<PaginatedResult<AuditLogEntry>> {
+    const page = Math.max(1, options.page ?? 1);
+    const pageSize = Math.min(25, Math.max(1, options.pageSize ?? 8));
+
+    const countRow = await this.db
+      .prepare('SELECT COUNT(*) AS cnt FROM audit_logs WHERE guild_id = ?')
+      .bind(guildId)
+      .first<{ cnt: number }>();
+
+    const total = countRow?.cnt ?? 0;
+    const totalPages = Math.max(1, Math.ceil(total / pageSize));
+    const clampedPage = Math.min(page, totalPages);
+    const offset = (clampedPage - 1) * pageSize;
+
+    const rows = await this.db
+      .prepare(
+        `SELECT * FROM audit_logs
+         WHERE guild_id = ?
+         ORDER BY id DESC
+         LIMIT ? OFFSET ?`
+      )
+      .bind(guildId, pageSize, offset)
+      .all<AuditLogRow>();
+
+    return {
+      items: rows.results.map((r) => ({
+        id: r.id,
+        guildId: r.guild_id,
+        userId: r.user_id,
+        userTag: r.user_tag,
+        action: r.action,
+        details: r.details,
+        createdAt: r.created_at
+      })),
+      total,
+      page: clampedPage,
+      pageSize,
+      totalPages
+    };
+  }
+}

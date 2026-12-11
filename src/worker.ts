@@ -1,0 +1,185 @@
+import { GITHUB_TOKEN_MODAL_ID, configCommand } from './commands/config.js';
+import { STATUS_REFRESH_BUTTON_ID, handleStatusRefresh } from './commands/info.js';
+import { COMMAND_MAP } from './commands/registry.js';
+import {
+  autocompleteResult,
+  ephemeralText,
+  jsonResponse,
+  type CommandContext
+} from './commands/types.js';
+import { handleUiComponent, handleUiModal } from './commands/ui.js';
+import { BotDatabase } from './db/database.js';
+import {
+  InteractionResponseType,
+  InteractionType,
+  type APIInteraction
+} from './discord/types.js';
+import { checkEd25519Runtime, verifyDiscordRequest } from './discord/verify.js';
+import { initLogging, type WorkerEnv } from './env.js';
+import { GitHubClient } from './github/client.js';
+import { GitHubPoller } from './github/poller.js';
+import { logger } from './utils/logger.js';
+
+export default {
+  async fetch(
+    request: Request,
+    env: WorkerEnv,
+    executionCtx: ExecutionContext
+  ): Promise<Response> {
+    initLogging(env);
+    const url = new URL(request.url);
+
+    if (request.method === 'GET' && (url.pathname === '/' || url.pathname === '/health')) {
+      return jsonResponse({
+        status: 'ok',
+        version: '0.2.25',
+        branch: env.DEPLOY_BRANCH ?? 'release',
+        runtime: 'cloudflare-workers',
+        publicKeyConfigured: Boolean(env.DISCORD_PUBLIC_KEY?.trim()),
+        tokenConfigured: Boolean(env.DISCORD_TOKEN?.trim()),
+        clientIdConfigured: Boolean(env.DISCORD_CLIENT_ID?.trim()),
+        ed25519: await checkEd25519Runtime(env.DISCORD_PUBLIC_KEY ?? '')
+      });
+    }
+
+    if (request.method !== 'POST') {
+      return new Response('Method Not Allowed', { status: 405 });
+    }
+
+    if (!env.DISCORD_PUBLIC_KEY) {
+      logger.error('DISCORD_PUBLIC_KEY secret is not configured.');
+      return new Response('Server misconfigured', { status: 500 });
+    }
+
+    const { isValid, rawBody } = await verifyDiscordRequest(request, env.DISCORD_PUBLIC_KEY);
+    if (!isValid) {
+      return new Response('Invalid request signature', { status: 401 });
+    }
+
+    let interaction: APIInteraction;
+    try {
+      interaction = JSON.parse(rawBody) as APIInteraction;
+    } catch {
+      return new Response('Bad Request', { status: 400 });
+    }
+
+    if (interaction.type === InteractionType.PING) {
+      return jsonResponse({ type: InteractionResponseType.PONG });
+    }
+
+    const db = new BotDatabase(env.DB);
+
+    const isConfigBranchInteraction =
+      interaction.data?.name === 'config' &&
+      interaction.data?.options?.[0]?.name === 'branch';
+
+    if (
+      !request.headers.get('X-Routed-Branch') &&
+      interaction.guild_id &&
+      !isConfigBranchInteraction
+    ) {
+      const guildCfg = await db.getGuildConfig(interaction.guild_id);
+      if (guildCfg && guildCfg.deployBranch && guildCfg.deployBranch !== 'release') {
+        const target = await db.getDeployedBranch(guildCfg.deployBranch);
+        if (!target) {
+          await db.setGuildDeployBranch(interaction.guild_id, 'release');
+        } else {
+          try {
+            const forwardHeaders: Record<string, string> = {
+              'Content-Type': 'application/json',
+              'X-Routed-Branch': target.branch
+            };
+            const sig = request.headers.get('X-Signature-Ed25519');
+            const ts = request.headers.get('X-Signature-Timestamp');
+            if (sig) forwardHeaders['X-Signature-Ed25519'] = sig;
+            if (ts) forwardHeaders['X-Signature-Timestamp'] = ts;
+
+            const upstream = await fetch(`${target.workerUrl}/interactions`, {
+              method: 'POST',
+              headers: forwardHeaders,
+              body: rawBody
+            });
+            if (upstream.ok) {
+              return new Response(upstream.body, {
+                status: upstream.status,
+                headers: { 'Content-Type': 'application/json' }
+              });
+            }
+            logger.warn(
+              `Branch Worker "${target.branch}" returned ${upstream.status}; falling back to release.`
+            );
+          } catch (err) {
+            logger.warn(
+              `Failed routing interaction to branch "${target.branch}"; falling back to release:`,
+              err
+            );
+          }
+        }
+      }
+    }
+
+    const github = new GitHubClient();
+    const ctx: CommandContext = { db, github, env, executionCtx };
+
+    try {
+      if (interaction.type === InteractionType.APPLICATION_COMMAND_AUTOCOMPLETE) {
+        const cmdName = interaction.data?.name ?? '';
+        const handler = COMMAND_MAP.get(cmdName);
+        if (handler?.autocomplete) {
+          return await handler.autocomplete(interaction, ctx);
+        }
+        return autocompleteResult([]);
+      }
+
+      if (interaction.type === InteractionType.MESSAGE_COMPONENT) {
+        if (interaction.data?.custom_id === STATUS_REFRESH_BUTTON_ID) {
+          return await handleStatusRefresh(interaction, ctx);
+        }
+        if (interaction.data?.custom_id?.startsWith('ui:')) {
+          return await handleUiComponent(interaction, ctx);
+        }
+        return ephemeralText('Unsupported component interaction.');
+      }
+
+      if (interaction.type === InteractionType.MODAL_SUBMIT) {
+        if (interaction.data?.custom_id?.startsWith('ui:')) {
+          return await handleUiModal(interaction, ctx);
+        }
+        if (
+          interaction.data?.custom_id === GITHUB_TOKEN_MODAL_ID &&
+          configCommand.handleModal
+        ) {
+          return await configCommand.handleModal(interaction, ctx);
+        }
+        return ephemeralText('Unsupported modal submission.');
+      }
+
+      if (interaction.type === InteractionType.APPLICATION_COMMAND) {
+        const cmdName = interaction.data?.name ?? '';
+        const handler = COMMAND_MAP.get(cmdName);
+        if (!handler) {
+          return ephemeralText(`Unknown command: ${cmdName}`);
+        }
+        return await handler.execute(interaction, ctx);
+      }
+
+      return new Response('Unhandled interaction type', { status: 400 });
+    } catch (error) {
+      const msg = error instanceof Error ? error.message : 'An unexpected error occurred.';
+      logger.error('Interaction handler error:', error);
+      return ephemeralText(`Error: ${msg}`);
+    }
+  },
+
+  async scheduled(
+    _controller: ScheduledController,
+    env: WorkerEnv,
+    executionCtx: ExecutionContext
+  ): Promise<void> {
+    initLogging(env);
+    const db = new BotDatabase(env.DB);
+    const github = new GitHubClient();
+    const poller = new GitHubPoller(db, github, env);
+    executionCtx.waitUntil(poller.runPollCycle());
+  }
+};
