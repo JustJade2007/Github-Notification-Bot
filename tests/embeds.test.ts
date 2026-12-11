@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { NotificationRule } from '../src/db/types.js';
 import { sanitizeWebhookName } from '../src/discord/api.js';
-import { buildUpdateEmbed, renderMessageContent } from '../src/discord/embeds.js';
+import { buildUpdateEmbed, renderMessageContent, resolveColorHex } from '../src/discord/embeds.js';
 import type { GitHubUpdate } from '../src/github/types.js';
 
 const baseRule: NotificationRule = {
@@ -90,5 +90,13 @@ describe('embeds & templates', () => {
     expect(sanitizeWebhookName('Discord Bot Updates')).toBe('Bot Updates');
     expect(sanitizeWebhookName('Discord', 'GitHub Updates')).toBe('GitHub Updates');
     expect(sanitizeWebhookName('Clyde Bot')).toBe('Bot');
+  });
+
+  it('resolves preset color names and hex codes', () => {
+    expect(resolveColorHex('cyan')).toBe('#00D4FF');
+    expect(resolveColorHex('RED')).toBe('#ED4245');
+    expect(resolveColorHex('12ab34')).toBe('#12AB34');
+    expect(resolveColorHex('#5865f2')).toBe('#5865F2');
+    expect(resolveColorHex('not-a-color')).toBeNull();
   });
 });

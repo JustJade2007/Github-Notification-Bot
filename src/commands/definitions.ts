@@ -175,7 +175,8 @@ export const COMMAND_DEFINITIONS: APICommandDefinition[] = [
           {
             type: Opt.STRING,
             name: 'color',
-            description: 'Hex embed color (e.g. #5865F2)'
+            description: 'Preset color name or hex code (e.g. cyan, red, #5865F2)',
+            autocomplete: true
           },
           {
             type: Opt.CHANNEL,
@@ -255,7 +256,8 @@ export const COMMAND_DEFINITIONS: APICommandDefinition[] = [
           {
             type: Opt.STRING,
             name: 'color',
-            description: 'Hex color ("none" to reset)'
+            description: 'Preset color name or hex code ("none" to reset)',
+            autocomplete: true
           }
         ]
       },

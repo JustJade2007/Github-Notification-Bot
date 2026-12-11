@@ -1,5 +1,6 @@
 import { ALL_EVENT_TYPES, type EventType, type RepoMode } from '../db/types.js';
 import { editInteractionResponse, ensureChannelWebhook } from '../discord/api.js';
+import { PRESET_COLORS, resolveColorHex } from '../discord/embeds.js';
 import { isBotAdmin } from '../discord/permissions.js';
 import { getDefaultPollInterval, getEncryptionKey } from '../env.js';
 import { logger } from '../utils/logger.js';
@@ -103,6 +104,26 @@ export const ruleCommand: CommandHandler = {
       );
     }
 
+    if (focused.name === 'color') {
+      const choices = Object.entries(PRESET_COLORS)
+        .filter(
+          ([key, val]) =>
+            key.includes(query) ||
+            val.label.toLowerCase().includes(query) ||
+            val.hex.toLowerCase().includes(query)
+        )
+        .map(([_key, val]) => ({
+          name: `${val.label} (${val.hex})`,
+          value: val.hex
+        }));
+
+      const customHex = resolveColorHex(focused.value);
+      if (customHex && !choices.some((c) => c.value === customHex)) {
+        choices.unshift({ name: `Custom (${customHex})`, value: customHex });
+      }
+      return autocompleteResult(choices.slice(0, 25));
+    }
+
     return autocompleteResult([]);
   },
 
@@ -170,7 +191,17 @@ export const ruleCommand: CommandHandler = {
             const extraRoles = getStringOption(options, 'extra_roles');
             const roleIds = parseRoleIds(roleId, extraRoles);
             const messageTemplate = getStringOption(options, 'message_template')?.trim() || null;
-            const embedColor = getStringOption(options, 'color')?.trim() || null;
+            const rawColor = getStringOption(options, 'color')?.trim() || null;
+            let embedColor: string | null = null;
+            if (rawColor) {
+              embedColor = resolveColorHex(rawColor);
+              if (!embedColor) {
+                await editInteractionResponse(ctx.env.DISCORD_CLIENT_ID, interaction.token, {
+                  content: `Invalid color \`${rawColor}\`. Choose a preset (${Object.keys(PRESET_COLORS).join(', ')}) or a 6-digit hex code like \`#5865F2\`.`
+                });
+                return;
+              }
+            }
             const pickedChannel = getStringOption(options, 'channel');
             const rawChannelId = getStringOption(options, 'channel_id')?.trim() || null;
             const webhookName = getStringOption(options, 'webhook_name')?.trim() || null;
@@ -338,7 +369,18 @@ export const ruleCommand: CommandHandler = {
                 templateRaw.trim().toLowerCase() === 'none' ? null : templateRaw.trim();
             }
             if (colorRaw !== null) {
-              patch.embedColor = colorRaw.trim().toLowerCase() === 'none' ? null : colorRaw.trim();
+              if (colorRaw.trim().toLowerCase() === 'none') {
+                patch.embedColor = null;
+              } else {
+                const resolved = resolveColorHex(colorRaw);
+                if (!resolved) {
+                  await editInteractionResponse(ctx.env.DISCORD_CLIENT_ID, interaction.token, {
+                    content: `Invalid color \`${colorRaw}\`. Choose a preset (${Object.keys(PRESET_COLORS).join(', ')}) or a 6-digit hex code like \`#5865F2\`.`
+                  });
+                  return;
+                }
+                patch.embedColor = resolved;
+              }
             }
 
             const updated = (await ctx.db.updateRule(existing.id, patch))!;

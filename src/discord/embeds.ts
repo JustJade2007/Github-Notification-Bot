@@ -24,11 +24,45 @@ export const EVENT_LABELS: Record<EventType, string> = {
   workflows: 'GitHub Actions'
 };
 
-function parseEmbedColor(hex: string | null, fallback: number): number {
-  if (!hex) return fallback;
-  const normalized = hex.trim().replace(/^#/, '');
+export const PRESET_COLORS: Record<string, { label: string; hex: string }> = {
+  blurple: { label: 'Blurple', hex: '#5865F2' },
+  cyan: { label: 'Cyan', hex: '#00D4FF' },
+  green: { label: 'Green', hex: '#2EA44F' },
+  red: { label: 'Red', hex: '#ED4245' },
+  orange: { label: 'Orange', hex: '#F97316' },
+  amber: { label: 'Amber', hex: '#F59E0B' },
+  yellow: { label: 'Yellow', hex: '#EAB308' },
+  purple: { label: 'Purple', hex: '#8B5CF6' },
+  pink: { label: 'Pink', hex: '#EC4899' },
+  teal: { label: 'Teal', hex: '#14B8A6' },
+  blue: { label: 'Blue', hex: '#3B82F6' },
+  white: { label: 'White', hex: '#F8FAFC' },
+  dark: { label: 'Dark', hex: '#1E293B' }
+};
+
+/**
+ * Resolves a preset color name (e.g. "cyan") or hex string ("#5865F2" / "5865F2")
+ * into a normalized "#RRGGBB" hex string, or returns null if invalid.
+ */
+export function resolveColorHex(input: string | null): string | null {
+  if (!input) return null;
+  const trimmed = input.trim();
+  if (!trimmed) return null;
+
+  const preset = PRESET_COLORS[trimmed.toLowerCase()];
+  if (preset) return preset.hex;
+
+  const normalized = trimmed.replace(/^#/, '');
   if (/^[0-9a-fA-F]{6}$/.test(normalized)) {
-    return Number.parseInt(normalized, 16);
+    return `#${normalized.toUpperCase()}`;
+  }
+  return null;
+}
+
+function parseEmbedColor(hexOrPreset: string | null, fallback: number): number {
+  const resolved = resolveColorHex(hexOrPreset);
+  if (resolved) {
+    return Number.parseInt(resolved.slice(1), 16);
   }
   return fallback;
 }

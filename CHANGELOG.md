@@ -2,6 +2,11 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.2.6] - 2026-12-10
+
+### Added
+- Added preset embed color names (`blurple`, `cyan`, `green`, `red`, `orange`, `amber`, `yellow`, `purple`, `pink`, `teal`, `blue`, `white`, `dark`) with Discord slash-command autocomplete on `/rule create` and `/rule edit` alongside custom hex codes.
+
 ## [0.2.5] - 2026-12-10
 
 ### Changed
