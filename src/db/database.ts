@@ -127,6 +127,10 @@ export class BotDatabase {
       .run();
   }
 
+  async deleteMeta(key: string): Promise<void> {
+    await this.db.prepare('DELETE FROM bot_meta WHERE key = ?').bind(key).run();
+  }
+
   // --- Guild Config ---
 
   private mapGuildConfig(row: GuildConfigRow): GuildConfig {

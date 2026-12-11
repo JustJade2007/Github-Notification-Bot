@@ -60,6 +60,48 @@ export function deferredEphemeral(): Response {
   });
 }
 
+export function ephemeralMessage(data: {
+  content?: string;
+  embeds?: APIEmbed[];
+  components?: unknown[];
+}): Response {
+  return jsonResponse({
+    type: InteractionResponseType.CHANNEL_MESSAGE_WITH_SOURCE,
+    data: {
+      ...data,
+      flags: MessageFlags.EPHEMERAL
+    }
+  });
+}
+
+export function updateMessage(data: {
+  content?: string;
+  embeds?: APIEmbed[];
+  components?: unknown[];
+}): Response {
+  return jsonResponse({
+    type: InteractionResponseType.UPDATE_MESSAGE,
+    data
+  });
+}
+
+export function deferredUpdateMessage(): Response {
+  return jsonResponse({
+    type: InteractionResponseType.DEFERRED_UPDATE_MESSAGE
+  });
+}
+
+export function modalResponse(customId: string, title: string, components: unknown[]): Response {
+  return jsonResponse({
+    type: InteractionResponseType.MODAL,
+    data: {
+      custom_id: customId,
+      title: title.slice(0, 45),
+      components
+    }
+  });
+}
+
 export function autocompleteResult(
   choices: Array<{ name: string; value: string }>
 ): Response {

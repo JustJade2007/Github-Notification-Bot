@@ -2,6 +2,15 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.2.17] - 2026-12-10
+
+### Added
+- **Interactive Discord UI** for `/setup`, `/rule create`, and `/rule edit` when invoked with no arguments (or partial arguments):
+  - `/setup` opens an interactive panel with a Discord Channel picker, Poll Interval selector, **Add GitHub Account** modal, and **Create a Rule →** shortcut.
+  - `/rule create` opens a tabbed **Rule Builder** (`Basics & Events`, `Repos & Branches`, `Pings & Style`) with a multi-select event checklist (all 17 event types), live GitHub repository multi-select, Role & Channel pickers, preset color selector, pre-release/preview toggles, and **Name & Text** / **Wildcards & Branches** modals.
+  - `/rule edit` (with no arguments) opens a **Rule Picker** dropdown and loads the selected rule into the tabbed editor with **Save**, **Enable/Disable**, and **Delete** (with confirmation).
+  - Passing full arguments directly to `/setup`, `/rule create`, or `/rule edit` continues to work as a one-shot command.
+
 ## [0.2.16] - 2026-12-10
 
 ### Added

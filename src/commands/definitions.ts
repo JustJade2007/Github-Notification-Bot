@@ -114,22 +114,18 @@ export const COMMAND_DEFINITIONS: APICommandDefinition[] = [
           {
             type: Opt.STRING,
             name: 'name',
-            description: 'Unique name for this rule',
-            required: true
+            description: 'Unique name for this rule (omit args for interactive UI)'
           },
           {
             type: Opt.STRING,
             name: 'account',
-            description: 'Tracked GitHub account',
-            required: true,
+            description: 'Tracked GitHub account (omit args for interactive UI)',
             autocomplete: true
           },
           {
             type: Opt.STRING,
             name: 'events',
-            description:
-              'Comma-separated events (e.g. commits,issue_created,pr_merged,repo_created) or "all" (/help events)',
-            required: true
+            description: 'Events or "all" (omit args for interactive UI)'
           },
           {
             type: Opt.STRING,
@@ -225,8 +221,7 @@ export const COMMAND_DEFINITIONS: APICommandDefinition[] = [
           {
             type: Opt.STRING,
             name: 'rule',
-            description: 'Rule to edit',
-            required: true,
+            description: 'Rule to edit (omit to pick from an interactive list)',
             autocomplete: true
           },
           {
@@ -509,7 +504,7 @@ export const COMMAND_DEFINITIONS: APICommandDefinition[] = [
       {
         type: Opt.STRING,
         name: 'version',
-        description: 'Specific version to view (e.g. 0.2.16), or omit for latest'
+        description: 'Specific version to view (e.g. 0.2.17), or omit for latest'
       }
     ]
   }

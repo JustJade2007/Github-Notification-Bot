@@ -28,6 +28,7 @@ import {
   getSubcommandAndOptions,
   type CommandHandler
 } from './types.js';
+import { ruleToDraft, startRuleBuilder, startRulePicker } from './ui.js';
 
 function parseEventsInput(raw: string): EventType[] {
   const trimmed = raw.trim().toLowerCase();
@@ -197,6 +198,72 @@ export const ruleCommand: CommandHandler = {
       return ephemeralText(
         'You need Administrator, Manage Server, or the Bot Admin role to modify rules.'
       );
+    }
+
+    if (subcommand === 'create') {
+      const nameOpt = (getStringOption(options, 'name') ?? '').trim();
+      const accountOpt = (getStringOption(options, 'account') ?? '').trim();
+      const eventsOpt = (getStringOption(options, 'events') ?? '').trim();
+
+      if (!nameOpt || !accountOpt || !eventsOpt) {
+        const repoList = parseCsvList(getStringOption(options, 'repos'));
+        const explicitRepoMode = getStringOption(options, 'repo_mode') as RepoMode | null;
+        const branchFilter = getStringOption(options, 'branch_filter')?.trim() || null;
+        const explicitBranchMode = getStringOption(options, 'branch_mode') as BranchMode | null;
+        const rawColor = getStringOption(options, 'color')?.trim() || null;
+        const pickedChannel = getStringOption(options, 'channel');
+        const rawChannelId = getStringOption(options, 'channel_id')?.trim() || null;
+        const channelId =
+          pickedChannel ?? (rawChannelId && /^\d{17,22}$/.test(rawChannelId) ? rawChannelId : null);
+
+        let parsedEvents: EventType[] = ['commits'];
+        if (eventsOpt) {
+          try {
+            parsedEvents = parseEventsInput(eventsOpt);
+          } catch {
+            parsedEvents = ['commits'];
+          }
+        }
+
+        return startRuleBuilder(interaction, ctx, {
+          mode: 'create',
+          name: nameOpt,
+          accountLogin: accountOpt,
+          events: parsedEvents,
+          repoMode: resolveDefaultRepoMode(explicitRepoMode, repoList),
+          repoList,
+          branchMode: resolveDefaultBranchMode(explicitBranchMode, branchFilter),
+          branchFilter,
+          includePrereleases: getBooleanOption(options, 'include_prereleases') ?? false,
+          roleIds: parseRoleIds(
+            getStringOption(options, 'role'),
+            getStringOption(options, 'extra_roles')
+          ),
+          channelId,
+          embedColor: rawColor ? resolveColorHex(rawColor) : null,
+          showPreviews: getBooleanOption(options, 'show_previews') ?? true,
+          messageTemplate: getStringOption(options, 'message_template')?.trim() || null,
+          webhookName: getStringOption(options, 'webhook_name')?.trim() || null,
+          imageUrl: getStringOption(options, 'image_url')?.trim() || null,
+          enabled: true
+        });
+      }
+    }
+
+    if (subcommand === 'edit') {
+      const ruleNameOpt = (getStringOption(options, 'rule') ?? '').trim();
+      if (!ruleNameOpt) {
+        return startRulePicker(interaction, ctx);
+      }
+
+      const hasEditField = options.some((o) => o.name !== 'rule');
+      if (!hasEditField) {
+        const existingRule = await ctx.db.getRuleByName(guildId, ruleNameOpt);
+        if (!existingRule) {
+          return ephemeralText(`Rule \`${ruleNameOpt}\` was not found.`);
+        }
+        return startRuleBuilder(interaction, ctx, ruleToDraft(existingRule));
+      }
     }
 
     ctx.executionCtx.waitUntil(

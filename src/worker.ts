@@ -6,6 +6,7 @@ import {
   jsonResponse,
   type CommandContext
 } from './commands/types.js';
+import { handleUiComponent, handleUiModal } from './commands/ui.js';
 import { BotDatabase } from './db/database.js';
 import {
   InteractionResponseType,
@@ -30,7 +31,7 @@ export default {
     if (request.method === 'GET' && (url.pathname === '/' || url.pathname === '/health')) {
       return jsonResponse({
         status: 'ok',
-        version: '0.2.15',
+        version: '0.2.17',
         runtime: 'cloudflare-workers',
         publicKeyConfigured: Boolean(env.DISCORD_PUBLIC_KEY?.trim()),
         tokenConfigured: Boolean(env.DISCORD_TOKEN?.trim()),
@@ -78,7 +79,17 @@ export default {
         return autocompleteResult([]);
       }
 
+      if (interaction.type === InteractionType.MESSAGE_COMPONENT) {
+        if (interaction.data?.custom_id?.startsWith('ui:')) {
+          return await handleUiComponent(interaction, ctx);
+        }
+        return ephemeralText('Unsupported component interaction.');
+      }
+
       if (interaction.type === InteractionType.MODAL_SUBMIT) {
+        if (interaction.data?.custom_id?.startsWith('ui:')) {
+          return await handleUiModal(interaction, ctx);
+        }
         if (
           interaction.data?.custom_id === GITHUB_TOKEN_MODAL_ID &&
           configCommand.handleModal

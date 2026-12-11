@@ -1,6 +1,6 @@
 # GitHub Notification Bot
 
-A 100% free, serverless Discord bot (`v0.2.16`) running on **Cloudflare Workers + Cloudflare D1 (SQLite)** with **Discord HTTP Interactions** and a **2-minute Cron Trigger**, deployed automatically via GitHub Actions.
+A 100% free, serverless Discord bot (`v0.2.17`) running on **Cloudflare Workers + Cloudflare D1 (SQLite)** with **Discord HTTP Interactions** and a **2-minute Cron Trigger**, deployed automatically via GitHub Actions.
 
 ## Features
 
@@ -107,10 +107,10 @@ A 100% free, serverless Discord bot (`v0.2.16`) running on **Cloudflare Workers 
 ## Slash Commands
 
 ### Admin Commands
-- `/setup` — Set default channel (picker or raw `channel_id`), first GitHub account, and optional poll interval.
+- `/setup` — Open the interactive setup UI (channel picker, poll interval, add account, create rule) or pass arguments directly.
 - `/channel set | test` — Set default notification channel (auto-creates webhook) or send a test embed.
 - `/account add | remove` — Add or remove tracked GitHub accounts.
-- `/rule create | edit | toggle | delete | test` — Manage and simulate customizable notification rules.
+- `/rule create | edit | toggle | delete | test` — Launch the interactive tabbed Rule Builder/Editor (when run without arguments) or pass CLI flags directly.
 - `/config poll-interval` — Set per-server polling interval (120–3600s).
 - `/config admin-role` — *(Administrator only)* Set or clear a custom Bot Admin role.
 - `/config github-token` — *(Administrator only)* Store an encrypted server-specific GitHub PAT via modal.

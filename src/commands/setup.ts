@@ -10,6 +10,7 @@ import { decryptSecret } from '../utils/crypto.js';
 import { logger } from '../utils/logger.js';
 import {
   deferredEphemeral,
+  ephemeralMessage,
   ephemeralText,
   getActorIdentity,
   getIntegerOption,
@@ -17,6 +18,7 @@ import {
   getSubcommandAndOptions,
   type CommandHandler
 } from './types.js';
+import { buildSetupPanel } from './ui.js';
 
 function resolveChannelId(
   pickedChannelId: string | null,
@@ -52,9 +54,8 @@ export const setupCommand: CommandHandler = {
     const pollInterval = getIntegerOption(options, 'poll_interval');
 
     if (!channelId && !githubLogin && !pollInterval) {
-      return ephemeralText(
-        'Provide at least a `channel` (or `channel_id`), `github_account`, or `poll_interval`.'
-      );
+      const accounts = await ctx.db.listTrackedAccounts(guildId);
+      return ephemeralMessage(buildSetupPanel(guildConfig, accounts));
     }
 
     ctx.executionCtx.waitUntil(
