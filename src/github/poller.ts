@@ -9,15 +9,79 @@ import { logger } from '../utils/logger.js';
 import { redactSecrets } from '../utils/redact.js';
 import { GitHubClient } from './client.js';
 import { parseGitHubEvent, parseWorkflowRun } from './events.js';
-import type { GitHubUpdate } from './types.js';
+import type { CommitSummary, GitHubUpdate } from './types.js';
 
 const DIRECT_COMMIT_MAX_AGE_MS = 15 * 60 * 1000;
+const MAX_EMBEDS_PER_MESSAGE = 10;
 
 export interface PollCycleSummary {
   accountsPolled: number;
   notificationsSent: number;
   details: string[];
   errors: string[];
+}
+
+/**
+ * Merges multiple `commits` updates for the same repository (and branch) into a single
+ * combined commit update, while preserving non-commit updates in chronological order.
+ */
+export function mergeRuleUpdates(updates: GitHubUpdate[]): GitHubUpdate[] {
+  const result: GitHubUpdate[] = [];
+  const commitGroups = new Map<string, GitHubUpdate>();
+
+  for (const update of updates) {
+    if (update.eventType !== 'commits') {
+      result.push(update);
+      continue;
+    }
+
+    const key = `${update.repoFullName.toLowerCase()}::${update.branch ?? ''}`;
+    const existing = commitGroups.get(key);
+    if (!existing) {
+      const cloned: GitHubUpdate = {
+        ...update,
+        commits: update.commits ? [...update.commits] : []
+      };
+      commitGroups.set(key, cloned);
+      result.push(cloned);
+      continue;
+    }
+
+    const seenShas = new Set((existing.commits ?? []).map((c) => c.sha));
+    const mergedCommits: CommitSummary[] = [...(existing.commits ?? [])];
+    let addedCount = 0;
+
+    for (const c of update.commits ?? []) {
+      if (!seenShas.has(c.sha)) {
+        seenShas.add(c.sha);
+        mergedCommits.push(c);
+        addedCount += 1;
+      }
+    }
+
+    const total =
+      mergedCommits.length > 0
+        ? Math.max(mergedCommits.length, (existing.totalCommits ?? 0) + addedCount)
+        : (existing.totalCommits ?? 0) + (update.totalCommits ?? 0);
+
+    existing.commits = mergedCommits;
+    existing.totalCommits = total;
+    existing.timestamp =
+      Date.parse(update.timestamp) > Date.parse(existing.timestamp)
+        ? update.timestamp
+        : existing.timestamp;
+    if (update.compareUrl) {
+      existing.compareUrl = update.compareUrl;
+      existing.url = update.compareUrl;
+    }
+    const branchSuffix = existing.branch ? `:${existing.branch}` : '';
+    existing.title =
+      total > 0
+        ? `${total} new commit${total === 1 ? '' : 's'} pushed to ${existing.repoShortName}${branchSuffix}`
+        : `New push to ${existing.repoShortName}${branchSuffix}`;
+  }
+
+  return result;
 }
 
 export class GitHubPoller {
@@ -250,6 +314,20 @@ export class GitHubPoller {
         };
       }
 
+      const batchedByRule = new Map<
+        number,
+        { rule: NotificationRule; updates: GitHubUpdate[] }
+      >();
+
+      const enqueueForRule = (rule: NotificationRule, update: GitHubUpdate) => {
+        const entry = batchedByRule.get(rule.id);
+        if (entry) {
+          entry.updates.push(update);
+        } else {
+          batchedByRule.set(rule.id, { rule, updates: [update] });
+        }
+      };
+
       for (const update of updates) {
         if (await this.db.isItemSeen(account.guildId, account.id, update.itemKey)) {
           continue;
@@ -300,14 +378,7 @@ export class GitHubPoller {
           }
 
           for (const rule of matched) {
-            const dispatched = await this.dispatchNotification(
-              update,
-              rule,
-              guildConfig,
-              encryptionKey,
-              errors
-            );
-            if (dispatched) sentCount += 1;
+            enqueueForRule(rule, update);
           }
         }
       }
@@ -321,15 +392,20 @@ export class GitHubPoller {
         const matched = matchRules(update, rules);
         matchedCount += matched.length;
         for (const rule of matched) {
-          const dispatched = await this.dispatchNotification(
-            update,
-            rule,
-            guildConfig,
-            encryptionKey,
-            errors
-          );
-          if (dispatched) sentCount += 1;
+          enqueueForRule(rule, update);
         }
+      }
+
+      for (const { rule, updates: ruleUpdates } of batchedByRule.values()) {
+        const merged = mergeRuleUpdates(ruleUpdates);
+        const dispatched = await this.dispatchRuleBatch(
+          merged,
+          rule,
+          guildConfig,
+          encryptionKey,
+          errors
+        );
+        sentCount += dispatched;
       }
 
       await this.db.updateAccountPollState(account.id, {
@@ -358,19 +434,21 @@ export class GitHubPoller {
     }
   }
 
-  private async dispatchNotification(
-    update: GitHubUpdate,
+  private async dispatchRuleBatch(
+    updates: GitHubUpdate[],
     rule: NotificationRule,
     guildConfig: GuildConfig,
     encryptionKey: CryptoKey,
     errors: string[]
-  ): Promise<boolean> {
+  ): Promise<number> {
+    if (updates.length === 0) return 0;
+
     const targetChannelId = rule.channelId ?? guildConfig.defaultChannelId;
     if (!targetChannelId) {
       const msg = `Rule "${rule.name}": no channel configured.`;
       errors.push(msg);
       logger.warn(`Skipping notification for ${msg}`);
-      return false;
+      return 0;
     }
 
     try {
@@ -420,27 +498,35 @@ export class GitHubPoller {
       }
 
       const webhookToken = await decryptSecret(webhookTokenEnc, encryptionKey);
-      const embed = buildUpdateEmbed(update, rule);
-      const content = renderMessageContent(update, rule);
+      const embeds = updates.map((u) => buildUpdateEmbed(u, rule));
+      const content = renderMessageContent(updates[0]!, rule);
 
-      await sendWebhookNotification(webhookId, webhookToken, {
-        content: content || undefined,
-        embeds: [embed],
-        username: rule.webhookName ?? undefined,
-        roleIds: rule.roleIds
-      });
+      let messagesSent = 0;
+      for (let i = 0; i < embeds.length; i += MAX_EMBEDS_PER_MESSAGE) {
+        const chunk = embeds.slice(i, i + MAX_EMBEDS_PER_MESSAGE);
+        await sendWebhookNotification(webhookId, webhookToken, {
+          content: i === 0 ? content || undefined : undefined,
+          embeds: chunk,
+          username: rule.webhookName ?? undefined,
+          roleIds: i === 0 ? rule.roleIds : []
+        });
+        messagesSent += 1;
+      }
 
-      await this.db.recordNotification({
-        guildId: rule.guildId,
-        ruleId: rule.id,
-        accountLogin: update.accountLogin,
-        repoName: update.repoFullName,
-        eventType: update.eventType,
-        summary: update.title,
-        url: update.url,
-        channelId: targetChannelId
-      });
-      return true;
+      for (const update of updates) {
+        await this.db.recordNotification({
+          guildId: rule.guildId,
+          ruleId: rule.id,
+          accountLogin: update.accountLogin,
+          repoName: update.repoFullName,
+          eventType: update.eventType,
+          summary: update.title,
+          url: update.url,
+          channelId: targetChannelId
+        });
+      }
+
+      return messagesSent;
     } catch (error) {
       const msg = redactSecrets(error instanceof Error ? error.message : String(error));
       errors.push(`Rule "${rule.name}" webhook error: ${msg}`);
@@ -448,7 +534,7 @@ export class GitHubPoller {
         `Failed dispatching notification for rule "${rule.name}" in guild ${rule.guildId}:`,
         error
       );
-      return false;
+      return 0;
     }
   }
 }

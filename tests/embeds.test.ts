@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import type { NotificationRule } from '../src/db/types.js';
 import { sanitizeWebhookName } from '../src/discord/api.js';
 import { buildUpdateEmbed, renderMessageContent, resolveColorHex } from '../src/discord/embeds.js';
+import { mergeRuleUpdates } from '../src/github/poller.js';
 import type { GitHubUpdate } from '../src/github/types.js';
 
 const baseRule: NotificationRule = {
@@ -98,5 +99,42 @@ describe('embeds & templates', () => {
     expect(resolveColorHex('12ab34')).toBe('#12AB34');
     expect(resolveColorHex('#5865f2')).toBe('#5865F2');
     expect(resolveColorHex('not-a-color')).toBeNull();
+  });
+
+  it('merges multiple commit updates for the same repo into one combined update', () => {
+    const commits: GitHubUpdate[] = ['1111111', '2222222', '3333333'].map((sha, idx) => ({
+      itemKey: `commit:octo/bot:${sha}`,
+      eventType: 'commits',
+      accountLogin: 'octo',
+      repoFullName: 'octo/bot',
+      repoShortName: 'bot',
+      repoUrl: 'https://github.com/octo/bot',
+      title: '1 new commit pushed to bot',
+      description: '',
+      url: `https://github.com/octo/bot/commit/${sha}`,
+      authorLogin: 'octo',
+      authorAvatarUrl: null,
+      authorUrl: null,
+      branch: null,
+      tag: null,
+      isPrerelease: false,
+      commits: [
+        {
+          sha,
+          message: `Commit ${idx + 1}`,
+          authorName: 'octo',
+          url: `https://github.com/octo/bot/commit/${sha}`
+        }
+      ],
+      totalCommits: 1,
+      compareUrl: `https://github.com/octo/bot/commit/${sha}`,
+      timestamp: `2026-01-01T00:0${idx}:00Z`
+    }));
+
+    const merged = mergeRuleUpdates(commits);
+    expect(merged).toHaveLength(1);
+    expect(merged[0]?.totalCommits).toBe(3);
+    expect(merged[0]?.commits).toHaveLength(3);
+    expect(merged[0]?.title).toBe('3 new commits pushed to bot');
   });
 });

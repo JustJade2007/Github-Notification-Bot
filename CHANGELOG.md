@@ -2,6 +2,11 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.2.7] - 2026-12-10
+
+### Changed
+- Batched multiple updates matching the same rule within a poll cycle into a single Discord webhook message (and merged multiple commits on the same repository/branch into a single combined embed).
+
 ## [0.2.6] - 2026-12-10
 
 ### Added
