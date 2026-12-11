@@ -19,6 +19,19 @@ A 100% free, serverless Discord bot (`v0.2.15`) running on **Cloudflare Workers 
 
 ---
 
+## Examples
+
+### Batched Commit Notification (with Role Ping & Thumbnail)
+![Batched Commit Notification](assets/examples/commit-notification.jpg)
+
+### `/help` Command
+![Help Command](assets/examples/help-command.jpg)
+
+### `/status` Command
+![Status Command](assets/examples/status-command.png)
+
+---
+
 ## Discord Bot Setup & Invite URL
 
 1. Create an application in the [Discord Developer Portal](https://discord.com/developers/applications).

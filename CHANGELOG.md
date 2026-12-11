@@ -6,6 +6,7 @@ All notable changes to this project will be documented in this file.
 
 ### Added
 - Added `/changelog` slash command (available to everyone) that fetches and formats `CHANGELOG.md` from the repository, with an optional `version` filter and a direct link button to the full file on GitHub.
+- Added Discord notification and command example screenshots to `README.md` (`assets/examples/`).
 
 ## [0.2.14] - 2026-12-10
 
