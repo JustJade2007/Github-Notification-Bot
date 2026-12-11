@@ -191,6 +191,15 @@ export function parseGitHubEvent(
         tag: null,
         isPrerelease: false,
         isPrivate,
+        prNumber: pr.number,
+        contributors: [
+          {
+            login: authorLogin,
+            name: authorLogin,
+            avatarUrl: authorAvatarUrl ?? `https://github.com/${authorLogin}.png`,
+            profileUrl: authorUrl ?? `https://github.com/${authorLogin}`
+          }
+        ],
         previewImageUrl: extractFirstImageUrl(pr.body),
         metadataFields: [
           { name: 'Status', value: finalAction.toUpperCase(), inline: true },

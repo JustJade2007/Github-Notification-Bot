@@ -1,5 +1,5 @@
 import type { EventType, NotificationRule } from '../db/types.js';
-import type { GitHubUpdate } from '../github/types.js';
+import type { ContributorInfo, GitHubUpdate } from '../github/types.js';
 import type { APIEmbed, APIEmbedField } from './types.js';
 
 export const EVENT_COLORS: Record<EventType, number> = {
@@ -167,6 +167,41 @@ export function renderMessageContent(update: GitHubUpdate, rule: NotificationRul
   return replaced.trim();
 }
 
+export function resolveContributors(update: GitHubUpdate): ContributorInfo[] {
+  const map = new Map<string, ContributorInfo>();
+  for (const c of update.contributors ?? []) {
+    const key = c.login.toLowerCase();
+    if (!map.has(key)) {
+      map.set(key, c);
+    }
+  }
+
+  for (const commit of update.commits ?? []) {
+    const login = commit.authorLogin ?? commit.authorName;
+    if (!login) continue;
+    const key = login.toLowerCase();
+    if (!map.has(key)) {
+      map.set(key, {
+        login,
+        name: commit.authorName || login,
+        avatarUrl: commit.authorAvatarUrl ?? `https://github.com/${login}.png`,
+        profileUrl: `https://github.com/${login}`
+      });
+    }
+  }
+
+  if (map.size === 0 && update.authorLogin) {
+    map.set(update.authorLogin.toLowerCase(), {
+      login: update.authorLogin,
+      name: update.authorLogin,
+      avatarUrl: update.authorAvatarUrl ?? `https://github.com/${update.authorLogin}.png`,
+      profileUrl: update.authorUrl ?? `https://github.com/${update.authorLogin}`
+    });
+  }
+
+  return [...map.values()];
+}
+
 export function buildUpdateEmbed(update: GitHubUpdate, rule: NotificationRule): APIEmbed {
   const color = parseEmbedColor(rule.embedColor, EVENT_COLORS[update.eventType]);
   const embed: APIEmbed = {
@@ -212,6 +247,25 @@ export function buildUpdateEmbed(update: GitHubUpdate, rule: NotificationRule): 
       fields.push(f);
     }
   }
+
+  const showContributors = update.eventType === 'commits' || update.eventType === 'prs';
+  const contributors = showContributors ? resolveContributors(update) : [];
+  if (contributors.length > 0) {
+    const listText = contributors
+      .map((c) => `[${c.name}](${c.profileUrl})`)
+      .join(' • ')
+      .slice(0, 1024);
+    fields.push({
+      name: `Contributors (${contributors.length})`,
+      value: listText,
+      inline: false
+    });
+    embed.footer = {
+      text: `${EVENT_LABELS[update.eventType]} • Rule: ${rule.name}`,
+      icon_url: contributors[0]!.avatarUrl
+    };
+  }
+
   if (fields.length > 0) {
     embed.fields = fields.slice(0, 6);
   }
@@ -229,4 +283,32 @@ export function buildUpdateEmbed(update: GitHubUpdate, rule: NotificationRule): 
   }
 
   return embed;
+}
+
+/**
+ * Builds the primary embed plus compact contributor PFP cards at the bottom
+ * for PRs and commit updates with multiple contributors.
+ */
+export function buildUpdateEmbeds(update: GitHubUpdate, rule: NotificationRule): APIEmbed[] {
+  const mainEmbed = buildUpdateEmbed(update, rule);
+  if (update.eventType !== 'commits' && update.eventType !== 'prs') {
+    return [mainEmbed];
+  }
+
+  const contributors = resolveContributors(update);
+  if (contributors.length <= 1) {
+    return [mainEmbed];
+  }
+
+  const color = mainEmbed.color;
+  const extraCards: APIEmbed[] = contributors.slice(1, 5).map((c) => ({
+    color,
+    author: {
+      name: c.name === c.login ? c.login : `${c.name} (@${c.login})`,
+      icon_url: c.avatarUrl,
+      url: c.profileUrl
+    }
+  }));
+
+  return [mainEmbed, ...extraCards];
 }

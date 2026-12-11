@@ -159,7 +159,7 @@ export const statusCommand: CommandHandler = {
       color: 0x2ea44f,
       title: 'GitHub Notification Bot — Status',
       fields: [
-        { name: 'Version', value: 'v0.2.12', inline: true },
+        { name: 'Version', value: 'v0.2.13', inline: true },
         { name: 'Runtime', value: 'Cloudflare Workers + D1', inline: true },
         { name: 'Tracked Accounts', value: `${accounts.length}`, inline: true },
         {

@@ -1,7 +1,7 @@
 import type { BotDatabase } from '../db/database.js';
 import type { GuildConfig, NotificationRule, TrackedAccount } from '../db/types.js';
 import { ensureChannelWebhook, sendWebhookNotification } from '../discord/api.js';
-import { buildUpdateEmbed, renderMessageContent } from '../discord/embeds.js';
+import { buildUpdateEmbeds, renderMessageContent } from '../discord/embeds.js';
 import { getDefaultPollInterval, getEncryptionKey, type WorkerEnv } from '../env.js';
 import { matchRules } from '../rules/matcher.js';
 import { decryptSecret } from '../utils/crypto.js';
@@ -9,7 +9,7 @@ import { logger } from '../utils/logger.js';
 import { redactSecrets } from '../utils/redact.js';
 import { GitHubClient } from './client.js';
 import { parseGitHubEvent, parseWorkflowRun } from './events.js';
-import type { CommitSummary, GitHubUpdate } from './types.js';
+import type { CommitSummary, ContributorInfo, GitHubUpdate } from './types.js';
 
 const DIRECT_COMMIT_MAX_AGE_MS = 15 * 60 * 1000;
 const MAX_EMBEDS_PER_MESSAGE = 10;
@@ -25,6 +25,23 @@ export interface PollCycleSummary {
  * Merges multiple `commits` updates for the same repository (and branch) into a single
  * combined commit update, while preserving non-commit updates in chronological order.
  */
+function mergeContributorLists(
+  existing: ContributorInfo[] | undefined,
+  incoming: ContributorInfo[] | undefined
+): ContributorInfo[] {
+  const map = new Map<string, ContributorInfo>();
+  for (const c of existing ?? []) {
+    map.set(c.login.toLowerCase(), c);
+  }
+  for (const c of incoming ?? []) {
+    const key = c.login.toLowerCase();
+    if (!map.has(key)) {
+      map.set(key, c);
+    }
+  }
+  return [...map.values()];
+}
+
 export function mergeRuleUpdates(updates: GitHubUpdate[]): GitHubUpdate[] {
   const result: GitHubUpdate[] = [];
   const commitGroups = new Map<string, GitHubUpdate>();
@@ -66,6 +83,7 @@ export function mergeRuleUpdates(updates: GitHubUpdate[]): GitHubUpdate[] {
 
     existing.commits = mergedCommits;
     existing.totalCommits = total;
+    existing.contributors = mergeContributorLists(existing.contributors, update.contributors);
     existing.timestamp =
       Date.parse(update.timestamp) > Date.parse(existing.timestamp)
         ? update.timestamp
@@ -311,7 +329,17 @@ export class GitHubPoller {
                     sha: commit.shortSha,
                     message: commit.message,
                     authorName: commit.authorName,
+                    authorLogin: commit.authorLogin,
+                    authorAvatarUrl: commit.authorAvatarUrl,
                     url: commit.url
+                  }
+                ],
+                contributors: [
+                  {
+                    login: commit.authorLogin,
+                    name: commit.authorName,
+                    avatarUrl: commit.authorAvatarUrl ?? `https://github.com/${commit.authorLogin}.png`,
+                    profileUrl: commit.authorUrl ?? `https://github.com/${commit.authorLogin}`
                   }
                 ],
                 totalCommits: 1,
@@ -393,7 +421,19 @@ export class GitHubPoller {
               update.totalCommits = hydrated.totalCommits;
               update.compareUrl = hydrated.compareUrl;
               update.url = hydrated.compareUrl;
+              update.contributors = hydrated.contributors;
               update.title = `${hydrated.totalCommits} new commit${hydrated.totalCommits === 1 ? '' : 's'} pushed to ${update.repoShortName}:${update.branch ?? 'unknown'}`;
+            }
+          }
+
+          if (update.eventType === 'prs' && update.prNumber) {
+            const prContributors = await this.github.fetchPullRequestContributors(
+              update.repoFullName,
+              update.prNumber,
+              token
+            );
+            if (prContributors.length > 0) {
+              update.contributors = mergeContributorLists(update.contributors, prContributors);
             }
           }
 
@@ -538,7 +578,7 @@ export class GitHubPoller {
       }
 
       const webhookToken = await decryptSecret(webhookTokenEnc, encryptionKey);
-      const embeds = updates.map((u) => buildUpdateEmbed(u, rule));
+      const embeds = updates.flatMap((u) => buildUpdateEmbeds(u, rule));
       const content = renderMessageContent(updates[0]!, rule);
 
       let messagesSent = 0;

@@ -2,6 +2,13 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.2.13] - 2026-12-10
+
+### Added
+- Contributor attribution and GitHub profile pictures (PFPs) at the bottom of **Pull Request** and **Commit** notification embeds:
+  - Hydrates all commit authors on Pull Requests (`fetchPullRequestContributors`) and Push comparisons (`fetchPushCommits`), and merges contributors across batched commit updates.
+  - Displays a `Contributors (N)` field with clickable GitHub profile links, sets the footer icon to the lead contributor's GitHub PFP, and appends compact contributor PFP cards when multiple contributors are present.
+
 ## [0.2.12] - 2026-12-10
 
 ### Added

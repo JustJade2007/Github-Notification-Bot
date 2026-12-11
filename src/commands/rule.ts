@@ -5,7 +5,7 @@ import {
   sendWebhookNotification
 } from '../discord/api.js';
 import {
-  buildUpdateEmbed,
+  buildUpdateEmbeds,
   PRESET_COLORS,
   renderMessageContent,
   resolveColorHex
@@ -426,7 +426,7 @@ export const ruleCommand: CommandHandler = {
               return;
             }
 
-            const embed = buildUpdateEmbed(simulated, existing);
+            const embeds = buildUpdateEmbeds(simulated, existing);
             const messageContent = renderMessageContent(simulated, existing);
 
             if (sendToChannel) {
@@ -464,7 +464,7 @@ export const ruleCommand: CommandHandler = {
               const webhookToken = await decryptSecret(ensured.webhookTokenEnc, encryptionKey);
               await sendWebhookNotification(ensured.webhookId, webhookToken, {
                 content: messageContent || undefined,
-                embeds: [embed],
+                embeds,
                 username: existing.webhookName ?? undefined,
                 roleIds: existing.roleIds
               });
@@ -477,7 +477,7 @@ export const ruleCommand: CommandHandler = {
 
             await editInteractionResponse(ctx.env.DISCORD_CLIENT_ID, interaction.token, {
               content: `**Result: MATCHED** for rule **${existing.name}**${messageContent ? `\nMessage: ${messageContent}` : ''}\n*(Preview only — pass \`send:true\` to post to the channel.)*`,
-              embeds: [embed]
+              embeds
             });
             return;
           }

@@ -4,6 +4,7 @@ import { sanitizeWebhookName } from '../src/discord/api.js';
 import {
   buildGitHubPreviewUrl,
   buildUpdateEmbed,
+  buildUpdateEmbeds,
   extractFirstImageUrl,
   renderMessageContent,
   resolveColorHex
@@ -198,5 +199,48 @@ describe('embeds & templates', () => {
     const embedNoPreviews = buildUpdateEmbed(prUpdate, { ...baseRule, showPreviews: false });
     expect(embedNoPreviews.image).toBeUndefined();
     expect(embedNoPreviews.thumbnail).toBeUndefined();
+  });
+
+  it('shows all contributors and their GitHub PFPs at the bottom of commit and PR embeds', () => {
+    const multiContributorPr: GitHubUpdate = {
+      itemKey: 'event:555',
+      eventType: 'prs',
+      accountLogin: 'octo',
+      repoFullName: 'octo/bot',
+      repoShortName: 'bot',
+      repoUrl: 'https://github.com/octo/bot',
+      title: 'PR #12 merged: Multi-author feature',
+      description: '',
+      url: 'https://github.com/octo/bot/pull/12',
+      authorLogin: 'alice',
+      authorAvatarUrl: 'https://avatars.githubusercontent.com/u/10?v=4',
+      authorUrl: 'https://github.com/alice',
+      branch: 'main',
+      tag: null,
+      isPrerelease: false,
+      isPrivate: false,
+      contributors: [
+        {
+          login: 'alice',
+          name: 'Alice',
+          avatarUrl: 'https://avatars.githubusercontent.com/u/10?v=4',
+          profileUrl: 'https://github.com/alice'
+        },
+        {
+          login: 'bob',
+          name: 'Bob',
+          avatarUrl: 'https://avatars.githubusercontent.com/u/20?v=4',
+          profileUrl: 'https://github.com/bob'
+        }
+      ],
+      timestamp: '2026-01-01T00:00:00Z'
+    };
+
+    const embeds = buildUpdateEmbeds(multiContributorPr, baseRule);
+    expect(embeds).toHaveLength(2);
+    expect(embeds[0]?.fields?.some((f) => f.name === 'Contributors (2)')).toBe(true);
+    expect(embeds[0]?.footer?.icon_url).toBe('https://avatars.githubusercontent.com/u/10?v=4');
+    expect(embeds[1]?.author?.name).toBe('Bob (@bob)');
+    expect(embeds[1]?.author?.icon_url).toBe('https://avatars.githubusercontent.com/u/20?v=4');
   });
 });

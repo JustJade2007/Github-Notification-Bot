@@ -3,13 +3,14 @@ import { logger } from '../utils/logger.js';
 import type {
   AccountValidationResult,
   CommitSummary,
+  ContributorInfo,
   RateLimitStatus,
   RawGitHubEvent,
   RawWorkflowRun
 } from './types.js';
 
 const GITHUB_API_BASE = 'https://api.github.com';
-const USER_AGENT = 'Github-Notification-Bot/0.2.12';
+const USER_AGENT = 'Github-Notification-Bot/0.2.13';
 
 export interface EventsFetchResult {
   notModified: boolean;
@@ -21,6 +22,7 @@ export interface PushCommitsResult {
   commits: CommitSummary[];
   totalCommits: number;
   compareUrl: string;
+  contributors: ContributorInfo[];
 }
 
 export interface RepoCommitRecord {
@@ -197,18 +199,34 @@ export class GitHubClient {
               message?: string;
               author?: { name?: string };
             };
-            author?: { login?: string };
+            author?: { login?: string; avatar_url?: string; html_url?: string };
           }>;
         };
 
         const raw = data.commits ?? [];
+        const contributorsMap = new Map<string, ContributorInfo>();
         const commits: CommitSummary[] = raw.map((c) => {
           const fullSha = c.sha ?? '';
           const firstLine = (c.commit?.message ?? 'Commit').split('\n')[0] ?? 'Commit';
+          const authorName = c.commit?.author?.name ?? c.author?.login ?? 'unknown';
+          const authorLogin = c.author?.login ?? authorName;
+          const avatarUrl = c.author?.avatar_url ?? `https://github.com/${authorLogin}.png`;
+          const profileUrl = c.author?.html_url ?? `https://github.com/${authorLogin}`;
+          const key = authorLogin.toLowerCase();
+          if (!contributorsMap.has(key)) {
+            contributorsMap.set(key, {
+              login: authorLogin,
+              name: authorName,
+              avatarUrl,
+              profileUrl
+            });
+          }
           return {
             sha: fullSha.slice(0, 7) || 'commit',
             message: firstLine.length > 72 ? `${firstLine.slice(0, 71)}…` : firstLine,
-            authorName: c.commit?.author?.name ?? c.author?.login ?? 'unknown',
+            authorName,
+            authorLogin,
+            authorAvatarUrl: avatarUrl,
             url: c.html_url ?? `${repoUrl}/commit/${fullSha}`
           };
         });
@@ -216,7 +234,8 @@ export class GitHubClient {
         return {
           commits,
           totalCommits: data.total_commits ?? commits.length,
-          compareUrl: data.html_url ?? `${repoUrl}/compare/${beforeSha!.slice(0, 7)}...${headSha.slice(0, 7)}`
+          compareUrl: data.html_url ?? `${repoUrl}/compare/${beforeSha!.slice(0, 7)}...${headSha.slice(0, 7)}`,
+          contributors: [...contributorsMap.values()]
         };
       }
     }
@@ -232,22 +251,66 @@ export class GitHubClient {
         message?: string;
         author?: { name?: string };
       };
-      author?: { login?: string };
+      author?: { login?: string; avatar_url?: string; html_url?: string };
     };
     const fullSha = data.sha ?? headSha;
     const firstLine = (data.commit?.message ?? 'Commit').split('\n')[0] ?? 'Commit';
+    const authorName = data.commit?.author?.name ?? data.author?.login ?? 'unknown';
+    const authorLogin = data.author?.login ?? authorName;
+    const avatarUrl = data.author?.avatar_url ?? `https://github.com/${authorLogin}.png`;
+    const profileUrl = data.author?.html_url ?? `https://github.com/${authorLogin}`;
     return {
       commits: [
         {
           sha: fullSha.slice(0, 7) || 'commit',
           message: firstLine.length > 72 ? `${firstLine.slice(0, 71)}…` : firstLine,
-          authorName: data.commit?.author?.name ?? data.author?.login ?? 'unknown',
+          authorName,
+          authorLogin,
+          authorAvatarUrl: avatarUrl,
           url: data.html_url ?? `${repoUrl}/commit/${fullSha}`
         }
       ],
       totalCommits: 1,
-      compareUrl: data.html_url ?? `${repoUrl}/commit/${fullSha}`
+      compareUrl: data.html_url ?? `${repoUrl}/commit/${fullSha}`,
+      contributors: [
+        {
+          login: authorLogin,
+          name: authorName,
+          avatarUrl,
+          profileUrl
+        }
+      ]
     };
+  }
+
+  async fetchPullRequestContributors(
+    repoFullName: string,
+    prNumber: number,
+    token?: string
+  ): Promise<ContributorInfo[]> {
+    const endpoint = `${GITHUB_API_BASE}/repos/${repoFullName}/pulls/${prNumber}/commits?per_page=50`;
+    const res = await this.fetchWithAuthFallback(endpoint, token);
+    if (!res.ok) return [];
+
+    const data = (await res.json()) as Array<{
+      commit?: { author?: { name?: string } };
+      author?: { login?: string; avatar_url?: string; html_url?: string };
+    }>;
+
+    const map = new Map<string, ContributorInfo>();
+    for (const c of data) {
+      const login = c.author?.login ?? c.commit?.author?.name;
+      if (!login) continue;
+      const key = login.toLowerCase();
+      if (map.has(key)) continue;
+      map.set(key, {
+        login,
+        name: c.commit?.author?.name ?? login,
+        avatarUrl: c.author?.avatar_url ?? `https://github.com/${login}.png`,
+        profileUrl: c.author?.html_url ?? `https://github.com/${login}`
+      });
+    }
+    return [...map.values()];
   }
 
   async fetchAccountRepos(

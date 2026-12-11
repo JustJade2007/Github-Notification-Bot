@@ -1,9 +1,18 @@
 import type { AccountType, EventType } from '../db/types.js';
 
+export interface ContributorInfo {
+  login: string;
+  name: string;
+  avatarUrl: string;
+  profileUrl: string;
+}
+
 export interface CommitSummary {
   sha: string;
   message: string;
   authorName: string;
+  authorLogin?: string;
+  authorAvatarUrl?: string | null;
   url: string;
 }
 
@@ -31,6 +40,8 @@ export interface GitHubUpdate {
   compareUrl?: string;
   beforeSha?: string | null;
   headSha?: string | null;
+  prNumber?: number;
+  contributors?: ContributorInfo[];
   metadataFields?: Array<{ name: string; value: string; inline?: boolean }>;
   timestamp: string;
 }

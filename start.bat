@@ -25,6 +25,6 @@ if errorlevel 1 (
     exit /b 1
 )
 
-echo Starting GitHub Notification Bot v0.2.12 (Cloudflare Workers local dev)...
+echo Starting GitHub Notification Bot v0.2.13 (Cloudflare Workers local dev)...
 call npx wrangler dev
 pause

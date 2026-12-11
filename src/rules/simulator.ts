@@ -55,7 +55,17 @@ export function buildSimulatedUpdate(params: {
             sha: 'abc1234',
             message: 'Simulated commit update for rule verification',
             authorName: params.accountLogin,
+            authorLogin: params.accountLogin,
+            authorAvatarUrl: `https://github.com/${params.accountLogin}.png`,
             url: `${repoUrl}/commit/abc1234`
+          }
+        ],
+        contributors: [
+          {
+            login: params.accountLogin,
+            name: params.accountLogin,
+            avatarUrl: `https://github.com/${params.accountLogin}.png`,
+            profileUrl: `https://github.com/${params.accountLogin}`
           }
         ],
         totalCommits: 1,
@@ -84,6 +94,15 @@ export function buildSimulatedUpdate(params: {
         url: `${repoUrl}/pull/42`,
         tag: null,
         isPrerelease: false,
+        prNumber: 42,
+        contributors: [
+          {
+            login: params.accountLogin,
+            name: params.accountLogin,
+            avatarUrl: `https://github.com/${params.accountLogin}.png`,
+            profileUrl: `https://github.com/${params.accountLogin}`
+          }
+        ],
         metadataFields: [
           { name: 'Status', value: 'OPENED', inline: true },
           { name: 'Branches', value: `\`feature/test\` → \`${branch}\``, inline: true }
@@ -98,6 +117,15 @@ export function buildSimulatedUpdate(params: {
         url: `${repoUrl}/issues/12`,
         tag: null,
         isPrerelease: false,
+        prNumber: 42,
+        contributors: [
+          {
+            login: params.accountLogin,
+            name: params.accountLogin,
+            avatarUrl: `https://github.com/${params.accountLogin}.png`,
+            profileUrl: `https://github.com/${params.accountLogin}`
+          }
+        ],
         metadataFields: [{ name: 'Action', value: 'OPENED', inline: true }]
       };
 
@@ -139,6 +167,15 @@ export function buildSimulatedUpdate(params: {
         url: `${repoUrl}/actions`,
         tag: null,
         isPrerelease: false,
+        prNumber: 42,
+        contributors: [
+          {
+            login: params.accountLogin,
+            name: params.accountLogin,
+            avatarUrl: `https://github.com/${params.accountLogin}.png`,
+            profileUrl: `https://github.com/${params.accountLogin}`
+          }
+        ],
         metadataFields: [
           { name: 'Conclusion', value: 'SUCCESS', inline: true },
           { name: 'Branch', value: `\`${branch}\``, inline: true }
