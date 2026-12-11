@@ -3,17 +3,32 @@ name: CI & Deploy (Cloudflare Workers)
 on:
   push:
     branches:
-      - main
-      - master
-      - beta-test
+      - '**'
   pull_request:
     branches:
+      - release
       - main
       - master
+    types:
+      - opened
+      - synchronize
+      - reopened
+      - closed
+  workflow_dispatch:
+    inputs:
+      allow_beta_deploy:
+        description: 'Allow deploying from a non-release branch (sets it as active beta branch until merged into release)'
+        type: boolean
+        default: false
+      reset_to_release:
+        description: 'Reset the active deploy branch back to release'
+        type: boolean
+        default: false
 
 jobs:
   ci:
     name: Typecheck, Lint, Test & Build
+    if: github.event_name != 'pull_request' || github.event.action != 'closed'
     runs-on: ubuntu-latest
     steps:
       - name: Checkout repository
@@ -40,10 +55,47 @@ jobs:
       - name: Build Worker bundle (dry-run)
         run: npm run build
 
+  reset-beta-branch:
+    name: Reset Active Deploy Branch to release
+    if: |
+      (github.event_name == 'pull_request' && github.event.action == 'closed' && github.event.pull_request.merged == true && github.base_ref == 'release' && vars.ACTIVE_DEPLOY_BRANCH != '' && vars.ACTIVE_DEPLOY_BRANCH != 'release' && github.head_ref == vars.ACTIVE_DEPLOY_BRANCH) ||
+      (github.event_name == 'workflow_dispatch' && inputs.reset_to_release == true)
+    runs-on: ubuntu-latest
+    env:
+      GH_PAT: ${{ secrets.GH_PAT }}
+    steps:
+      - name: Reset ACTIVE_DEPLOY_BRANCH variable to release
+        run: |
+          if [ -z "$GH_PAT" ]; then
+            echo "GH_PAT secret is not set; skipping automatic ACTIVE_DEPLOY_BRANCH reset." >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          API_BASE="https://api.github.com/repos/${GITHUB_REPOSITORY}/actions/variables"
+          PAYLOAD='{"name":"ACTIVE_DEPLOY_BRANCH","value":"release"}'
+          STATUS=$(curl -sS -o /tmp/var_resp.txt -w "%{http_code}" -X PATCH \
+            -H "Authorization: Bearer $GH_PAT" \
+            -H "Accept: application/vnd.github+json" \
+            "$API_BASE/ACTIVE_DEPLOY_BRANCH" -d "$PAYLOAD")
+          if [ "$STATUS" = "404" ]; then
+            STATUS=$(curl -sS -o /tmp/var_resp.txt -w "%{http_code}" -X POST \
+              -H "Authorization: Bearer $GH_PAT" \
+              -H "Accept: application/vnd.github+json" \
+              "$API_BASE" -d "$PAYLOAD")
+          fi
+          if [ "$STATUS" -ge 200 ] && [ "$STATUS" -lt 300 ]; then
+            echo "Reset ACTIVE_DEPLOY_BRANCH to \`release\`." >> "$GITHUB_STEP_SUMMARY"
+          else
+            echo "Could not update ACTIVE_DEPLOY_BRANCH (HTTP $STATUS); ensure GH_PAT has Variables: Read and write permission." >> "$GITHUB_STEP_SUMMARY"
+          fi
+
   deploy:
     name: Deploy to Cloudflare Workers
     needs: ci
-    if: github.event_name == 'push'
+    if: |
+      (github.event_name == 'push' && (github.ref_name == 'release' || (vars.ACTIVE_DEPLOY_BRANCH != '' && github.ref_name == vars.ACTIVE_DEPLOY_BRANCH))) ||
+      (github.event_name == 'workflow_dispatch' && !inputs.reset_to_release && (github.ref_name == 'release' || inputs.allow_beta_deploy == true))
+    environment:
+      name: ${{ github.ref_name == 'release' && 'production' || 'beta' }}
     runs-on: ubuntu-latest
     env:
       CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
@@ -54,9 +106,47 @@ jobs:
       DISCORD_PUBLIC_KEY: ${{ secrets.DISCORD_PUBLIC_KEY }}
       ENCRYPTION_KEY: ${{ secrets.ENCRYPTION_KEY }}
       GH_PAT: ${{ secrets.GH_PAT }}
+      ACTIVE_DEPLOY_BRANCH: ${{ vars.ACTIVE_DEPLOY_BRANCH }}
+      ALLOW_BETA_DEPLOY: ${{ inputs.allow_beta_deploy }}
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Sync active deploy branch state
+        run: |
+          if [ -z "$GH_PAT" ]; then
+            exit 0
+          fi
+          API_BASE="https://api.github.com/repos/${GITHUB_REPOSITORY}/actions/variables"
+          set_active_branch() {
+            TARGET="$1"
+            PAYLOAD="{\"name\":\"ACTIVE_DEPLOY_BRANCH\",\"value\":\"$TARGET\"}"
+            STATUS=$(curl -sS -o /tmp/var_resp.txt -w "%{http_code}" -X PATCH \
+              -H "Authorization: Bearer $GH_PAT" \
+              -H "Accept: application/vnd.github+json" \
+              "$API_BASE/ACTIVE_DEPLOY_BRANCH" -d "$PAYLOAD")
+            if [ "$STATUS" = "404" ]; then
+              STATUS=$(curl -sS -o /tmp/var_resp.txt -w "%{http_code}" -X POST \
+                -H "Authorization: Bearer $GH_PAT" \
+                -H "Accept: application/vnd.github+json" \
+                "$API_BASE" -d "$PAYLOAD")
+            fi
+            if [ "$STATUS" -ge 200 ] && [ "$STATUS" -lt 300 ]; then
+              echo "ACTIVE_DEPLOY_BRANCH updated to \`$TARGET\`." >> "$GITHUB_STEP_SUMMARY"
+            else
+              echo "Could not update ACTIVE_DEPLOY_BRANCH (HTTP $STATUS); ensure GH_PAT has Variables: Read and write permission." >> "$GITHUB_STEP_SUMMARY"
+            fi
+          }
+
+          if [ "${{ github.event_name }}" = "workflow_dispatch" ] && [ "$ALLOW_BETA_DEPLOY" = "true" ] && [ "${{ github.ref_name }}" != "release" ]; then
+            set_active_branch "${{ github.ref_name }}"
+          elif [ "${{ github.event_name }}" = "push" ] && [ "${{ github.ref_name }}" = "release" ] && [ -n "$ACTIVE_DEPLOY_BRANCH" ] && [ "$ACTIVE_DEPLOY_BRANCH" != "release" ]; then
+            if ! git show-ref --verify --quiet "refs/remotes/origin/$ACTIVE_DEPLOY_BRANCH" || git merge-base --is-ancestor "origin/$ACTIVE_DEPLOY_BRANCH" HEAD; then
+              set_active_branch "release"
+            fi
+          fi
 
       - name: Setup Node.js 22
         uses: actions/setup-node@v4

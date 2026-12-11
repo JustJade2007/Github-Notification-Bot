@@ -1,6 +1,6 @@
 # GitHub Notification Bot
 
-A 100% free, serverless Discord bot (`v0.2.19`) running on **Cloudflare Workers + Cloudflare D1 (SQLite)** with **Discord HTTP Interactions** and a **2-minute Cron Trigger**, deployed automatically via GitHub Actions.
+A 100% free, serverless Discord bot (`v0.2.20`) running on **Cloudflare Workers + Cloudflare D1 (SQLite)** with **Discord HTTP Interactions** and a **2-minute Cron Trigger**, deployed automatically via GitHub Actions.
 
 ## Features
 
@@ -69,11 +69,10 @@ A 100% free, serverless Discord bot (`v0.2.19`) running on **Cloudflare Workers 
 
 [`.github/workflows/ci-deploy.yml`](.github/workflows/ci-deploy.yml) automatically:
 1. Runs `typecheck`, `lint`, `test`, and `npm run build` (`wrangler deploy --dry-run --outdir dist`).
-2. On push to `main`, `master`, or `beta-test`:
-   - Ensures the `github-notification-bot-db` D1 database exists and patches `database_id` in [wrangler.toml](wrangler.toml) for the deploy run.
-   - Applies D1 migrations (`migrations/0001_init.sql`) remotely.
-   - Deploys the Worker via `npx wrangler deploy`.
-   - Syncs Worker secrets (`DISCORD_TOKEN`, `DISCORD_CLIENT_ID`, `DISCORD_PUBLIC_KEY`, and optional `ENCRYPTION_KEY`, `GITHUB_TOKEN`) and registers global slash commands + bot avatar.
+2. By default, deployments only run on pushes to `release`. To deploy from another existing branch:
+   - Open **Actions → CI & Deploy (Cloudflare Workers) → Run workflow**, pick any existing branch from the **Use workflow from** dropdown, and check **Allow deploying from a non-release branch** (`allow_beta_deploy`).
+   - This deploys that branch to the `beta` GitHub environment and sets the `ACTIVE_DEPLOY_BRANCH` repository variable (when `GH_PAT` has **Variables: Read and write** permission) so subsequent pushes to that branch also deploy.
+   - As soon as that beta branch is merged into `release` (via PR or push to `release`), `ACTIVE_DEPLOY_BRANCH` automatically resets back to `release` (or you can reset it manually via **Run workflow → `reset_to_release`**).
 
 ### Required GitHub Repository Secrets
 - `CLOUDFLARE_API_TOKEN`

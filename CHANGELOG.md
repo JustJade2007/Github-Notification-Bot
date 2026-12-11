@@ -2,11 +2,25 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.2.20] - 2026-12-10
+
+### Changed
+- Updated `.github/workflows/ci-deploy.yml` with a **Beta Branch Deployment Gate**:
+  - Automatic deployments are restricted to the `release` branch (`production` environment) by default.
+  - Admins can deploy any existing branch via **Actions → Run workflow** using GitHub's native branch selector with `allow_beta_deploy` checked (`beta` environment), which sets `ACTIVE_DEPLOY_BRANCH`.
+  - Merging the active beta branch into `release` (or running `reset_to_release`) automatically resets `ACTIVE_DEPLOY_BRANCH` back to `release`.
+
 ## [0.2.19] - 2026-12-10
 
 ### Added
 - Per-rule **Role-Ping Cooldown** (`ping_cooldown`, default **30 minutes**, customizable `0–1440` minutes via `/rule create`, `/rule edit`, and the interactive Rule Builder UI, with D1 migration `migrations/0004_ping_cooldown.sql`).
 - When multiple updates match the same rule within the cooldown window, notification embeds are still delivered without re-pinging the configured roles.
+
+## [0.2.18] - 2026-12-10
+
+### Added
+- Added official **Creative Commons Attribution-NonCommercial 4.0 International (CC BY-NC 4.0)** `LICENSE` file.
+- Added `/credit` slash command (available to everyone) linking to `@JustJade2007`, the `JustJade2007/Github-Notification-Bot` repository, and the CC BY-NC 4.0 license.
 
 ## [0.2.18] - 2026-12-10
 
