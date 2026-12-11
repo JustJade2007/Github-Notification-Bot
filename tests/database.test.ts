@@ -162,4 +162,28 @@ describe('BotDatabase (D1)', () => {
     expect(history.total).toBe(1);
     expect(history.items[0]?.repoName).toBe('octocat/hello');
   });
+
+  it('creates default Bot Release Updates rule only for brand-new servers', async () => {
+    const db = createDb();
+    await db.ensureGuildConfig('new-guild', 120);
+
+    const accounts = await db.listTrackedAccounts('new-guild');
+    expect(accounts.map((a) => a.githubLogin)).toContain('JustJade2007');
+
+    const defaultRule = await db.getRuleByName('new-guild', 'Bot Release Updates');
+    expect(defaultRule).not.toBeNull();
+    expect(defaultRule?.repoMode).toBe('include');
+    expect(defaultRule?.repoList).toEqual(['Github-Notification-Bot']);
+    expect(defaultRule?.events).toEqual(['commits']);
+    expect(defaultRule?.branchMode).toBe('include');
+    expect(defaultRule?.branchFilter).toBe('release');
+
+    // Deleting the rule/account and calling ensureGuildConfig again must NOT recreate it
+    await db.deleteRule('new-guild', defaultRule!.id);
+    await db.removeTrackedAccount('new-guild', 'JustJade2007');
+    await db.ensureGuildConfig('new-guild', 120);
+
+    expect(await db.getRuleByName('new-guild', 'Bot Release Updates')).toBeNull();
+    expect(await db.listTrackedAccounts('new-guild')).toHaveLength(0);
+  });
 });

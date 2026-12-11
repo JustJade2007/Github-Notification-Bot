@@ -85,6 +85,11 @@ interface AuditLogRow {
   created_at: string;
 }
 
+const DEFAULT_BOT_ACCOUNT = 'JustJade2007';
+const DEFAULT_BOT_REPO = 'Github-Notification-Bot';
+const DEFAULT_BOT_BRANCH = 'release';
+const DEFAULT_BOT_RULE_NAME = 'Bot Release Updates';
+
 function nowIso(): string {
   return new Date().toISOString();
 }
@@ -156,6 +161,21 @@ export class BotDatabase {
       )
       .bind(guildId, defaultPollInterval, now, now)
       .run();
+
+    // Seed default bot release updates rule only for brand-new servers
+    const account = await this.addTrackedAccount(guildId, DEFAULT_BOT_ACCOUNT, 'user');
+    await this.createRule({
+      guildId,
+      accountId: account.id,
+      name: DEFAULT_BOT_RULE_NAME,
+      repoMode: 'include',
+      repoList: [DEFAULT_BOT_REPO],
+      events: ['commits'],
+      branchMode: 'include',
+      branchFilter: DEFAULT_BOT_BRANCH,
+      showPreviews: true
+    });
+
     return (await this.getGuildConfig(guildId))!;
   }
 

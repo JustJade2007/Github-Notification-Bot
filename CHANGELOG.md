@@ -2,6 +2,11 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.2.11] - 2026-12-10
+
+### Added
+- Automatically creates a default `Bot Release Updates` rule (tracking commits to the `release` branch of `JustJade2007/Github-Notification-Bot`) when a brand-new Discord server initializes for the first time, without modifying any existing servers.
+
 ## [0.2.10] - 2026-12-10
 
 ### Added
