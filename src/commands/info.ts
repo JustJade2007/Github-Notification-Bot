@@ -159,7 +159,7 @@ export const statusCommand: CommandHandler = {
       color: 0x2ea44f,
       title: 'GitHub Notification Bot — Status',
       fields: [
-        { name: 'Version', value: 'v0.2.9', inline: true },
+        { name: 'Version', value: 'v0.2.10', inline: true },
         { name: 'Runtime', value: 'Cloudflare Workers + D1', inline: true },
         { name: 'Tracked Accounts', value: `${accounts.length}`, inline: true },
         {
@@ -199,11 +199,10 @@ export const helpCommand: CommandHandler = {
         ].join('\n'),
         fields: [
           {
-            name: 'Repository Filtering (`repo_mode` & `repos`)',
+            name: 'Repository & Branch Filtering',
             value: [
-              '• Omit both `repos` and `repo_mode` → tracks **all** repositories.',
-              '• Provide `repos` without `repo_mode` → defaults to **Only listed** (`include`).',
-              '• Supports wildcards (`api-*`) and short (`Test-Repo`) or full (`owner/Test-Repo`) names.'
+              '• **Repos**: Omit `repos` & `repo_mode` → **all** repos; set `repos` alone → **Only listed** (`include`).',
+              '• **Branches** (`branch_mode`): Defaults to **Primary/default branch only** (`default`). Switch to `all`, `include` (only listed), or `exclude` (all except listed) with `branch_filter` (e.g. `main,beta-test,release/*`).'
             ].join('\n')
           }
         ]

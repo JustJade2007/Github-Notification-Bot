@@ -21,6 +21,7 @@ export interface GitHubUpdate {
   authorAvatarUrl: string | null;
   authorUrl: string | null;
   branch: string | null;
+  defaultBranch?: string | null;
   tag: string | null;
   isPrerelease: boolean;
   isPrivate?: boolean;

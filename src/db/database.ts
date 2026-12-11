@@ -2,6 +2,7 @@ import { redactSecrets } from '../utils/redact.js';
 import type {
   AccountType,
   AuditLogEntry,
+  BranchMode,
   EventType,
   GuildConfig,
   NotificationHistoryEntry,
@@ -44,6 +45,7 @@ interface NotificationRuleRow {
   repo_mode: RepoMode;
   repo_list: string;
   events: string;
+  branch_mode: BranchMode;
   branch_filter: string | null;
   include_prereleases: number;
   role_ids: string;
@@ -327,6 +329,7 @@ export class BotDatabase {
       repoMode: row.repo_mode,
       repoList: safeJsonArray<string>(row.repo_list),
       events: safeJsonArray<EventType>(row.events),
+      branchMode: row.branch_mode ?? 'default',
       branchFilter: row.branch_filter,
       includePrereleases: row.include_prereleases === 1,
       roleIds: safeJsonArray<string>(row.role_ids),
@@ -351,6 +354,7 @@ export class BotDatabase {
     repoMode: RepoMode;
     repoList: string[];
     events: EventType[];
+    branchMode?: BranchMode;
     branchFilter?: string | null;
     includePrereleases?: boolean;
     roleIds?: string[];
@@ -368,10 +372,10 @@ export class BotDatabase {
       .prepare(
         `INSERT INTO notification_rules (
           guild_id, account_id, name, repo_mode, repo_list, events,
-          branch_filter, include_prereleases, role_ids, message_template,
+          branch_mode, branch_filter, include_prereleases, role_ids, message_template,
           embed_color, show_previews, image_url, webhook_name, channel_id, webhook_id, webhook_token_enc,
           enabled, created_at, updated_at
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?)`
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?)`
       )
       .bind(
         input.guildId,
@@ -380,6 +384,7 @@ export class BotDatabase {
         input.repoMode,
         JSON.stringify(input.repoList),
         JSON.stringify(input.events),
+        input.branchMode ?? 'default',
         input.branchFilter ?? null,
         input.includePrereleases ? 1 : 0,
         JSON.stringify(input.roleIds ?? []),
@@ -460,6 +465,7 @@ export class BotDatabase {
       repoMode: RepoMode;
       repoList: string[];
       events: EventType[];
+      branchMode: BranchMode;
       branchFilter: string | null;
       includePrereleases: boolean;
       roleIds: string[];
@@ -492,6 +498,10 @@ export class BotDatabase {
     if (patch.events !== undefined) {
       sets.push('events = ?');
       values.push(JSON.stringify(patch.events));
+    }
+    if (patch.branchMode !== undefined) {
+      sets.push('branch_mode = ?');
+      values.push(patch.branchMode);
     }
     if (patch.branchFilter !== undefined) {
       sets.push('branch_filter = ?');

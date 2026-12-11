@@ -113,11 +113,15 @@ describe('BotDatabase (D1)', () => {
       repoMode: 'all',
       repoList: [],
       events: ['commits'],
+      branchMode: 'exclude',
+      branchFilter: 'gh-pages',
       roleIds: ['role-1'],
       showPreviews: false,
       imageUrl: 'https://example.com/banner.png'
     });
     expect(rule.enabled).toBe(true);
+    expect(rule.branchMode).toBe('exclude');
+    expect(rule.branchFilter).toBe('gh-pages');
     expect(rule.showPreviews).toBe(false);
     expect(rule.imageUrl).toBe('https://example.com/banner.png');
 

@@ -148,8 +148,19 @@ export const COMMAND_DEFINITIONS: APICommandDefinition[] = [
           },
           {
             type: Opt.STRING,
+            name: 'branch_mode',
+            description: 'Which branches to track (defaults to primary branch unless branch_filter is set)',
+            choices: [
+              { name: 'Primary/default branch only', value: 'default' },
+              { name: 'All branches', value: 'all' },
+              { name: 'Only listed branches', value: 'include' },
+              { name: 'All except listed branches', value: 'exclude' }
+            ]
+          },
+          {
+            type: Opt.STRING,
             name: 'branch_filter',
-            description: 'Comma-separated branch patterns (e.g. main,release/*)'
+            description: 'Comma-separated branch patterns (e.g. main,beta-test,release/*)'
           },
           {
             type: Opt.BOOLEAN,
@@ -240,8 +251,19 @@ export const COMMAND_DEFINITIONS: APICommandDefinition[] = [
           },
           {
             type: Opt.STRING,
+            name: 'branch_mode',
+            description: 'Branch filter mode',
+            choices: [
+              { name: 'Primary/default branch only', value: 'default' },
+              { name: 'All branches', value: 'all' },
+              { name: 'Only listed branches', value: 'include' },
+              { name: 'All except listed branches', value: 'exclude' }
+            ]
+          },
+          {
+            type: Opt.STRING,
             name: 'branch_filter',
-            description: 'Branch patterns (use "none" to clear)'
+            description: 'Comma-separated branch patterns (use "none" to clear)'
           },
           {
             type: Opt.BOOLEAN,

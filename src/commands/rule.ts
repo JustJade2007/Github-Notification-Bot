@@ -1,4 +1,4 @@
-import { ALL_EVENT_TYPES, type EventType, type RepoMode } from '../db/types.js';
+import { ALL_EVENT_TYPES, type BranchMode, type EventType, type RepoMode } from '../db/types.js';
 import { editInteractionResponse, ensureChannelWebhook } from '../discord/api.js';
 import { PRESET_COLORS, resolveColorHex } from '../discord/embeds.js';
 import { isBotAdmin } from '../discord/permissions.js';
@@ -48,6 +48,14 @@ export function resolveDefaultRepoMode(
 ): RepoMode {
   if (explicitMode) return explicitMode;
   return repoList.length > 0 ? 'include' : 'all';
+}
+
+export function resolveDefaultBranchMode(
+  explicitMode: BranchMode | null,
+  branchFilter: string | null
+): BranchMode {
+  if (explicitMode) return explicitMode;
+  return branchFilter && branchFilter.trim().length > 0 ? 'include' : 'default';
 }
 
 function parseCsvList(raw: string | null): string[] {
@@ -157,10 +165,16 @@ export const ruleCommand: CommandHandler = {
                 : `${r.repoMode}: ${r.repoList.join(', ') || 'none'}`;
             const rolesText =
               r.roleIds.length > 0 ? r.roleIds.map((id) => `<@&${id}>`).join(' ') : 'None';
+            const branchText =
+              r.branchMode === 'default'
+                ? 'primary branch'
+                : r.branchMode === 'all'
+                  ? 'all branches'
+                  : `${r.branchMode}: \`${r.branchFilter ?? 'none'}\``;
             return [
               `**${r.name}** [${status}] — Account: \`${r.accountLogin ?? r.accountId}\``,
               `Events: \`${r.events.join(', ')}\` • Repos: ${repoText}`,
-              `Channel: ${channelText} • Pings: ${rolesText}${r.branchFilter ? ` • Branches: \`${r.branchFilter}\`` : ''}`
+              `Channel: ${channelText} • Pings: ${rolesText} • Branches: ${branchText}`
             ].join('\n');
           })
           .join('\n\n')
@@ -186,6 +200,8 @@ export const ruleCommand: CommandHandler = {
             const explicitRepoMode = getStringOption(options, 'repo_mode') as RepoMode | null;
             const repoMode = resolveDefaultRepoMode(explicitRepoMode, repoList);
             const branchFilter = getStringOption(options, 'branch_filter')?.trim() || null;
+            const explicitBranchMode = getStringOption(options, 'branch_mode') as BranchMode | null;
+            const branchMode = resolveDefaultBranchMode(explicitBranchMode, branchFilter);
             const includePrereleases = getBooleanOption(options, 'include_prereleases') ?? false;
             const roleId = getStringOption(options, 'role');
             const extraRoles = getStringOption(options, 'extra_roles');
@@ -236,6 +252,13 @@ export const ruleCommand: CommandHandler = {
               return;
             }
 
+            if ((branchMode === 'include' || branchMode === 'exclude') && !branchFilter) {
+              await editInteractionResponse(ctx.env.DISCORD_CLIENT_ID, interaction.token, {
+                content: `When \`branch_mode\` is \`${branchMode}\`, you must specify \`branch_filter\`.`
+              });
+              return;
+            }
+
             const events = parseEventsInput(eventsRaw);
 
             let overrideChannelId: string | null = null;
@@ -271,6 +294,7 @@ export const ruleCommand: CommandHandler = {
               repoMode,
               repoList,
               events,
+              branchMode,
               branchFilter,
               includePrereleases,
               roleIds,
@@ -343,6 +367,7 @@ export const ruleCommand: CommandHandler = {
             const eventsRaw = getStringOption(options, 'events');
             const repoMode = getStringOption(options, 'repo_mode') as RepoMode | null;
             const reposRaw = getStringOption(options, 'repos');
+            const branchMode = getStringOption(options, 'branch_mode') as BranchMode | null;
             const branchFilterRaw = getStringOption(options, 'branch_filter');
             const includePrereleases = getBooleanOption(options, 'include_prereleases');
             const roleId = getStringOption(options, 'role');
@@ -366,9 +391,18 @@ export const ruleCommand: CommandHandler = {
                 }
               }
             }
+            if (branchMode) patch.branchMode = branchMode;
             if (branchFilterRaw !== null) {
-              patch.branchFilter =
+              const cleanedBranch =
                 branchFilterRaw.trim().toLowerCase() === 'none' ? null : branchFilterRaw.trim();
+              patch.branchFilter = cleanedBranch;
+              if (!branchMode) {
+                if (cleanedBranch && (existing.branchMode === 'default' || existing.branchMode === 'all')) {
+                  patch.branchMode = 'include';
+                } else if (!cleanedBranch && (existing.branchMode === 'include' || existing.branchMode === 'exclude')) {
+                  patch.branchMode = 'default';
+                }
+              }
             }
             if (includePrereleases !== null) patch.includePrereleases = includePrereleases;
             if (extraRolesRaw?.trim().toLowerCase() === 'none') {

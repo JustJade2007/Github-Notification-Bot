@@ -21,6 +21,7 @@ export const ALL_EVENT_TYPES: readonly EventType[] = [
 
 export type AccountType = 'user' | 'org';
 export type RepoMode = 'all' | 'include' | 'exclude';
+export type BranchMode = 'default' | 'all' | 'include' | 'exclude';
 
 export interface GuildConfig {
   guildId: string;
@@ -55,6 +56,7 @@ export interface NotificationRule {
   repoMode: RepoMode;
   repoList: string[];
   events: EventType[];
+  branchMode: BranchMode;
   branchFilter: string | null;
   includePrereleases: boolean;
   roleIds: string[];

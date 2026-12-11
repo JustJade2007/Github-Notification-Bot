@@ -241,49 +241,84 @@ export class GitHubPoller {
         }
       }
 
+      const defaultBranchCache = new Map<string, string | null>();
+      const getDefaultBranch = async (repoFullName: string): Promise<string | null> => {
+        const key = repoFullName.toLowerCase();
+        if (defaultBranchCache.has(key)) {
+          return defaultBranchCache.get(key) ?? null;
+        }
+        const fetched = await this.github.fetchRepoDefaultBranch(repoFullName, token);
+        defaultBranchCache.set(key, fetched);
+        return fetched;
+      };
+
       const commitTargetRepos = await this.resolveCommitTargetRepos(account, rules, token);
       const directCommitUpdates: GitHubUpdate[] = [];
       const nowMs = Date.now();
       for (const repoFullName of commitTargetRepos) {
         try {
-          const recentCommits = await this.github.fetchRecentRepoCommits(repoFullName, token);
           const repoShort = repoFullName.split('/').pop() ?? repoFullName;
-          for (const commit of recentCommits.reverse()) {
-            const itemKey = `commit:${repoFullName.toLowerCase()}:${commit.sha}`;
-            const commitAgeMs = nowMs - Date.parse(commit.timestamp);
-            if (!account.baselineInitialized || commitAgeMs > DIRECT_COMMIT_MAX_AGE_MS) {
-              await this.db.markItemSeen(account.guildId, account.id, itemKey);
-              continue;
+          const defaultBranch = await getDefaultBranch(repoFullName);
+          const needsAllBranches = rules.some(
+            (r) => r.enabled && r.events.includes('commits') && r.branchMode !== 'default'
+          );
+
+          const branchesToPoll: Array<{ name: string | null; headSha?: string }> = needsAllBranches
+            ? await this.github.fetchRepoBranches(repoFullName, token)
+            : [{ name: defaultBranch }];
+
+          for (const branchInfo of branchesToPoll) {
+            if (branchInfo.headSha) {
+              const headKey = `commit:${repoFullName.toLowerCase()}:${branchInfo.headSha}`;
+              if (await this.db.isItemSeen(account.guildId, account.id, headKey)) {
+                continue;
+              }
             }
 
-            directCommitUpdates.push({
-              itemKey,
-              eventType: 'commits',
-              accountLogin: account.githubLogin,
+            const recentCommits = await this.github.fetchRecentRepoCommits(
               repoFullName,
-              repoShortName: repoShort,
-              repoUrl: `https://github.com/${repoFullName}`,
-              title: `1 new commit pushed to ${repoShort}`,
-              description: '',
-              url: commit.url,
-              authorLogin: commit.authorLogin,
-              authorAvatarUrl: commit.authorAvatarUrl,
-              authorUrl: commit.authorUrl,
-              branch: null,
-              tag: null,
-              isPrerelease: false,
-              commits: [
-                {
-                  sha: commit.shortSha,
-                  message: commit.message,
-                  authorName: commit.authorName,
-                  url: commit.url
-                }
-              ],
-              totalCommits: 1,
-              compareUrl: commit.url,
-              timestamp: commit.timestamp
-            });
+              token,
+              branchInfo.name
+            );
+            const branchSuffix = branchInfo.name ? `:${branchInfo.name}` : '';
+            for (const commit of recentCommits.reverse()) {
+              const itemKey = `commit:${repoFullName.toLowerCase()}:${commit.sha}`;
+              const commitAgeMs = nowMs - Date.parse(commit.timestamp);
+              if (!account.baselineInitialized || commitAgeMs > DIRECT_COMMIT_MAX_AGE_MS) {
+                await this.db.markItemSeen(account.guildId, account.id, itemKey);
+                continue;
+              }
+
+              directCommitUpdates.push({
+                itemKey,
+                eventType: 'commits',
+                accountLogin: account.githubLogin,
+                repoFullName,
+                repoShortName: repoShort,
+                repoUrl: `https://github.com/${repoFullName}`,
+                title: `1 new commit pushed to ${repoShort}${branchSuffix}`,
+                description: '',
+                url: commit.url,
+                authorLogin: commit.authorLogin,
+                authorAvatarUrl: commit.authorAvatarUrl,
+                authorUrl: commit.authorUrl,
+                branch: branchInfo.name,
+                defaultBranch,
+                tag: null,
+                isPrerelease: false,
+                commits: [
+                  {
+                    sha: commit.shortSha,
+                    message: commit.message,
+                    authorName: commit.authorName,
+                    url: commit.url
+                  }
+                ],
+                totalCommits: 1,
+                compareUrl: commit.url,
+                timestamp: commit.timestamp
+              });
+            }
           }
         } catch (err) {
           const msg = redactSecrets(err instanceof Error ? err.message : String(err));
@@ -328,11 +363,16 @@ export class GitHubPoller {
         }
       };
 
+      const hasDefaultBranchRule = rules.some((r) => r.enabled && r.branchMode === 'default');
       for (const update of updates) {
         if (await this.db.isItemSeen(account.guildId, account.id, update.itemKey)) {
           continue;
         }
         await this.db.markItemSeen(account.guildId, account.id, update.itemKey);
+
+        if (hasDefaultBranchRule && update.branch && !update.defaultBranch) {
+          update.defaultBranch = await getDefaultBranch(update.repoFullName);
+        }
 
         const matched = matchRules(update, rules);
         matchedCount += matched.length;

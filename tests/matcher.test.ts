@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { resolveDefaultRepoMode } from '../src/commands/rule.js';
+import { resolveDefaultBranchMode, resolveDefaultRepoMode } from '../src/commands/rule.js';
 import type { NotificationRule } from '../src/db/types.js';
 import type { GitHubUpdate } from '../src/github/types.js';
 import { matchesBranch, matchRules } from '../src/rules/matcher.js';
@@ -13,6 +13,7 @@ function makeRule(overrides: Partial<NotificationRule> = {}): NotificationRule {
     repoMode: 'all',
     repoList: [],
     events: ['commits', 'releases'],
+    branchMode: 'all',
     branchFilter: null,
     includePrereleases: false,
     roleIds: [],
@@ -55,10 +56,14 @@ function makeUpdate(overrides: Partial<GitHubUpdate> = {}): GitHubUpdate {
 
 describe('rule matcher', () => {
   it('matches branch globs accurately', () => {
-    expect(matchesBranch('main', 'main,release/*')).toBe(true);
-    expect(matchesBranch('release/v1.2', 'main,release/*')).toBe(true);
-    expect(matchesBranch('feature/test', 'main,release/*')).toBe(false);
-    expect(matchesBranch('feature/test', null)).toBe(true);
+    expect(matchesBranch('main', 'main,release/*', 'include')).toBe(true);
+    expect(matchesBranch('release/v1.2', 'main,release/*', 'include')).toBe(true);
+    expect(matchesBranch('feature/test', 'main,release/*', 'include')).toBe(false);
+    expect(matchesBranch('feature/test', 'main,release/*', 'exclude')).toBe(true);
+    expect(matchesBranch('main', 'main,release/*', 'exclude')).toBe(false);
+    expect(matchesBranch('release', null, 'default', 'release')).toBe(true);
+    expect(matchesBranch('beta-test', null, 'default', 'release')).toBe(false);
+    expect(matchesBranch('feature/test', null, 'all')).toBe(true);
   });
 
   it('respects repo include and exclude modes', () => {
@@ -95,9 +100,14 @@ describe('rule matcher', () => {
     expect(matchRules(update, [makeRule({ enabled: false })])).toHaveLength(0);
   });
 
-  it('defaults repo_mode to include when repos are provided and all when empty', () => {
+  it('defaults repo_mode and branch_mode appropriately', () => {
     expect(resolveDefaultRepoMode(null, ['Test-Repo'])).toBe('include');
     expect(resolveDefaultRepoMode(null, [])).toBe('all');
     expect(resolveDefaultRepoMode('exclude', ['Test-Repo'])).toBe('exclude');
+
+    expect(resolveDefaultBranchMode(null, null)).toBe('default');
+    expect(resolveDefaultBranchMode(null, 'beta-test')).toBe('include');
+    expect(resolveDefaultBranchMode('all', null)).toBe('all');
+    expect(resolveDefaultBranchMode('exclude', 'docs/*')).toBe('exclude');
   });
 });

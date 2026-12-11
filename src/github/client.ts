@@ -9,7 +9,7 @@ import type {
 } from './types.js';
 
 const GITHUB_API_BASE = 'https://api.github.com';
-const USER_AGENT = 'Github-Notification-Bot/0.2.9';
+const USER_AGENT = 'Github-Notification-Bot/0.2.10';
 
 export interface EventsFetchResult {
   notModified: boolean;
@@ -33,6 +33,11 @@ export interface RepoCommitRecord {
   authorUrl: string | null;
   url: string;
   timestamp: string;
+}
+
+export interface RepoBranchRecord {
+  name: string;
+  headSha: string;
 }
 
 export class GitHubClient {
@@ -280,11 +285,44 @@ export class GitHubClient {
     return data.workflow_runs ?? [];
   }
 
-  async fetchRecentRepoCommits(
+  async fetchRepoDefaultBranch(
     repoFullName: string,
     token?: string
+  ): Promise<string | null> {
+    const endpoint = `${GITHUB_API_BASE}/repos/${repoFullName}`;
+    const res = await this.fetchWithAuthFallback(endpoint, token);
+    if (!res.ok) return null;
+    const data = (await res.json()) as { default_branch?: string };
+    return data.default_branch ?? null;
+  }
+
+  async fetchRepoBranches(
+    repoFullName: string,
+    token?: string
+  ): Promise<RepoBranchRecord[]> {
+    const endpoint = `${GITHUB_API_BASE}/repos/${repoFullName}/branches?per_page=20`;
+    const res = await this.fetchWithAuthFallback(endpoint, token);
+    if (!res.ok) {
+      throw new Error(
+        `GitHub branches API returned ${res.status} for ${repoFullName} (rate remaining: ${this.rateLimit.remaining}/${this.rateLimit.limit})`
+      );
+    }
+    const data = (await res.json()) as Array<{
+      name?: string;
+      commit?: { sha?: string };
+    }>;
+    return data
+      .filter((b) => Boolean(b.name && b.commit?.sha))
+      .map((b) => ({ name: b.name!, headSha: b.commit!.sha! }));
+  }
+
+  async fetchRecentRepoCommits(
+    repoFullName: string,
+    token?: string,
+    branch?: string | null
   ): Promise<RepoCommitRecord[]> {
-    const endpoint = `${GITHUB_API_BASE}/repos/${repoFullName}/commits?per_page=5`;
+    const shaQuery = branch ? `&sha=${encodeURIComponent(branch)}` : '';
+    const endpoint = `${GITHUB_API_BASE}/repos/${repoFullName}/commits?per_page=5${shaQuery}`;
     const res = await this.fetchWithAuthFallback(endpoint, token);
     if (!res.ok) {
       throw new Error(

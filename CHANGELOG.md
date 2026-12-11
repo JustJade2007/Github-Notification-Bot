@@ -2,6 +2,12 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.2.10] - 2026-12-10
+
+### Added
+- Added `branch_mode` (`default` = primary/default branch only, `all` = all branches, `include` = only listed branches, `exclude` = all except listed branches) to `/rule create` and `/rule edit` (with D1 migration `migrations/0003_branch_mode.sql`).
+- Added multi-branch direct commit polling (`fetchRepoBranches` + `fetchRepoDefaultBranch`) so rules tracking `all`, `include`, or `exclude` branches detect commits on non-default branches (such as `beta-test`) immediately while keeping `0` extra `/commits` calls when branch heads haven't changed.
+
 ## [0.2.9] - 2026-12-10
 
 ### Added

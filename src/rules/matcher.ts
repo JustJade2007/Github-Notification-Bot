@@ -1,4 +1,4 @@
-import type { NotificationRule } from '../db/types.js';
+import type { BranchMode, NotificationRule } from '../db/types.js';
 import type { GitHubUpdate } from '../github/types.js';
 
 function wildcardMatch(value: string, pattern: string): boolean {
@@ -8,20 +8,36 @@ function wildcardMatch(value: string, pattern: string): boolean {
 }
 
 /**
- * Checks whether a branch name matches a comma-separated list of branch patterns
- * (supports `*` wildcards). Returns true if no filter is set or the event has no branch.
+ * Checks whether a branch name matches the rule's branchMode and branchFilter.
+ * - `default`: matches only the repository's primary/default branch.
+ * - `all`: matches every branch.
+ * - `include`: matches comma-separated branch patterns (supports `*` wildcards).
+ * - `exclude`: matches any branch NOT matching the comma-separated patterns.
  */
-export function matchesBranch(branch: string | null, branchFilter: string | null): boolean {
-  if (!branchFilter || branchFilter.trim().length === 0) return true;
+export function matchesBranch(
+  branch: string | null,
+  branchFilter: string | null,
+  branchMode: BranchMode = 'default',
+  defaultBranch?: string | null
+): boolean {
+  if (branchMode === 'all') return true;
   if (!branch) return true;
 
+  if (branchMode === 'default') {
+    if (!defaultBranch) return true;
+    return branch.toLowerCase() === defaultBranch.toLowerCase();
+  }
+
+  if (!branchFilter || branchFilter.trim().length === 0) return true;
   const patterns = branchFilter
     .split(',')
     .map((p) => p.trim())
     .filter(Boolean);
   if (patterns.length === 0) return true;
 
-  return patterns.some((pattern) => wildcardMatch(branch, pattern));
+  const isMatched = patterns.some((pattern) => wildcardMatch(branch, pattern));
+  if (branchMode === 'exclude') return !isMatched;
+  return isMatched;
 }
 
 /**
@@ -59,7 +75,7 @@ export function matchRules(update: GitHubUpdate, rules: NotificationRule[]): Not
       (update.eventType === 'commits' ||
         update.eventType === 'branches_tags' ||
         update.eventType === 'workflows') &&
-      !matchesBranch(update.branch, rule.branchFilter)
+      !matchesBranch(update.branch, rule.branchFilter, rule.branchMode, update.defaultBranch)
     ) {
       return false;
     }

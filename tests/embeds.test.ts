@@ -19,6 +19,7 @@ const baseRule: NotificationRule = {
   repoMode: 'all',
   repoList: [],
   events: ['commits', 'releases'],
+  branchMode: 'default',
   branchFilter: null,
   includePrereleases: true,
   roleIds: ['999'],
