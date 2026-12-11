@@ -2,6 +2,19 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.2.21] - 2026-12-10
+
+### Changed
+- Updated the default `Bot Release Updates` rule created for brand-new servers to track `commits`, `pr_created`, and `pr_merged` on the `release` branch of `JustJade2007/Github-Notification-Bot`.
+
+## [0.2.20] - 2026-12-10
+
+### Changed
+- Updated `.github/workflows/ci-deploy.yml` with a **Beta Branch Deployment Gate**:
+  - Automatic deployments are restricted to the `release` branch (`production` environment) by default.
+  - Admins can deploy any existing branch via **Actions → Run workflow** using GitHub's native branch selector with `allow_beta_deploy` checked (`beta` environment), which sets `ACTIVE_DEPLOY_BRANCH`.
+  - Merging the active beta branch into `release` (or running `reset_to_release`) automatically resets `ACTIVE_DEPLOY_BRANCH` back to `release`.
+
 ## [0.2.20] - 2026-12-10
 
 ### Changed

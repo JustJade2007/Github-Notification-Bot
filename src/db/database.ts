@@ -177,7 +177,7 @@ export class BotDatabase {
       name: DEFAULT_BOT_RULE_NAME,
       repoMode: 'include',
       repoList: [DEFAULT_BOT_REPO],
-      events: ['commits'],
+      events: ['commits', 'pr_created', 'pr_merged'],
       branchMode: 'include',
       branchFilter: DEFAULT_BOT_BRANCH,
       showPreviews: true

@@ -182,7 +182,7 @@ describe('BotDatabase (D1)', () => {
     expect(defaultRule).not.toBeNull();
     expect(defaultRule?.repoMode).toBe('include');
     expect(defaultRule?.repoList).toEqual(['Github-Notification-Bot']);
-    expect(defaultRule?.events).toEqual(['commits']);
+    expect(defaultRule?.events).toEqual(['commits', 'pr_created', 'pr_merged']);
     expect(defaultRule?.branchMode).toBe('include');
     expect(defaultRule?.branchFilter).toBe('release');
 
