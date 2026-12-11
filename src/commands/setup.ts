@@ -282,8 +282,19 @@ export const pollCommand: CommandHandler = {
           const poller = new GitHubPoller(ctx.db, ctx.github, ctx.env);
           const summary = await poller.runPollCycle(true);
           const status = (await ctx.db.getMeta('last_poll_status')) ?? 'OK';
+          const rate = ctx.github.getRateLimitStatus();
+          const lines = [
+            `Poll complete (**${status}**): checked **${summary.accountsPolled}** account(s), sent **${summary.notificationsSent}** notification(s).`,
+            `GitHub Rate Limit: **${rate.remaining} / ${rate.limit}**`
+          ];
+          if (summary.details.length > 0) {
+            lines.push(`Details: ${summary.details.join(' | ')}`);
+          }
+          if (summary.errors.length > 0) {
+            lines.push(`Errors: ${summary.errors.slice(0, 3).join(' | ')}`);
+          }
           await editInteractionResponse(ctx.env.DISCORD_CLIENT_ID, interaction.token, {
-            content: `Poll complete (**${status}**): checked **${summary.accountsPolled}** account(s), sent **${summary.notificationsSent}** notification(s).`
+            content: lines.join('\n').slice(0, 1900)
           });
         } catch (error) {
           const msg = error instanceof Error ? error.message : 'Unexpected error.';

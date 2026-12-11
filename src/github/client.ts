@@ -9,7 +9,7 @@ import type {
 } from './types.js';
 
 const GITHUB_API_BASE = 'https://api.github.com';
-const USER_AGENT = 'Github-Notification-Bot/0.2.2';
+const USER_AGENT = 'Github-Notification-Bot/0.2.3';
 
 export interface EventsFetchResult {
   notModified: boolean;
@@ -286,7 +286,11 @@ export class GitHubClient {
   ): Promise<RepoCommitRecord[]> {
     const endpoint = `${GITHUB_API_BASE}/repos/${repoFullName}/commits?per_page=5`;
     const res = await this.fetchWithAuthFallback(endpoint, token);
-    if (!res.ok) return [];
+    if (!res.ok) {
+      throw new Error(
+        `GitHub commits API returned ${res.status} for ${repoFullName} (rate remaining: ${this.rateLimit.remaining}/${this.rateLimit.limit})`
+      );
+    }
 
     const data = (await res.json()) as Array<{
       sha?: string;

@@ -6,6 +6,7 @@ import { getDefaultPollInterval, getEncryptionKey, type WorkerEnv } from '../env
 import { matchRules } from '../rules/matcher.js';
 import { decryptSecret } from '../utils/crypto.js';
 import { logger } from '../utils/logger.js';
+import { redactSecrets } from '../utils/redact.js';
 import { GitHubClient } from './client.js';
 import { parseGitHubEvent, parseWorkflowRun } from './events.js';
 import type { GitHubUpdate } from './types.js';
@@ -15,6 +16,8 @@ const DIRECT_COMMIT_MAX_AGE_MS = 15 * 60 * 1000;
 export interface PollCycleSummary {
   accountsPolled: number;
   notificationsSent: number;
+  details: string[];
+  errors: string[];
 }
 
 export class GitHubPoller {
@@ -27,6 +30,8 @@ export class GitHubPoller {
   async runPollCycle(force = false): Promise<PollCycleSummary> {
     let accountsPolled = 0;
     let notificationsSent = 0;
+    const details: string[] = [];
+    const errors: string[] = [];
 
     try {
       const encryptionKey = await getEncryptionKey(this.env);
@@ -45,23 +50,30 @@ export class GitHubPoller {
         }
 
         accountsPolled += 1;
-        notificationsSent += await this.pollAccount(account, guildConfig, encryptionKey);
+        const res = await this.pollAccount(account, guildConfig, encryptionKey);
+        notificationsSent += res.sent;
+        details.push(res.detail);
+        errors.push(...res.errors);
       }
 
       const nowIso = new Date().toISOString();
       await this.db.setMeta('last_poll_cycle_at', nowIso);
-      await this.db.setMeta('last_poll_status', 'OK');
+      await this.db.setMeta(
+        'last_poll_status',
+        errors.length === 0 ? 'OK' : redactSecrets(errors[0]!).slice(0, 120)
+      );
       const rate = this.github.getRateLimitStatus();
       await this.db.setMeta('github_rate_limit', JSON.stringify(rate));
     } catch (error) {
-      const msg = error instanceof Error ? error.message : String(error);
+      const msg = redactSecrets(error instanceof Error ? error.message : String(error));
+      errors.push(msg);
       await this.db
-        .setMeta('last_poll_status', `Error: ${msg.slice(0, 120)}`)
+        .setMeta('last_poll_status', `Error: ${msg.slice(0, 110)}`)
         .catch(() => undefined);
       logger.error('Unexpected error during scheduled poll cycle:', error);
     }
 
-    return { accountsPolled, notificationsSent };
+    return { accountsPolled, notificationsSent, details, errors };
   }
 
   private async resolveToken(
@@ -126,10 +138,12 @@ export class GitHubPoller {
     account: TrackedAccount,
     guildConfig: GuildConfig,
     encryptionKey: CryptoKey
-  ): Promise<number> {
+  ): Promise<{ sent: number; detail: string; errors: string[] }> {
     const token = await this.resolveToken(guildConfig, encryptionKey);
     const rules = await this.db.listRulesForAccount(account.id);
+    const errors: string[] = [];
     let sentCount = 0;
+    let matchedCount = 0;
 
     try {
       const eventsResult = await this.github.fetchAccountEvents(
@@ -163,49 +177,54 @@ export class GitHubPoller {
         }
       }
 
-      // Direct commit polling eliminates GitHub Events API lag/drops on new repos
       const commitTargetRepos = await this.resolveCommitTargetRepos(account, rules, token);
       const directCommitUpdates: GitHubUpdate[] = [];
       const nowMs = Date.now();
       for (const repoFullName of commitTargetRepos) {
-        const recentCommits = await this.github.fetchRecentRepoCommits(repoFullName, token);
-        const repoShort = repoFullName.split('/').pop() ?? repoFullName;
-        for (const commit of recentCommits.reverse()) {
-          const itemKey = `commit:${repoFullName.toLowerCase()}:${commit.sha}`;
-          const commitAgeMs = nowMs - Date.parse(commit.timestamp);
-          if (!account.baselineInitialized || commitAgeMs > DIRECT_COMMIT_MAX_AGE_MS) {
-            await this.db.markItemSeen(account.guildId, account.id, itemKey);
-            continue;
-          }
+        try {
+          const recentCommits = await this.github.fetchRecentRepoCommits(repoFullName, token);
+          const repoShort = repoFullName.split('/').pop() ?? repoFullName;
+          for (const commit of recentCommits.reverse()) {
+            const itemKey = `commit:${repoFullName.toLowerCase()}:${commit.sha}`;
+            const commitAgeMs = nowMs - Date.parse(commit.timestamp);
+            if (!account.baselineInitialized || commitAgeMs > DIRECT_COMMIT_MAX_AGE_MS) {
+              await this.db.markItemSeen(account.guildId, account.id, itemKey);
+              continue;
+            }
 
-          directCommitUpdates.push({
-            itemKey,
-            eventType: 'commits',
-            accountLogin: account.githubLogin,
-            repoFullName,
-            repoShortName: repoShort,
-            repoUrl: `https://github.com/${repoFullName}`,
-            title: `1 new commit pushed to ${repoShort}`,
-            description: '',
-            url: commit.url,
-            authorLogin: commit.authorLogin,
-            authorAvatarUrl: commit.authorAvatarUrl,
-            authorUrl: commit.authorUrl,
-            branch: null,
-            tag: null,
-            isPrerelease: false,
-            commits: [
-              {
-                sha: commit.shortSha,
-                message: commit.message,
-                authorName: commit.authorName,
-                url: commit.url
-              }
-            ],
-            totalCommits: 1,
-            compareUrl: commit.url,
-            timestamp: commit.timestamp
-          });
+            directCommitUpdates.push({
+              itemKey,
+              eventType: 'commits',
+              accountLogin: account.githubLogin,
+              repoFullName,
+              repoShortName: repoShort,
+              repoUrl: `https://github.com/${repoFullName}`,
+              title: `1 new commit pushed to ${repoShort}`,
+              description: '',
+              url: commit.url,
+              authorLogin: commit.authorLogin,
+              authorAvatarUrl: commit.authorAvatarUrl,
+              authorUrl: commit.authorUrl,
+              branch: null,
+              tag: null,
+              isPrerelease: false,
+              commits: [
+                {
+                  sha: commit.shortSha,
+                  message: commit.message,
+                  authorName: commit.authorName,
+                  url: commit.url
+                }
+              ],
+              totalCommits: 1,
+              compareUrl: commit.url,
+              timestamp: commit.timestamp
+            });
+          }
+        } catch (err) {
+          const msg = redactSecrets(err instanceof Error ? err.message : String(err));
+          errors.push(msg);
+          logger.warn(`Direct commit poll failed for ${repoFullName}:`, err);
         }
       }
 
@@ -224,7 +243,11 @@ export class GitHubPoller {
         logger.info(
           `Initialized baseline for ${account.githubLogin} in guild ${account.guildId} (${updates.length} items recorded silently)`
         );
-        return 0;
+        return {
+          sent: 0,
+          detail: `${account.githubLogin}: baseline initialized (${updates.length} items)`,
+          errors
+        };
       }
 
       for (const update of updates) {
@@ -234,6 +257,7 @@ export class GitHubPoller {
         await this.db.markItemSeen(account.guildId, account.id, update.itemKey);
 
         const matched = matchRules(update, rules);
+        matchedCount += matched.length;
         if (matched.length > 0) {
           if (
             update.eventType === 'commits' &&
@@ -280,7 +304,8 @@ export class GitHubPoller {
               update,
               rule,
               guildConfig,
-              encryptionKey
+              encryptionKey,
+              errors
             );
             if (dispatched) sentCount += 1;
           }
@@ -294,12 +319,14 @@ export class GitHubPoller {
         await this.db.markItemSeen(account.guildId, account.id, update.itemKey);
 
         const matched = matchRules(update, rules);
+        matchedCount += matched.length;
         for (const rule of matched) {
           const dispatched = await this.dispatchNotification(
             update,
             rule,
             guildConfig,
-            encryptionKey
+            encryptionKey,
+            errors
           );
           if (dispatched) sentCount += 1;
         }
@@ -310,27 +337,39 @@ export class GitHubPoller {
         lastEventId: newestEventId,
         lastPolledAt: new Date().toISOString()
       });
+
+      return {
+        sent: sentCount,
+        detail: `${account.githubLogin}: events=${eventsResult.notModified ? '304' : updates.length}, commitRepos=${commitTargetRepos.length}, newCommits=${directCommitUpdates.length}, matched=${matchedCount}, sent=${sentCount}`,
+        errors
+      };
     } catch (error) {
+      const msg = redactSecrets(error instanceof Error ? error.message : String(error));
+      errors.push(`${account.githubLogin}: ${msg}`);
       logger.warn(`Failed polling ${account.githubLogin} for guild ${account.guildId}:`, error);
       await this.db.updateAccountPollState(account.id, {
         lastPolledAt: new Date().toISOString()
       });
+      return {
+        sent: sentCount,
+        detail: `${account.githubLogin}: failed`,
+        errors
+      };
     }
-
-    return sentCount;
   }
 
   private async dispatchNotification(
     update: GitHubUpdate,
     rule: NotificationRule,
     guildConfig: GuildConfig,
-    encryptionKey: CryptoKey
+    encryptionKey: CryptoKey,
+    errors: string[]
   ): Promise<boolean> {
     const targetChannelId = rule.channelId ?? guildConfig.defaultChannelId;
     if (!targetChannelId) {
-      logger.warn(
-        `Skipping notification for rule "${rule.name}" (${rule.guildId}): no channel configured.`
-      );
+      const msg = `Rule "${rule.name}": no channel configured.`;
+      errors.push(msg);
+      logger.warn(`Skipping notification for ${msg}`);
       return false;
     }
 
@@ -403,6 +442,8 @@ export class GitHubPoller {
       });
       return true;
     } catch (error) {
+      const msg = redactSecrets(error instanceof Error ? error.message : String(error));
+      errors.push(`Rule "${rule.name}" webhook error: ${msg}`);
       logger.error(
         `Failed dispatching notification for rule "${rule.name}" in guild ${rule.guildId}:`,
         error

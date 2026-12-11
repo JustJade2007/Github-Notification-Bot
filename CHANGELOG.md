@@ -2,6 +2,12 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.2.3] - 2026-12-10
+
+### Added
+- Secret-redacted per-account poll diagnostics, webhook dispatch errors, and GitHub rate-limit reporting in `/poll` and `/status` (`last_poll_status`).
+- Error propagation in `fetchRecentRepoCommits` when GitHub returns non-2xx responses (such as `403` rate limits).
+
 ## [0.2.2] - 2026-12-10
 
 ### Added
