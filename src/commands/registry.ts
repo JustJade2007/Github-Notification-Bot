@@ -1,6 +1,6 @@
 import { accountCommand } from './account.js';
 import { configCommand } from './config.js';
-import { helpCommand, historyCommand, settingsCommand, statusCommand } from './info.js';
+import { feedbackCommand, helpCommand, historyCommand, settingsCommand, statusCommand } from './info.js';
 import { ruleCommand } from './rule.js';
 import { channelCommand, pollCommand, setupCommand } from './setup.js';
 import type { CommandHandler } from './types.js';
@@ -15,7 +15,8 @@ export const ALL_COMMAND_HANDLERS: CommandHandler[] = [
   settingsCommand,
   historyCommand,
   statusCommand,
-  helpCommand
+  helpCommand,
+  feedbackCommand
 ];
 
 export const COMMAND_MAP = new Map<string, CommandHandler>(

@@ -497,5 +497,9 @@ export const COMMAND_DEFINITIONS: APICommandDefinition[] = [
   {
     name: 'poll',
     description: 'Manually trigger an immediate GitHub poll cycle (Admin only)'
+  },
+  {
+    name: 'feedback',
+    description: 'Submit a bug report, feature request, or feedback on GitHub'
   }
 ];

@@ -2,6 +2,11 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.2.14] - 2026-12-10
+
+### Added
+- Added `/feedback` slash command (available to everyone) with direct link buttons to the repository's GitHub Issues page (`/issues` and `/issues/new/choose`).
+
 ## [0.2.13] - 2026-12-10
 
 ### Added

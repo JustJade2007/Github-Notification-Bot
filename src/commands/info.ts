@@ -1,6 +1,7 @@
 import type { EventType } from '../db/types.js';
 import { editInteractionResponse } from '../discord/api.js';
 import { PRESET_COLORS } from '../discord/embeds.js';
+import { InteractionResponseType, MessageFlags } from '../discord/types.js';
 import { getDefaultPollInterval, getEncryptionKey } from '../env.js';
 import { decryptSecret } from '../utils/crypto.js';
 import { logger } from '../utils/logger.js';
@@ -11,6 +12,7 @@ import {
   getIntegerOption,
   getStringOption,
   getSubcommandAndOptions,
+  jsonResponse,
   type CommandHandler
 } from './types.js';
 
@@ -159,7 +161,7 @@ export const statusCommand: CommandHandler = {
       color: 0x2ea44f,
       title: 'GitHub Notification Bot — Status',
       fields: [
-        { name: 'Version', value: 'v0.2.13', inline: true },
+        { name: 'Version', value: 'v0.2.14', inline: true },
         { name: 'Runtime', value: 'Cloudflare Workers + D1', inline: true },
         { name: 'Tracked Accounts', value: `${accounts.length}`, inline: true },
         {
@@ -255,7 +257,7 @@ export const helpCommand: CommandHandler = {
           {
             name: 'Everyone',
             value:
-              'Can run `/settings`, `/rule list`, `/account list`, `/history notifications`, `/history changes`, `/status`, and `/help`.'
+              'Can run `/settings`, `/rule list`, `/account list`, `/history notifications`, `/history changes`, `/status`, `/feedback`, and `/help`.'
           },
           {
             name: 'Bot Admins (Administrator, Manage Server, or Bot Admin Role)',
@@ -378,10 +380,59 @@ export const helpCommand: CommandHandler = {
             '`/settings` — View server notification settings (tokens & webhook URLs hidden)',
             '`/rule list` — View all active & disabled rules',
             '`/history notifications | changes` — View past GitHub updates or admin edits',
-            '`/status` — Check bot version, last poll cycle & GitHub API rate limit'
+            '`/status` — Check bot version, last poll cycle & GitHub API rate limit',
+            '`/feedback` — Open the GitHub Issues page to report bugs or request features'
           ].join('\n')
         }
       ]
+    });
+  }
+};
+
+const REPO_ISSUES_URL = 'https://github.com/JustJade2007/Github-Notification-Bot/issues';
+const REPO_NEW_ISSUE_URL = `${REPO_ISSUES_URL}/new/choose`;
+
+export const feedbackCommand: CommandHandler = {
+  name: 'feedback',
+  async execute() {
+    return jsonResponse({
+      type: InteractionResponseType.CHANNEL_MESSAGE_WITH_SOURCE,
+      data: {
+        flags: MessageFlags.EPHEMERAL,
+        embeds: [
+          {
+            color: 0x5865f2,
+            title: 'GitHub Notification Bot — Feedback & Issues',
+            description:
+              'Found a bug or have an idea for a new feature? Use the buttons below to open an issue or browse existing issues on GitHub.',
+            fields: [
+              {
+                name: 'Issues Page',
+                value: `[JustJade2007/Github-Notification-Bot/issues](${REPO_ISSUES_URL})`
+              }
+            ]
+          }
+        ],
+        components: [
+          {
+            type: 1,
+            components: [
+              {
+                type: 2,
+                style: 5,
+                label: 'Open Feedback / Issue',
+                url: REPO_NEW_ISSUE_URL
+              },
+              {
+                type: 2,
+                style: 5,
+                label: 'View Existing Issues',
+                url: REPO_ISSUES_URL
+              }
+            ]
+          }
+        ]
+      }
     });
   }
 };
