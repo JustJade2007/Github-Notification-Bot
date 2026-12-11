@@ -3,6 +3,7 @@ import { resolveDefaultBranchMode, resolveDefaultRepoMode } from '../src/command
 import type { NotificationRule } from '../src/db/types.js';
 import type { GitHubUpdate } from '../src/github/types.js';
 import { matchesBranch, matchRules } from '../src/rules/matcher.js';
+import { buildSimulatedUpdate, explainRuleMismatch } from '../src/rules/simulator.js';
 
 function makeRule(overrides: Partial<NotificationRule> = {}): NotificationRule {
   return {
@@ -109,5 +110,28 @@ describe('rule matcher', () => {
     expect(resolveDefaultBranchMode(null, 'beta-test')).toBe('include');
     expect(resolveDefaultBranchMode('all', null)).toBe('all');
     expect(resolveDefaultBranchMode('exclude', 'docs/*')).toBe('exclude');
+  });
+
+  it('simulates updates and explains rule mismatches accurately', () => {
+    const sim = buildSimulatedUpdate({
+      accountLogin: 'JustJade2007',
+      repoInput: 'Github-Notification-Bot',
+      eventType: 'commits',
+      branch: 'beta-test',
+      defaultBranch: 'release'
+    });
+
+    expect(sim.title).toContain('[TEST]');
+    expect(sim.branch).toBe('beta-test');
+
+    const primaryOnlyRule = makeRule({
+      repoMode: 'include',
+      repoList: ['Github-Notification-Bot'],
+      branchMode: 'default'
+    });
+
+    expect(matchRules(sim, [primaryOnlyRule])).toHaveLength(0);
+    const reasons = explainRuleMismatch(sim, primaryOnlyRule);
+    expect(reasons[0]).toContain('primary branch (`release`)');
   });
 });

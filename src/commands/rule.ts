@@ -1,8 +1,20 @@
 import { ALL_EVENT_TYPES, type BranchMode, type EventType, type RepoMode } from '../db/types.js';
-import { editInteractionResponse, ensureChannelWebhook } from '../discord/api.js';
-import { PRESET_COLORS, resolveColorHex } from '../discord/embeds.js';
+import {
+  editInteractionResponse,
+  ensureChannelWebhook,
+  sendWebhookNotification
+} from '../discord/api.js';
+import {
+  buildUpdateEmbed,
+  PRESET_COLORS,
+  renderMessageContent,
+  resolveColorHex
+} from '../discord/embeds.js';
 import { isBotAdmin } from '../discord/permissions.js';
 import { getDefaultPollInterval, getEncryptionKey } from '../env.js';
+import { matchRules } from '../rules/matcher.js';
+import { buildSimulatedUpdate, explainRuleMismatch } from '../rules/simulator.js';
+import { decryptSecret } from '../utils/crypto.js';
 import { logger } from '../utils/logger.js';
 import {
   autocompleteResult,
@@ -359,6 +371,113 @@ export const ruleCommand: CommandHandler = {
             });
             await editInteractionResponse(ctx.env.DISCORD_CLIENT_ID, interaction.token, {
               content: `Deleted rule **${existing.name}**.`
+            });
+            return;
+          }
+
+          if (subcommand === 'test') {
+            const eventType = getStringOption(options, 'event') as EventType | null;
+            if (!eventType || !(ALL_EVENT_TYPES as readonly string[]).includes(eventType)) {
+              await editInteractionResponse(ctx.env.DISCORD_CLIENT_ID, interaction.token, {
+                content: `Please choose a valid \`event\` (${ALL_EVENT_TYPES.join(', ')}).`
+              });
+              return;
+            }
+
+            const accountLogin = existing.accountLogin ?? 'github';
+            const repoInput =
+              getStringOption(options, 'repo')?.trim() ||
+              (existing.repoMode === 'include' ? existing.repoList[0] : null) ||
+              'sample-repo';
+            const branchInput = getStringOption(options, 'branch')?.trim() || null;
+            const prerelease = getBooleanOption(options, 'prerelease') ?? false;
+            const sendToChannel = getBooleanOption(options, 'send') ?? false;
+
+            const encryptionKey = await getEncryptionKey(ctx.env);
+            const ghToken = guildConfig.githubTokenEnc
+              ? await decryptSecret(guildConfig.githubTokenEnc, encryptionKey)
+              : ctx.env.GITHUB_TOKEN?.trim() || undefined;
+
+            const fullRepo = repoInput.includes('/') ? repoInput : `${accountLogin}/${repoInput}`;
+            const defaultBranch =
+              (await ctx.github.fetchRepoDefaultBranch(fullRepo, ghToken).catch(() => null)) ??
+              'main';
+
+            const simulated = buildSimulatedUpdate({
+              accountLogin,
+              repoInput,
+              eventType,
+              branch: branchInput ?? defaultBranch,
+              defaultBranch,
+              isPrerelease: prerelease
+            });
+
+            const matched = matchRules(simulated, [existing]);
+            if (matched.length === 0) {
+              const reasons = explainRuleMismatch(simulated, existing);
+              await editInteractionResponse(ctx.env.DISCORD_CLIENT_ID, interaction.token, {
+                content: [
+                  `**Result: NO MATCH** for rule **${existing.name}**`,
+                  `Simulated: \`${eventType}\` on \`${simulated.repoFullName}\`${simulated.branch ? ` (branch \`${simulated.branch}\`, primary \`${defaultBranch}\`)` : ''}`,
+                  '',
+                  ...reasons.map((r) => `• ${r}`)
+                ].join('\n')
+              });
+              return;
+            }
+
+            const embed = buildUpdateEmbed(simulated, existing);
+            const messageContent = renderMessageContent(simulated, existing);
+
+            if (sendToChannel) {
+              const targetChannelId = existing.channelId ?? guildConfig.defaultChannelId;
+              if (!targetChannelId) {
+                await editInteractionResponse(ctx.env.DISCORD_CLIENT_ID, interaction.token, {
+                  content:
+                    '**Result: MATCHED**, but no channel is configured on this rule or server (`/channel set`).'
+                });
+                return;
+              }
+
+              const ensured = existing.channelId
+                ? await ensureChannelWebhook(
+                    ctx.env.DISCORD_TOKEN,
+                    ctx.env.DISCORD_CLIENT_ID,
+                    guildId,
+                    existing.channelId,
+                    encryptionKey,
+                    existing.webhookId,
+                    existing.webhookTokenEnc,
+                    existing.webhookName ?? 'GitHub Updates'
+                  )
+                : await ensureChannelWebhook(
+                    ctx.env.DISCORD_TOKEN,
+                    ctx.env.DISCORD_CLIENT_ID,
+                    guildId,
+                    targetChannelId,
+                    encryptionKey,
+                    guildConfig.defaultWebhookId,
+                    guildConfig.defaultWebhookTokenEnc,
+                    existing.webhookName ?? 'GitHub Updates'
+                  );
+
+              const webhookToken = await decryptSecret(ensured.webhookTokenEnc, encryptionKey);
+              await sendWebhookNotification(ensured.webhookId, webhookToken, {
+                content: messageContent || undefined,
+                embeds: [embed],
+                username: existing.webhookName ?? undefined,
+                roleIds: existing.roleIds
+              });
+
+              await editInteractionResponse(ctx.env.DISCORD_CLIENT_ID, interaction.token, {
+                content: `**Result: MATCHED** — Simulated notification sent to <#${targetChannelId}>.`
+              });
+              return;
+            }
+
+            await editInteractionResponse(ctx.env.DISCORD_CLIENT_ID, interaction.token, {
+              content: `**Result: MATCHED** for rule **${existing.name}**${messageContent ? `\nMessage: ${messageContent}` : ''}\n*(Preview only — pass \`send:true\` to post to the channel.)*`,
+              embeds: [embed]
             });
             return;
           }

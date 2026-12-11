@@ -335,6 +335,47 @@ export const COMMAND_DEFINITIONS: APICommandDefinition[] = [
         type: Opt.SUB_COMMAND,
         name: 'list',
         description: 'View all notification rules configured in this server'
+      },
+      {
+        type: Opt.SUB_COMMAND,
+        name: 'test',
+        description: 'Simulate a GitHub event against a rule to verify filters and preview the embed',
+        options: [
+          {
+            type: Opt.STRING,
+            name: 'rule',
+            description: 'Rule to test',
+            required: true,
+            autocomplete: true
+          },
+          {
+            type: Opt.STRING,
+            name: 'event',
+            description: 'Event type to simulate',
+            required: true,
+            choices: ALL_EVENT_TYPES.map((e) => ({ name: e, value: e }))
+          },
+          {
+            type: Opt.STRING,
+            name: 'repo',
+            description: 'Repository name to simulate (e.g. Github-Notification-Bot)'
+          },
+          {
+            type: Opt.STRING,
+            name: 'branch',
+            description: 'Branch name to simulate (e.g. beta-test, release, main)'
+          },
+          {
+            type: Opt.BOOLEAN,
+            name: 'prerelease',
+            description: 'Simulate a pre-release (for release events)'
+          },
+          {
+            type: Opt.BOOLEAN,
+            name: 'send',
+            description: 'Send the simulated embed to the rule channel via webhook (default: false)'
+          }
+        ]
       }
     ]
   },

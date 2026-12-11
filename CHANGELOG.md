@@ -2,6 +2,11 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.2.12] - 2026-12-10
+
+### Added
+- Admin `/rule test` command to simulate any GitHub event (`commits`, `releases`, `prs`, `issues`, `repos`, `branches_tags`, `stars_forks`, `workflows`) on a hypothetical repository/branch, explain exact mismatch reasons if filtered out, preview the rendered embed ephemerally, or optionally send it to the rule's channel (`send: true`).
+
 ## [0.2.11] - 2026-12-10
 
 ### Added
