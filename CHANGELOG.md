@@ -2,6 +2,11 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.2.8] - 2026-12-10
+
+### Added
+- Topic-based `/help` options: `Overview & Commands`, `Event Types & Filters`, `Visible Repositories` (live list of visible repos for each tracked account), `Message Templates & Placeholders`, `Preset Embed Colors`, and `Permissions & Security`.
+
 ## [0.2.7] - 2026-12-10
 
 ### Changed

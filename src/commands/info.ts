@@ -1,6 +1,11 @@
-import { ALL_EVENT_TYPES, type EventType } from '../db/types.js';
-import { getDefaultPollInterval } from '../env.js';
+import type { EventType } from '../db/types.js';
+import { editInteractionResponse } from '../discord/api.js';
+import { PRESET_COLORS } from '../discord/embeds.js';
+import { getDefaultPollInterval, getEncryptionKey } from '../env.js';
+import { decryptSecret } from '../utils/crypto.js';
+import { logger } from '../utils/logger.js';
 import {
+  deferredEphemeral,
   ephemeralEmbed,
   ephemeralText,
   getIntegerOption,
@@ -154,7 +159,7 @@ export const statusCommand: CommandHandler = {
       color: 0x2ea44f,
       title: 'GitHub Notification Bot — Status',
       fields: [
-        { name: 'Version', value: 'v0.2.7', inline: true },
+        { name: 'Version', value: 'v0.2.8', inline: true },
         { name: 'Runtime', value: 'Cloudflare Workers + D1', inline: true },
         { name: 'Tracked Accounts', value: `${accounts.length}`, inline: true },
         {
@@ -171,10 +176,191 @@ export const statusCommand: CommandHandler = {
 
 export const helpCommand: CommandHandler = {
   name: 'help',
-  async execute() {
+  async execute(interaction, ctx) {
+    const { options } = getSubcommandAndOptions(interaction);
+    const topic = getStringOption(options, 'topic') ?? 'overview';
+
+    if (topic === 'events') {
+      return ephemeralEmbed({
+        color: 0x00d4ff,
+        title: 'Help — Event Types & Filters',
+        description: [
+          'Use comma-separated event names or `all` in `/rule create` and `/rule edit`:',
+          '',
+          '• `commits` — Pushes and new commits (supports `branch_filter`)',
+          '• `releases` — Published releases (supports `include_prereleases`)',
+          '• `prs` — Pull requests opened, closed, merged, or reopened',
+          '• `issues` — Issues opened, closed, or reopened',
+          '• `repos` — Repository created, made public, or updated',
+          '• `branches_tags` — Branches or tags created/deleted (supports `branch_filter`)',
+          '• `stars_forks` — Stars (`WatchEvent`) and forks (`ForkEvent`)',
+          '• `workflows` — Completed GitHub Actions workflow runs (supports `branch_filter`)',
+          '• `all` — Tracks every event category above'
+        ].join('\n'),
+        fields: [
+          {
+            name: 'Repository Filtering (`repo_mode` & `repos`)',
+            value: [
+              '• Omit both `repos` and `repo_mode` → tracks **all** repositories.',
+              '• Provide `repos` without `repo_mode` → defaults to **Only listed** (`include`).',
+              '• Supports wildcards (`api-*`) and short (`Test-Repo`) or full (`owner/Test-Repo`) names.'
+            ].join('\n')
+          }
+        ]
+      });
+    }
+
+    if (topic === 'templates') {
+      return ephemeralEmbed({
+        color: 0x8b5cf6,
+        title: 'Help — Message Templates & Placeholders',
+        description: [
+          'Customize `message_template` on `/rule create` or `/rule edit` to control the text above the embed:',
+          '',
+          '• `{repo}` — Full repository name (`owner/repo`)',
+          '• `{account}` — Tracked GitHub account login',
+          '• `{event}` — Human-readable event label (`Commits`, `Release`, etc.)',
+          '• `{branch}` — Branch name (or `N/A`)',
+          '• `{author}` — GitHub actor login',
+          '• `{tag}` — Release tag (or `N/A`)',
+          '• `{roles}` — Mentioned Discord roles configured on the rule',
+          '• `{url}` — Direct link to the commit/release/PR/issue'
+        ].join('\n'),
+        footer: {
+          text: 'If you set roles without {roles} in your template, role pings are prepended automatically.'
+        }
+      });
+    }
+
+    if (topic === 'colors') {
+      const colorLines = Object.entries(PRESET_COLORS).map(
+        ([key, val]) => `• \`${key}\` — **${val.label}** (\`${val.hex}\`)`
+      );
+      return ephemeralEmbed({
+        color: 0x5865f2,
+        title: 'Help — Preset Embed Colors',
+        description: [
+          'Pick a preset from the `/rule create` or `/rule edit` `color` autocomplete, or enter any 6-digit hex code (e.g. `#5865F2`):',
+          '',
+          ...colorLines
+        ].join('\n'),
+        footer: { text: 'Use "none" in /rule edit to reset back to event-based default colors.' }
+      });
+    }
+
+    if (topic === 'permissions') {
+      return ephemeralEmbed({
+        color: 0x2ea44f,
+        title: 'Help — Permissions & Security',
+        fields: [
+          {
+            name: 'Everyone',
+            value:
+              'Can run `/settings`, `/rule list`, `/account list`, `/history notifications`, `/history changes`, `/status`, and `/help`.'
+          },
+          {
+            name: 'Bot Admins (Administrator, Manage Server, or Bot Admin Role)',
+            value:
+              'Can run `/setup`, `/channel`, `/account add|remove`, `/rule create|edit|toggle|delete`, `/config poll-interval`, and `/poll`.'
+          },
+          {
+            name: 'Strict Administrators (Discord Administrator Only)',
+            value: 'Can run `/config admin-role` and `/config github-token`.'
+          },
+          {
+            name: 'Secret Protection',
+            value:
+              'All GitHub PATs and Discord webhook tokens are encrypted at rest with AES-256-GCM and never exposed in any command, embed, or audit log.'
+          }
+        ]
+      });
+    }
+
+    if (topic === 'repos') {
+      if (!interaction.guild_id) {
+        return ephemeralText('Run `/help topic:Visible Repositories` inside a Discord server.');
+      }
+
+      const guildId = interaction.guild_id;
+      const guildConfig = await ctx.db.ensureGuildConfig(guildId, getDefaultPollInterval(ctx.env));
+      const accounts = await ctx.db.listTrackedAccounts(guildId);
+
+      if (accounts.length === 0) {
+        return ephemeralText(
+          'No GitHub accounts are tracked in this server yet. An admin can add one with `/account add`.'
+        );
+      }
+
+      ctx.executionCtx.waitUntil(
+        (async () => {
+          try {
+            const encryptionKey = await getEncryptionKey(ctx.env);
+            const token = guildConfig.githubTokenEnc
+              ? await decryptSecret(guildConfig.githubTokenEnc, encryptionKey)
+              : ctx.env.GITHUB_TOKEN?.trim() || undefined;
+
+            const fields: Array<{ name: string; value: string; inline?: boolean }> = [];
+            for (const account of accounts.slice(0, 6)) {
+              try {
+                const repos = await ctx.github.fetchAccountRepos(
+                  account.githubLogin,
+                  account.accountType,
+                  token
+                );
+                const list =
+                  repos.length > 0
+                    ? repos
+                        .slice(0, 15)
+                        .map((r) => `\`${r.split('/').pop() ?? r}\``)
+                        .join(', ')
+                    : 'No visible repositories found.';
+                fields.push({
+                  name: `${account.githubLogin} (${account.accountType})`,
+                  value: list.slice(0, 1024)
+                });
+              } catch (err) {
+                const msg = err instanceof Error ? err.message : String(err);
+                fields.push({
+                  name: `${account.githubLogin} (${account.accountType})`,
+                  value: `Could not fetch repos: ${msg}`
+                });
+              }
+            }
+
+            await editInteractionResponse(ctx.env.DISCORD_CLIENT_ID, interaction.token, {
+              embeds: [
+                {
+                  color: 0x5865f2,
+                  title: 'Help — Visible Repositories',
+                  description:
+                    'Up to 15 most recently pushed repositories visible for each tracked account (copy any name into `/rule create repos:...`):',
+                  fields,
+                  footer: {
+                    text: guildConfig.githubTokenEnc || ctx.env.GITHUB_TOKEN
+                      ? 'Includes private repos accessible to your configured PAT.'
+                      : 'Public repositories only (no PAT configured).'
+                  }
+                }
+              ]
+            });
+          } catch (error) {
+            const msg = error instanceof Error ? error.message : 'Unexpected error.';
+            logger.error('Help repos topic failed:', error);
+            await editInteractionResponse(ctx.env.DISCORD_CLIENT_ID, interaction.token, {
+              content: `Error: ${msg}`
+            });
+          }
+        })()
+      );
+
+      return deferredEphemeral();
+    }
+
     return ephemeralEmbed({
       color: 0x5865f2,
       title: 'GitHub Notification Bot — Help',
+      description:
+        'Use `/help topic:...` for detailed guides on **Event Types**, **Visible Repositories**, **Message Templates**, **Preset Colors**, and **Permissions**.',
       fields: [
         {
           name: 'Admin Commands',
@@ -195,14 +381,6 @@ export const helpCommand: CommandHandler = {
             '`/history notifications | changes` — View past GitHub updates or admin edits',
             '`/status` — Check bot version, last poll cycle & GitHub API rate limit'
           ].join('\n')
-        },
-        {
-          name: 'Supported Events',
-          value: `\`${ALL_EVENT_TYPES.join('`, `')}\``
-        },
-        {
-          name: 'Message Placeholders',
-          value: '`{repo}`, `{account}`, `{event}`, `{branch}`, `{author}`, `{tag}`, `{roles}`, `{url}`'
         }
       ]
     });

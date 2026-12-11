@@ -394,7 +394,22 @@ export const COMMAND_DEFINITIONS: APICommandDefinition[] = [
   },
   {
     name: 'help',
-    description: 'View available commands, event types, and message template placeholders'
+    description: 'View commands, event types, visible repos, templates, colors, and permissions',
+    options: [
+      {
+        type: Opt.STRING,
+        name: 'topic',
+        description: 'Choose a help topic',
+        choices: [
+          { name: 'Overview & Commands', value: 'overview' },
+          { name: 'Event Types & Filters', value: 'events' },
+          { name: 'Visible Repositories', value: 'repos' },
+          { name: 'Message Templates & Placeholders', value: 'templates' },
+          { name: 'Preset Embed Colors', value: 'colors' },
+          { name: 'Permissions & Security', value: 'permissions' }
+        ]
+      }
+    ]
   },
   {
     name: 'poll',

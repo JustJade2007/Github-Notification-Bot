@@ -30,7 +30,7 @@ export default {
     if (request.method === 'GET' && (url.pathname === '/' || url.pathname === '/health')) {
       return jsonResponse({
         status: 'ok',
-        version: '0.2.7',
+        version: '0.2.8',
         runtime: 'cloudflare-workers',
         publicKeyConfigured: Boolean(env.DISCORD_PUBLIC_KEY?.trim()),
         tokenConfigured: Boolean(env.DISCORD_TOKEN?.trim()),
