@@ -178,7 +178,7 @@ async function buildStatusPayload(
         color: 0x2ea44f,
         title: 'GitHub Notification Bot — Status',
         fields: [
-          { name: 'Version', value: 'v0.2.25', inline: true },
+          { name: 'Version', value: 'v0.2.26', inline: true },
           { name: 'Branch', value: `\`${ctx.env.DEPLOY_BRANCH ?? 'release'}\``, inline: true },
           { name: 'Runtime', value: 'Cloudflare Workers + D1', inline: true },
           { name: 'Tracked Accounts', value: `${accounts.length}`, inline: true },

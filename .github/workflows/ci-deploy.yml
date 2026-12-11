@@ -186,33 +186,44 @@ jobs:
         if: steps.target.outputs.is_release == 'true' && env.CLOUDFLARE_API_TOKEN != '' && env.CLOUDFLARE_ACCOUNT_ID != ''
         run: |
           ROWS=$(npx wrangler d1 execute github-notification-bot-db --remote --json --command "SELECT branch, worker_name FROM deployed_branches;" || echo "[]")
-          node -e "
-            const { execSync } = require('child_process');
-            const parsed = JSON.parse(process.argv[1] || '[]');
-            const results = parsed?.[0]?.results ?? [];
-            for (const row of results) {
-              const b = row.branch;
-              const w = row.worker_name;
-              if (!b || b === 'release') continue;
-              let shouldDelete = false;
+          ROWS_JSON="$ROWS" node --input-type=module <<'EOF'
+          import { execFileSync } from 'node:child_process';
+
+          const parsed = JSON.parse(process.env.ROWS_JSON || '[]');
+          const results = parsed?.[0]?.results ?? [];
+
+          for (const row of results) {
+            const b = row.branch;
+            const w = row.worker_name;
+            if (!b || b === 'release') continue;
+
+            let shouldDelete = false;
+            try {
+              execFileSync('git', ['show-ref', '--verify', '--quiet', `refs/remotes/origin/${b}`]);
               try {
-                execSync('git show-ref --verify --quiet \"refs/remotes/origin/' + b.replace(/\"/g, '') + '\"');
-                try {
-                  execSync('git merge-base --is-ancestor \"origin/' + b.replace(/\"/g, '') + '\" HEAD');
-                  shouldDelete = true;
-                } catch {}
-              } catch {
+                execFileSync('git', ['merge-base', '--is-ancestor', `origin/${b}`, 'HEAD']);
                 shouldDelete = true;
+              } catch {
+                // Branch is not yet merged into HEAD
               }
-              if (shouldDelete) {
-                console.log('Cleaning up merged/deleted branch:', b);
-                try { execSync('npx wrangler delete --name ' + w + ' --force', { stdio: 'inherit' }); } catch {}
-                const esc = b.replace(/'/g, "''");
-                const now = new Date().toISOString();
-                execSync('npx wrangler d1 execute github-notification-bot-db --remote --command "DELETE FROM deployed_branches WHERE branch = \'' + esc + '\'; UPDATE notification_rules SET branch_mode = \'include\', branch_filter = \'release\', updated_at = \'' + now + '\' WHERE LOWER(name) = LOWER(\'Bot Release Updates\') AND guild_id IN (SELECT guild_id FROM guild_configs WHERE deploy_branch = \'' + esc + '\'); UPDATE guild_configs SET deploy_branch = \'release\', updated_at = \'' + now + '\' WHERE deploy_branch = \'' + esc + '\';"', { stdio: 'inherit' });
-              }
+            } catch {
+              shouldDelete = true;
             }
-          " "$ROWS"
+
+            if (shouldDelete) {
+              console.log('Cleaning up merged/deleted branch:', b);
+              try {
+                execFileSync('npx', ['wrangler', 'delete', '--name', w, '--force'], { stdio: 'inherit' });
+              } catch {
+                // Worker may already be deleted
+              }
+              const esc = b.replace(/'/g, "''");
+              const now = new Date().toISOString();
+              const sql = `DELETE FROM deployed_branches WHERE branch = '${esc}'; UPDATE notification_rules SET branch_mode = 'include', branch_filter = 'release', updated_at = '${now}' WHERE LOWER(name) = LOWER('Bot Release Updates') AND guild_id IN (SELECT guild_id FROM guild_configs WHERE deploy_branch = '${esc}'); UPDATE guild_configs SET deploy_branch = 'release', updated_at = '${now}' WHERE deploy_branch = '${esc}';`;
+              execFileSync('npx', ['wrangler', 'd1', 'execute', 'github-notification-bot-db', '--remote', '--command', sql], { stdio: 'inherit' });
+            }
+          }
+          EOF
 
       - name: Register Discord Slash Commands & Sync Bot Avatar
         if: steps.target.outputs.is_release == 'true' && env.DISCORD_TOKEN != '' && env.DISCORD_CLIENT_ID != ''
