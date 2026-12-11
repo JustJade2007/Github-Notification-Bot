@@ -2,6 +2,11 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.2.25] - 2026-12-10
+
+### Changed
+- Expanded `SECURITY.md` with a comprehensive security policy covering supported versions, Ed25519 request verification, AES-256-GCM encryption at rest, secret redaction, RBAC, session-bound interactive UI controls, SQL/mention safety, and multi-branch Worker routing & CI/CD isolation.
+
 ## [0.2.24] - 2026-12-10
 
 ### Added
