@@ -1,7 +1,13 @@
 import type { BotDatabase } from '../db/database.js';
-import type { GuildConfig, NotificationRule, TrackedAccount } from '../db/types.js';
+import {
+  ruleMatchesEventType,
+  type EventType,
+  type GuildConfig,
+  type NotificationRule,
+  type TrackedAccount
+} from '../db/types.js';
 import { ensureChannelWebhook, sendWebhookNotification } from '../discord/api.js';
-import { buildUpdateEmbeds, renderMessageContent } from '../discord/embeds.js';
+import { buildUpdateEmbeds, extractFirstImageUrl, renderMessageContent } from '../discord/embeds.js';
 import { getDefaultPollInterval, getEncryptionKey, type WorkerEnv } from '../env.js';
 import { matchRules } from '../rules/matcher.js';
 import { decryptSecret } from '../utils/crypto.js';
@@ -13,6 +19,39 @@ import type { CommitSummary, ContributorInfo, GitHubUpdate } from './types.js';
 
 const DIRECT_COMMIT_MAX_AGE_MS = 15 * 60 * 1000;
 const MAX_EMBEDS_PER_MESSAGE = 10;
+
+interface RepoSnapshotEntry {
+  id: number;
+  fullName: string;
+  name: string;
+  htmlUrl: string;
+  isPrivate: boolean;
+}
+
+interface IssueSnapshotEntry {
+  number: number;
+  title: string;
+  state: string;
+  bodyHash: string;
+  labels: string[];
+  htmlUrl: string;
+  updatedAt: string;
+}
+
+function hashSnapshotText(text: string): string {
+  let hash = 0x811c9dc5;
+  for (let i = 0; i < text.length; i++) {
+    hash ^= text.charCodeAt(i);
+    hash = Math.imul(hash, 0x01000193);
+  }
+  return (hash >>> 0).toString(16).padStart(8, '0');
+}
+
+function truncateSummary(text: string, maxLen: number): string {
+  const cleaned = text.trim();
+  if (cleaned.length <= maxLen) return cleaned;
+  return `${cleaned.slice(0, maxLen - 1).trimEnd()}…`;
+}
 
 export interface PollCycleSummary {
   accountsPolled: number;
@@ -172,18 +211,21 @@ export class GitHubPoller {
     return this.env.GITHUB_TOKEN?.trim() || undefined;
   }
 
-  private async resolveCommitTargetRepos(
+  private async resolveTargetReposForEvents(
     account: TrackedAccount,
     rules: NotificationRule[],
+    targetEvents: readonly EventType[],
     token?: string
   ): Promise<string[]> {
-    const commitRules = rules.filter((r) => r.enabled && r.events.includes('commits'));
-    if (commitRules.length === 0) return [];
+    const matchingRules = rules.filter(
+      (r) => r.enabled && targetEvents.some((ev) => ruleMatchesEventType(r.events, ev))
+    );
+    if (matchingRules.length === 0) return [];
 
     const targets = new Set<string>();
     let needsAccountRepos = false;
 
-    for (const rule of commitRules) {
+    for (const rule of matchingRules) {
       if (rule.repoMode === 'include') {
         for (const entry of rule.repoList) {
           const clean = entry.trim();
@@ -244,7 +286,7 @@ export class GitHubPoller {
         }
       }
 
-      const tracksWorkflows = rules.some((r) => r.enabled && r.events.includes('workflows'));
+      const tracksWorkflows = rules.some((r) => r.enabled && ruleMatchesEventType(r.events, 'workflows'));
       if (tracksWorkflows) {
         const repos = await this.github.fetchAccountRepos(
           account.githubLogin,
@@ -259,6 +301,254 @@ export class GitHubPoller {
         }
       }
 
+      const tracksRepoLifecycle = rules.some(
+        (r) =>
+          r.enabled &&
+          (ruleMatchesEventType(r.events, 'repo_created') ||
+            ruleMatchesEventType(r.events, 'repo_deleted'))
+      );
+      if (tracksRepoLifecycle) {
+        try {
+          const currentRepos = await this.github.fetchAccountRepoDetails(
+            account.githubLogin,
+            account.accountType,
+            token
+          );
+          const snapshotKey = `repo_snapshot:${account.guildId}:${account.id}`;
+          const prevRaw = await this.db.getMeta(snapshotKey);
+          const currEntries: RepoSnapshotEntry[] = currentRepos.map((r) => ({
+            id: r.id,
+            fullName: r.fullName,
+            name: r.name,
+            htmlUrl: r.htmlUrl,
+            isPrivate: r.isPrivate
+          }));
+
+          if (prevRaw && account.baselineInitialized) {
+            let prevEntries: RepoSnapshotEntry[] = [];
+            try {
+              const parsed = JSON.parse(prevRaw);
+              if (Array.isArray(parsed)) prevEntries = parsed as RepoSnapshotEntry[];
+            } catch {
+              prevEntries = [];
+            }
+
+            if (prevEntries.length > 0) {
+              const prevById = new Map(prevEntries.map((r) => [r.id, r]));
+              const currById = new Map(currEntries.map((r) => [r.id, r]));
+              const existingCreatedRepos = new Set(
+                updates
+                  .filter((u) => u.eventType === 'repo_created')
+                  .map((u) => u.repoFullName.toLowerCase())
+              );
+
+              for (const repo of currentRepos) {
+                if (!prevById.has(repo.id) && !existingCreatedRepos.has(repo.fullName.toLowerCase())) {
+                  updates.push({
+                    itemKey: `repo_created:${repo.id}`,
+                    eventType: 'repo_created',
+                    accountLogin: account.githubLogin,
+                    repoFullName: repo.fullName,
+                    repoShortName: repo.name,
+                    repoUrl: repo.htmlUrl,
+                    title: `New repository created: ${repo.fullName}`,
+                    description: truncateSummary(repo.description, 350),
+                    url: repo.htmlUrl,
+                    authorLogin: account.githubLogin,
+                    authorAvatarUrl: `https://github.com/${account.githubLogin}.png`,
+                    authorUrl: `https://github.com/${account.githubLogin}`,
+                    branch: null,
+                    tag: null,
+                    isPrerelease: false,
+                    isPrivate: repo.isPrivate,
+                    metadataFields: [
+                      { name: 'Action', value: 'CREATED', inline: true },
+                      { name: 'Account', value: `\`${account.githubLogin}\``, inline: true }
+                    ],
+                    timestamp: repo.createdAt
+                  });
+                }
+              }
+
+              if (currentRepos.length < 100) {
+                const existingDeletedRepos = new Set(
+                  updates
+                    .filter((u) => u.eventType === 'repo_deleted')
+                    .map((u) => u.repoFullName.toLowerCase())
+                );
+                for (const prev of prevEntries) {
+                  if (!currById.has(prev.id) && !existingDeletedRepos.has(prev.fullName.toLowerCase())) {
+                    updates.push({
+                      itemKey: `repo_deleted:${prev.id}`,
+                      eventType: 'repo_deleted',
+                      accountLogin: account.githubLogin,
+                      repoFullName: prev.fullName,
+                      repoShortName: prev.name,
+                      repoUrl: prev.htmlUrl,
+                      title: `Repository deleted: ${prev.fullName}`,
+                      description: '',
+                      url: `https://github.com/${account.githubLogin}`,
+                      authorLogin: account.githubLogin,
+                      authorAvatarUrl: `https://github.com/${account.githubLogin}.png`,
+                      authorUrl: `https://github.com/${account.githubLogin}`,
+                      branch: null,
+                      tag: null,
+                      isPrerelease: false,
+                      isPrivate: prev.isPrivate,
+                      metadataFields: [
+                        { name: 'Action', value: 'DELETED', inline: true },
+                        { name: 'Account', value: `\`${account.githubLogin}\``, inline: true }
+                      ],
+                      timestamp: new Date().toISOString()
+                    });
+                  }
+                }
+              }
+            }
+          }
+
+          await this.db.setMeta(snapshotKey, JSON.stringify(currEntries));
+        } catch (err) {
+          const msg = redactSecrets(err instanceof Error ? err.message : String(err));
+          errors.push(msg);
+          logger.warn(`Repo snapshot poll failed for ${account.githubLogin}:`, err);
+        }
+      }
+
+      const issueTargetRepos = await this.resolveTargetReposForEvents(
+        account,
+        rules,
+        ['issue_deleted', 'issue_modified'],
+        token
+      );
+      for (const repoFullName of issueTargetRepos.slice(0, 5)) {
+        try {
+          const currentIssues = await this.github.fetchRepoIssues(repoFullName, token);
+          const repoShort = repoFullName.split('/').pop() ?? repoFullName;
+          const repoUrl = `https://github.com/${repoFullName}`;
+          const snapshotKey = `issue_snapshot:${account.guildId}:${account.id}:${repoFullName.toLowerCase()}`;
+          const prevRaw = await this.db.getMeta(snapshotKey);
+          const currEntries: IssueSnapshotEntry[] = currentIssues.map((issue) => ({
+            number: issue.number,
+            title: issue.title,
+            state: issue.state,
+            bodyHash: hashSnapshotText(issue.body),
+            labels: issue.labels,
+            htmlUrl: issue.htmlUrl,
+            updatedAt: issue.updatedAt
+          }));
+
+          if (prevRaw && account.baselineInitialized) {
+            let prevEntries: IssueSnapshotEntry[] = [];
+            try {
+              const parsed = JSON.parse(prevRaw);
+              if (Array.isArray(parsed)) prevEntries = parsed as IssueSnapshotEntry[];
+            } catch {
+              prevEntries = [];
+            }
+
+            if (prevEntries.length > 0) {
+              const prevByNum = new Map(prevEntries.map((i) => [i.number, i]));
+              const currByNum = new Map(currEntries.map((i) => [i.number, i]));
+
+              if (currentIssues.length < 30) {
+                for (const prev of prevEntries) {
+                  if (!currByNum.has(prev.number)) {
+                    const alreadyInEvents = updates.some(
+                      (u) =>
+                        u.eventType === 'issue_deleted' &&
+                        u.repoFullName.toLowerCase() === repoFullName.toLowerCase() &&
+                        u.issueNumber === prev.number
+                    );
+                    if (!alreadyInEvents) {
+                      updates.push({
+                        itemKey: `issue_deleted:${repoFullName.toLowerCase()}:${prev.number}`,
+                        eventType: 'issue_deleted',
+                        accountLogin: account.githubLogin,
+                        repoFullName,
+                        repoShortName: repoShort,
+                        repoUrl,
+                        title: `Issue #${prev.number} deleted: ${truncateSummary(prev.title, 120)}`,
+                        description: '',
+                        url: `${repoUrl}/issues`,
+                        authorLogin: account.githubLogin,
+                        authorAvatarUrl: `https://github.com/${account.githubLogin}.png`,
+                        authorUrl: `https://github.com/${account.githubLogin}`,
+                        branch: null,
+                        tag: null,
+                        isPrerelease: false,
+                        issueNumber: prev.number,
+                        metadataFields: [{ name: 'Action', value: 'DELETED', inline: true }],
+                        timestamp: new Date().toISOString()
+                      });
+                    }
+                  }
+                }
+              }
+
+              for (const issue of currentIssues) {
+                const prev = prevByNum.get(issue.number);
+                if (!prev) continue;
+
+                const changedFields: string[] = [];
+                if (prev.title !== issue.title) changedFields.push('Title');
+                if (prev.bodyHash !== hashSnapshotText(issue.body)) changedFields.push('Description');
+                if (prev.state !== issue.state) changedFields.push('State');
+                if (prev.labels.join(',') !== issue.labels.join(',')) changedFields.push('Labels');
+
+                if (changedFields.length === 0) continue;
+
+                const alreadyInEvents = updates.some(
+                  (u) =>
+                    u.eventType === 'issue_modified' &&
+                    u.repoFullName.toLowerCase() === repoFullName.toLowerCase() &&
+                    u.issueNumber === issue.number
+                );
+                if (alreadyInEvents) continue;
+
+                const actionLabel =
+                  prev.state !== issue.state
+                    ? issue.state === 'closed'
+                      ? 'closed'
+                      : 'reopened'
+                    : 'modified';
+
+                updates.push({
+                  itemKey: `issue_modified:${repoFullName.toLowerCase()}:${issue.number}:${issue.updatedAt}`,
+                  eventType: 'issue_modified',
+                  accountLogin: account.githubLogin,
+                  repoFullName,
+                  repoShortName: repoShort,
+                  repoUrl,
+                  title: `Issue #${issue.number} ${actionLabel}: ${truncateSummary(issue.title, 120)}`,
+                  description: truncateSummary(issue.body, 400),
+                  url: issue.htmlUrl,
+                  authorLogin: issue.userLogin,
+                  authorAvatarUrl: issue.userAvatarUrl,
+                  authorUrl: issue.userUrl,
+                  branch: null,
+                  tag: null,
+                  isPrerelease: false,
+                  issueNumber: issue.number,
+                  previewImageUrl: extractFirstImageUrl(issue.body),
+                  metadataFields: [
+                    { name: 'Action', value: actionLabel.toUpperCase(), inline: true },
+                    { name: 'Changed', value: changedFields.join(', '), inline: true }
+                  ],
+                  timestamp: issue.updatedAt
+                });
+              }
+            }
+          }
+
+          await this.db.setMeta(snapshotKey, JSON.stringify(currEntries));
+        } catch (err) {
+          const msg = redactSecrets(err instanceof Error ? err.message : String(err));
+          errors.push(msg);
+          logger.warn(`Issue snapshot poll failed for ${repoFullName}:`, err);
+        }
+      }
+
       const defaultBranchCache = new Map<string, string | null>();
       const getDefaultBranch = async (repoFullName: string): Promise<string | null> => {
         const key = repoFullName.toLowerCase();
@@ -270,7 +560,12 @@ export class GitHubPoller {
         return fetched;
       };
 
-      const commitTargetRepos = await this.resolveCommitTargetRepos(account, rules, token);
+      const commitTargetRepos = await this.resolveTargetReposForEvents(
+        account,
+        rules,
+        ['commits'],
+        token
+      );
       const directCommitUpdates: GitHubUpdate[] = [];
       const nowMs = Date.now();
       for (const repoFullName of commitTargetRepos) {
@@ -426,7 +721,12 @@ export class GitHubPoller {
             }
           }
 
-          if (update.eventType === 'prs' && update.prNumber) {
+          if (
+            (update.eventType === 'prs' ||
+              update.eventType === 'pr_created' ||
+              update.eventType === 'pr_merged') &&
+            update.prNumber
+          ) {
             const prContributors = await this.github.fetchPullRequestContributors(
               update.repoFullName,
               update.prNumber,

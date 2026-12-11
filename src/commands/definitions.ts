@@ -128,7 +128,7 @@ export const COMMAND_DEFINITIONS: APICommandDefinition[] = [
             type: Opt.STRING,
             name: 'events',
             description:
-              'Comma-separated: commits,releases,prs,issues,repos,branches_tags,stars_forks,workflows (or "all")',
+              'Comma-separated events (e.g. commits,issue_created,pr_merged,repo_created) or "all" (/help events)',
             required: true
           },
           {
@@ -509,7 +509,7 @@ export const COMMAND_DEFINITIONS: APICommandDefinition[] = [
       {
         type: Opt.STRING,
         name: 'version',
-        description: 'Specific version to view (e.g. 0.2.15), or omit for latest'
+        description: 'Specific version to view (e.g. 0.2.16), or omit for latest'
       }
     ]
   }

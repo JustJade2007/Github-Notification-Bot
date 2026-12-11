@@ -41,6 +41,7 @@ export interface GitHubUpdate {
   beforeSha?: string | null;
   headSha?: string | null;
   prNumber?: number;
+  issueNumber?: number;
   contributors?: ContributorInfo[];
   metadataFields?: Array<{ name: string; value: string; inline?: boolean }>;
   timestamp: string;

@@ -1,4 +1,4 @@
-import type { BranchMode, NotificationRule } from '../db/types.js';
+import { ruleMatchesEventType, type BranchMode, type NotificationRule } from '../db/types.js';
 import type { GitHubUpdate } from '../github/types.js';
 
 function wildcardMatch(value: string, pattern: string): boolean {
@@ -64,7 +64,7 @@ export function matchesRepo(update: GitHubUpdate, rule: NotificationRule): boole
 export function matchRules(update: GitHubUpdate, rules: NotificationRule[]): NotificationRule[] {
   return rules.filter((rule) => {
     if (!rule.enabled) return false;
-    if (!rule.events.includes(update.eventType)) return false;
+    if (!ruleMatchesEventType(rule.events, update.eventType)) return false;
     if (!matchesRepo(update, rule)) return false;
 
     if (update.eventType === 'releases' && update.isPrerelease && !rule.includePrereleases) {

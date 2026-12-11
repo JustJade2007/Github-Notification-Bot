@@ -1,4 +1,4 @@
-import type { EventType, NotificationRule } from '../db/types.js';
+import { ruleMatchesEventType, type EventType, type NotificationRule } from '../db/types.js';
 import type { GitHubUpdate } from '../github/types.js';
 import { matchesBranch, matchesRepo } from './matcher.js';
 
@@ -32,6 +32,8 @@ export function buildSimulatedUpdate(params: {
     branch:
       params.eventType === 'commits' ||
       params.eventType === 'prs' ||
+      params.eventType === 'pr_created' ||
+      params.eventType === 'pr_merged' ||
       params.eventType === 'branches_tags' ||
       params.eventType === 'workflows'
         ? branch
@@ -87,6 +89,7 @@ export function buildSimulatedUpdate(params: {
       };
 
     case 'prs':
+    case 'pr_created':
       return {
         ...base,
         title: `[TEST] PR #42 opened: Simulated pull request into ${branch}`,
@@ -109,12 +112,24 @@ export function buildSimulatedUpdate(params: {
         ]
       };
 
-    case 'issues':
+    case 'pr_comment':
       return {
         ...base,
-        title: '[TEST] Issue #12 opened: Simulated issue report',
-        description: 'Simulated issue description for rule testing.',
-        url: `${repoUrl}/issues/12`,
+        title: '[TEST] Comment on PR #42: Simulated pull request into main',
+        description: 'Looks good to me! Tested locally.',
+        url: `${repoUrl}/pull/42#issuecomment-1`,
+        tag: null,
+        isPrerelease: false,
+        prNumber: 42,
+        metadataFields: [{ name: 'Type', value: 'PR COMMENT', inline: true }]
+      };
+
+    case 'pr_merged':
+      return {
+        ...base,
+        title: `[TEST] PR #42 merged: Simulated pull request into ${branch}`,
+        description: 'Simulated merged pull request description.',
+        url: `${repoUrl}/pull/42`,
         tag: null,
         isPrerelease: false,
         prNumber: 42,
@@ -126,17 +141,85 @@ export function buildSimulatedUpdate(params: {
             profileUrl: `https://github.com/${params.accountLogin}`
           }
         ],
+        metadataFields: [
+          { name: 'Status', value: 'MERGED', inline: true },
+          { name: 'Branches', value: `\`feature/test\` → \`${branch}\``, inline: true }
+        ]
+      };
+
+    case 'issues':
+    case 'issue_created':
+      return {
+        ...base,
+        title: '[TEST] Issue #12 opened: Simulated issue report',
+        description: 'Simulated issue description for rule testing.',
+        url: `${repoUrl}/issues/12`,
+        tag: null,
+        isPrerelease: false,
+        issueNumber: 12,
         metadataFields: [{ name: 'Action', value: 'OPENED', inline: true }]
       };
 
-    case 'repos':
+    case 'issue_deleted':
       return {
         ...base,
-        title: `[TEST] Repository created: ${repoFullName}`,
-        description: 'Simulated repository lifecycle event.',
+        title: '[TEST] Issue #12 deleted: Simulated issue report',
+        description: '',
+        url: `${repoUrl}/issues`,
+        tag: null,
+        isPrerelease: false,
+        issueNumber: 12,
+        metadataFields: [{ name: 'Action', value: 'DELETED', inline: true }]
+      };
+
+    case 'issue_modified':
+      return {
+        ...base,
+        title: '[TEST] Issue #12 modified: Simulated issue report',
+        description: 'Updated issue description for rule testing.',
+        url: `${repoUrl}/issues/12`,
+        tag: null,
+        isPrerelease: false,
+        issueNumber: 12,
+        metadataFields: [
+          { name: 'Action', value: 'EDITED', inline: true },
+          { name: 'Changed', value: 'Title, Description', inline: true }
+        ]
+      };
+
+    case 'issue_comment':
+      return {
+        ...base,
+        title: '[TEST] Comment on Issue #12: Simulated issue report',
+        description: 'Simulated comment on the issue.',
+        url: `${repoUrl}/issues/12#issuecomment-1`,
+        tag: null,
+        isPrerelease: false,
+        issueNumber: 12,
+        metadataFields: [{ name: 'Type', value: 'ISSUE COMMENT', inline: true }]
+      };
+
+    case 'repos':
+    case 'repo_created':
+      return {
+        ...base,
+        title: `[TEST] New repository created: ${repoFullName}`,
+        description: 'Simulated repository creation event.',
         url: repoUrl,
         tag: null,
-        isPrerelease: false
+        isPrerelease: false,
+        metadataFields: [{ name: 'Action', value: 'CREATED', inline: true }]
+      };
+
+    case 'repo_deleted':
+      return {
+        ...base,
+        title: `[TEST] Repository deleted: ${repoFullName}`,
+        description: '',
+        url: `https://github.com/${params.accountLogin}`,
+        tag: null,
+        isPrerelease: false,
+        metadataFields: [{ name: 'Action', value: 'DELETED', inline: true }]
       };
 
     case 'branches_tags':
@@ -167,15 +250,6 @@ export function buildSimulatedUpdate(params: {
         url: `${repoUrl}/actions`,
         tag: null,
         isPrerelease: false,
-        prNumber: 42,
-        contributors: [
-          {
-            login: params.accountLogin,
-            name: params.accountLogin,
-            avatarUrl: `https://github.com/${params.accountLogin}.png`,
-            profileUrl: `https://github.com/${params.accountLogin}`
-          }
-        ],
         metadataFields: [
           { name: 'Conclusion', value: 'SUCCESS', inline: true },
           { name: 'Branch', value: `\`${branch}\``, inline: true }
@@ -190,7 +264,7 @@ export function explainRuleMismatch(update: GitHubUpdate, rule: NotificationRule
   if (!rule.enabled) {
     reasons.push('Rule is currently **Disabled** (enable it with `/rule toggle`).');
   }
-  if (!rule.events.includes(update.eventType)) {
+  if (!ruleMatchesEventType(rule.events, update.eventType)) {
     reasons.push(
       `Event \`${update.eventType}\` is not in rule events (\`${rule.events.join(', ')}\`).`
     );

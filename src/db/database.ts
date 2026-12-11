@@ -1,15 +1,16 @@
 import { redactSecrets } from '../utils/redact.js';
-import type {
-  AccountType,
-  AuditLogEntry,
-  BranchMode,
-  EventType,
-  GuildConfig,
-  NotificationHistoryEntry,
-  NotificationRule,
-  PaginatedResult,
-  RepoMode,
-  TrackedAccount
+import {
+  expandEventTypeFilter,
+  type AccountType,
+  type AuditLogEntry,
+  type BranchMode,
+  type EventType,
+  type GuildConfig,
+  type NotificationHistoryEntry,
+  type NotificationRule,
+  type PaginatedResult,
+  type RepoMode,
+  type TrackedAccount
 } from './types.js';
 
 interface GuildConfigRow {
@@ -666,8 +667,9 @@ export class BotDatabase {
       params.push(`%${options.repo}%`);
     }
     if (options.eventType) {
-      where.push('event_type = ?');
-      params.push(options.eventType);
+      const expanded = expandEventTypeFilter(options.eventType);
+      where.push(`event_type IN (${expanded.map(() => '?').join(', ')})`);
+      params.push(...expanded);
     }
 
     const whereSql = where.join(' AND ');

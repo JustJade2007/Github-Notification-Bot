@@ -162,6 +162,7 @@ export function parseGitHubEvent(
             title?: string;
             body?: string;
             merged?: boolean;
+            merged_at?: string | null;
             html_url?: string;
             head?: { ref?: string };
             base?: { ref?: string };
@@ -169,14 +170,17 @@ export function parseGitHubEvent(
         | undefined;
       if (!pr) return null;
 
-      const finalAction = action === 'closed' && pr.merged ? 'merged' : action;
+      const isMerged = action === 'closed' && Boolean(pr.merged || pr.merged_at);
+      const finalAction = isMerged ? 'merged' : action;
+      const eventType =
+        action === 'opened' ? 'pr_created' : isMerged ? 'pr_merged' : 'prs';
       const num = pr.number ?? 0;
       const baseBranch = pr.base?.ref ?? null;
       const headBranch = pr.head?.ref ?? null;
 
       return {
         itemKey: `event:${event.id}`,
-        eventType: 'prs',
+        eventType,
         accountLogin,
         repoFullName,
         repoShortName: repoShort,
@@ -211,9 +215,183 @@ export function parseGitHubEvent(
       };
     }
 
+    case 'IssueCommentEvent': {
+      const action = typeof payload.action === 'string' ? payload.action : '';
+      if (action !== 'created') return null;
+
+      const issue = payload.issue as
+        | {
+            number?: number;
+            title?: string;
+            html_url?: string;
+            pull_request?: unknown;
+          }
+        | undefined;
+      const comment = payload.comment as
+        | {
+            body?: string;
+            html_url?: string;
+          }
+        | undefined;
+      if (!issue || !comment) return null;
+
+      const num = issue.number ?? 0;
+      const isPr = Boolean(issue.pull_request);
+      const fallbackUrl = isPr ? `${repoUrl}/pull/${num}` : `${repoUrl}/issues/${num}`;
+
+      return {
+        itemKey: `event:${event.id}`,
+        eventType: isPr ? 'pr_comment' : 'issue_comment',
+        accountLogin,
+        repoFullName,
+        repoShortName: repoShort,
+        repoUrl,
+        title: isPr
+          ? `Comment on PR #${num}: ${truncateText(issue.title, 100)}`
+          : `Comment on Issue #${num}: ${truncateText(issue.title, 100)}`,
+        description: truncateText(comment.body, 500),
+        url: comment.html_url ?? issue.html_url ?? fallbackUrl,
+        authorLogin,
+        authorAvatarUrl,
+        authorUrl,
+        branch: null,
+        tag: null,
+        isPrerelease: false,
+        isPrivate,
+        prNumber: isPr ? issue.number : undefined,
+        issueNumber: isPr ? undefined : issue.number,
+        previewImageUrl: extractFirstImageUrl(comment.body),
+        metadataFields: [
+          { name: 'Type', value: isPr ? 'PR COMMENT' : 'ISSUE COMMENT', inline: true }
+        ],
+        timestamp: event.created_at
+      };
+    }
+
+    case 'PullRequestReviewCommentEvent': {
+      const action = typeof payload.action === 'string' ? payload.action : '';
+      if (action !== 'created') return null;
+
+      const pr = payload.pull_request as
+        | {
+            number?: number;
+            title?: string;
+            html_url?: string;
+          }
+        | undefined;
+      const comment = payload.comment as
+        | {
+            body?: string;
+            html_url?: string;
+            path?: string;
+          }
+        | undefined;
+      if (!pr || !comment) return null;
+
+      const num = pr.number ?? 0;
+
+      return {
+        itemKey: `event:${event.id}`,
+        eventType: 'pr_comment',
+        accountLogin,
+        repoFullName,
+        repoShortName: repoShort,
+        repoUrl,
+        title: `Review comment on PR #${num}: ${truncateText(pr.title, 100)}`,
+        description: truncateText(comment.body, 500),
+        url: comment.html_url ?? pr.html_url ?? `${repoUrl}/pull/${num}`,
+        authorLogin,
+        authorAvatarUrl,
+        authorUrl,
+        branch: null,
+        tag: null,
+        isPrerelease: false,
+        isPrivate,
+        prNumber: pr.number,
+        previewImageUrl: extractFirstImageUrl(comment.body),
+        metadataFields: [
+          { name: 'Type', value: 'REVIEW COMMENT', inline: true },
+          ...(comment.path ? [{ name: 'File', value: `\`${comment.path}\``, inline: true }] : [])
+        ],
+        timestamp: event.created_at
+      };
+    }
+
+    case 'PullRequestReviewEvent': {
+      const action = typeof payload.action === 'string' ? payload.action : '';
+      if (action !== 'submitted') return null;
+
+      const pr = payload.pull_request as
+        | {
+            number?: number;
+            title?: string;
+            html_url?: string;
+          }
+        | undefined;
+      const review = payload.review as
+        | {
+            body?: string | null;
+            state?: string;
+            html_url?: string;
+          }
+        | undefined;
+      if (!pr || !review?.body?.trim()) return null;
+
+      const num = pr.number ?? 0;
+
+      return {
+        itemKey: `event:${event.id}`,
+        eventType: 'pr_comment',
+        accountLogin,
+        repoFullName,
+        repoShortName: repoShort,
+        repoUrl,
+        title: `Review comment on PR #${num}: ${truncateText(pr.title, 100)}`,
+        description: truncateText(review.body, 500),
+        url: review.html_url ?? pr.html_url ?? `${repoUrl}/pull/${num}`,
+        authorLogin,
+        authorAvatarUrl,
+        authorUrl,
+        branch: null,
+        tag: null,
+        isPrerelease: false,
+        isPrivate,
+        prNumber: pr.number,
+        previewImageUrl: extractFirstImageUrl(review.body),
+        metadataFields: [
+          { name: 'Review', value: (review.state ?? 'commented').toUpperCase(), inline: true }
+        ],
+        timestamp: event.created_at
+      };
+    }
+
     case 'IssuesEvent': {
       const action = typeof payload.action === 'string' ? payload.action : '';
-      if (!['opened', 'closed', 'reopened'].includes(action)) return null;
+      const modifiedActions = [
+        'edited',
+        'closed',
+        'reopened',
+        'labeled',
+        'unlabeled',
+        'assigned',
+        'unassigned',
+        'locked',
+        'unlocked',
+        'pinned',
+        'unpinned',
+        'milestoned',
+        'demilestoned',
+        'transferred'
+      ];
+      let eventType: 'issue_created' | 'issue_deleted' | 'issue_modified' | null = null;
+      if (action === 'opened') {
+        eventType = 'issue_created';
+      } else if (action === 'deleted') {
+        eventType = 'issue_deleted';
+      } else if (modifiedActions.includes(action)) {
+        eventType = 'issue_modified';
+      }
+      if (!eventType) return null;
 
       const issue = payload.issue as
         | {
@@ -234,14 +412,17 @@ export function parseGitHubEvent(
 
       return {
         itemKey: `event:${event.id}`,
-        eventType: 'issues',
+        eventType,
         accountLogin,
         repoFullName,
         repoShortName: repoShort,
         repoUrl,
         title: `Issue #${num} ${action}: ${truncateText(issue.title, 120)}`,
         description: truncateText(issue.body, 400),
-        url: issue.html_url ?? `${repoUrl}/issues`,
+        url:
+          eventType === 'issue_deleted'
+            ? `${repoUrl}/issues`
+            : issue.html_url ?? `${repoUrl}/issues`,
         authorLogin,
         authorAvatarUrl,
         authorUrl,
@@ -249,7 +430,8 @@ export function parseGitHubEvent(
         tag: null,
         isPrerelease: false,
         isPrivate,
-        previewImageUrl: extractFirstImageUrl(issue.body),
+        issueNumber: issue.number,
+        previewImageUrl: eventType === 'issue_deleted' ? null : extractFirstImageUrl(issue.body),
         metadataFields: [
           { name: 'Action', value: action.toUpperCase(), inline: true },
           ...(labels.length > 0
@@ -267,7 +449,7 @@ export function parseGitHubEvent(
       if (refType === 'repository') {
         return {
           itemKey: `event:${event.id}`,
-          eventType: 'repos',
+          eventType: 'repo_created',
           accountLogin,
           repoFullName,
           repoShortName: repoShort,
@@ -363,16 +545,22 @@ export function parseGitHubEvent(
 
     case 'RepositoryEvent': {
       const action = typeof payload.action === 'string' ? payload.action : 'updated';
+      const eventType =
+        action === 'created'
+          ? 'repo_created'
+          : action === 'deleted'
+            ? 'repo_deleted'
+            : 'repos';
       return {
         itemKey: `event:${event.id}`,
-        eventType: 'repos',
+        eventType,
         accountLogin,
         repoFullName,
         repoShortName: repoShort,
         repoUrl,
         title: `Repository ${action}: ${repoFullName}`,
         description: '',
-        url: repoUrl,
+        url: eventType === 'repo_deleted' ? `https://github.com/${accountLogin}` : repoUrl,
         authorLogin,
         authorAvatarUrl,
         authorUrl,

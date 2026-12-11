@@ -134,4 +134,50 @@ describe('rule matcher', () => {
     const reasons = explainRuleMismatch(sim, primaryOnlyRule);
     expect(reasons[0]).toContain('primary branch (`release`)');
   });
+
+  it('matches granular events independently while preserving umbrella compatibility', () => {
+    const issueCreatedRule = makeRule({ events: ['issue_created'] });
+    const umbrellaIssueRule = makeRule({ events: ['issues'] });
+    const umbrellaPrRule = makeRule({ events: ['prs'] });
+    const umbrellaRepoRule = makeRule({ events: ['repos'] });
+
+    const issueCreated = makeUpdate({ eventType: 'issue_created', branch: null });
+    const issueComment = makeUpdate({ eventType: 'issue_comment', branch: null });
+    const prMerged = makeUpdate({ eventType: 'pr_merged', branch: 'main' });
+    const repoDeleted = makeUpdate({ eventType: 'repo_deleted', branch: null });
+
+    expect(matchRules(issueCreated, [issueCreatedRule])).toHaveLength(1);
+    expect(matchRules(issueComment, [issueCreatedRule])).toHaveLength(0);
+    expect(matchRules(issueCreated, [umbrellaIssueRule])).toHaveLength(1);
+    expect(matchRules(issueComment, [umbrellaIssueRule])).toHaveLength(1);
+    expect(matchRules(prMerged, [umbrellaPrRule])).toHaveLength(1);
+    expect(matchRules(repoDeleted, [umbrellaRepoRule])).toHaveLength(1);
+  });
+
+  it('simulates new granular event types cleanly', () => {
+    const simIssueComment = buildSimulatedUpdate({
+      accountLogin: 'octo',
+      repoInput: 'app',
+      eventType: 'issue_comment'
+    });
+    expect(simIssueComment.eventType).toBe('issue_comment');
+    expect(simIssueComment.issueNumber).toBe(12);
+
+    const simPrMerged = buildSimulatedUpdate({
+      accountLogin: 'octo',
+      repoInput: 'app',
+      eventType: 'pr_merged',
+      branch: 'main'
+    });
+    expect(simPrMerged.eventType).toBe('pr_merged');
+    expect(simPrMerged.branch).toBe('main');
+
+    const simRepoDeleted = buildSimulatedUpdate({
+      accountLogin: 'octo',
+      repoInput: 'app',
+      eventType: 'repo_deleted'
+    });
+    expect(simRepoDeleted.eventType).toBe('repo_deleted');
+    expect(simRepoDeleted.url).toBe('https://github.com/octo');
+  });
 });

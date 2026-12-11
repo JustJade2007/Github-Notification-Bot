@@ -2,6 +2,14 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.2.16] - 2026-12-10
+
+### Added
+- Granular event types for **Issues** (`issue_created`, `issue_deleted`, `issue_modified`, `issue_comment`), **Pull Requests** (`pr_created`, `pr_comment`, `pr_merged`), and **Account Repositories** (`repo_created`, `repo_deleted`), selectable individually in `/rule create`, `/rule edit`, `/rule test`, and `/history notifications`.
+- Preserved backward compatibility for existing umbrella event categories (`issues`, `prs`, `repos`), which automatically match their respective granular sub-events.
+- Added `PullRequestReviewCommentEvent`, `PullRequestReviewEvent`, and `IssueCommentEvent` parsing in `src/github/events.ts`.
+- Added lightweight D1 snapshot diffing in `GitHubPoller` (`fetchAccountRepoDetails` and `fetchRepoIssues`) to reliably detect repository creations/deletions and issue edits/deletions even when GitHub's Events API omits them.
+
 ## [0.2.15] - 2026-12-10
 
 ### Added

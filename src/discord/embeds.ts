@@ -6,8 +6,17 @@ export const EVENT_COLORS: Record<EventType, number> = {
   commits: 0x5865f2, // Discord Blurple
   releases: 0x00d4ff, // Cyan
   prs: 0x2ea44f, // GitHub Green
+  pr_created: 0x2ea44f, // GitHub Green
+  pr_comment: 0x3b82f6, // Blue
+  pr_merged: 0x8b5cf6, // Purple
   issues: 0xf59e0b, // Amber
+  issue_created: 0x2ea44f, // Green
+  issue_deleted: 0xed4245, // Red
+  issue_modified: 0xf59e0b, // Amber
+  issue_comment: 0x3b82f6, // Blue
   repos: 0x8b5cf6, // Violet
+  repo_created: 0x2ea44f, // Green
+  repo_deleted: 0xed4245, // Red
   branches_tags: 0x14b8a6, // Teal
   stars_forks: 0xeab308, // Gold
   workflows: 0x6366f1 // Indigo
@@ -17,8 +26,17 @@ export const EVENT_LABELS: Record<EventType, string> = {
   commits: 'Commits',
   releases: 'Release',
   prs: 'Pull Request',
+  pr_created: 'PR Created',
+  pr_comment: 'PR Comment',
+  pr_merged: 'PR Merged',
   issues: 'Issue',
+  issue_created: 'Issue Created',
+  issue_deleted: 'Issue Deleted',
+  issue_modified: 'Issue Modified',
+  issue_comment: 'Issue Comment',
   repos: 'Repository',
+  repo_created: 'Repo Created',
+  repo_deleted: 'Repo Deleted',
   branches_tags: 'Branch / Tag',
   stars_forks: 'Star / Fork',
   workflows: 'GitHub Actions'
@@ -86,7 +104,12 @@ export function buildGitHubPreviewUrl(update: GitHubUpdate): string | null {
   if (update.isPrivate) return null;
 
   const key = shortCacheKey(update.itemKey);
-  if (update.eventType === 'prs') {
+  if (
+    update.eventType === 'prs' ||
+    update.eventType === 'pr_created' ||
+    update.eventType === 'pr_comment' ||
+    update.eventType === 'pr_merged'
+  ) {
     const prMatch = /\/pull\/(\d+)/.exec(update.url);
     if (prMatch?.[1]) {
       return `https://opengraph.githubassets.com/${key}/${update.repoFullName}/pull/${prMatch[1]}`;
@@ -94,7 +117,12 @@ export function buildGitHubPreviewUrl(update: GitHubUpdate): string | null {
     return `https://opengraph.githubassets.com/${key}/${update.repoFullName}`;
   }
 
-  if (update.eventType === 'issues') {
+  if (
+    update.eventType === 'issues' ||
+    update.eventType === 'issue_created' ||
+    update.eventType === 'issue_modified' ||
+    update.eventType === 'issue_comment'
+  ) {
     const issueMatch = /\/issues\/(\d+)/.exec(update.url);
     if (issueMatch?.[1]) {
       return `https://opengraph.githubassets.com/${key}/${update.repoFullName}/issues/${issueMatch[1]}`;
@@ -105,6 +133,7 @@ export function buildGitHubPreviewUrl(update: GitHubUpdate): string | null {
   if (
     update.eventType === 'releases' ||
     update.eventType === 'repos' ||
+    update.eventType === 'repo_created' ||
     update.eventType === 'stars_forks'
   ) {
     return `https://opengraph.githubassets.com/${key}/${update.repoFullName}`;
@@ -248,7 +277,11 @@ export function buildUpdateEmbed(update: GitHubUpdate, rule: NotificationRule): 
     }
   }
 
-  const showContributors = update.eventType === 'commits' || update.eventType === 'prs';
+  const showContributors =
+    update.eventType === 'commits' ||
+    update.eventType === 'prs' ||
+    update.eventType === 'pr_created' ||
+    update.eventType === 'pr_merged';
   const contributors = showContributors ? resolveContributors(update) : [];
   if (contributors.length > 0) {
     const listText = contributors
@@ -291,7 +324,12 @@ export function buildUpdateEmbed(update: GitHubUpdate, rule: NotificationRule): 
  */
 export function buildUpdateEmbeds(update: GitHubUpdate, rule: NotificationRule): APIEmbed[] {
   const mainEmbed = buildUpdateEmbed(update, rule);
-  if (update.eventType !== 'commits' && update.eventType !== 'prs') {
+  if (
+    update.eventType !== 'commits' &&
+    update.eventType !== 'prs' &&
+    update.eventType !== 'pr_created' &&
+    update.eventType !== 'pr_merged'
+  ) {
     return [mainEmbed];
   }
 

@@ -243,4 +243,58 @@ describe('embeds & templates', () => {
     expect(embeds[1]?.author?.name).toBe('Bob (@bob)');
     expect(embeds[1]?.author?.icon_url).toBe('https://avatars.githubusercontent.com/u/20?v=4');
   });
+
+  it('renders granular event labels, PR contributors on pr_merged, and skips OpenGraph on deleted events', () => {
+    const prMerged: GitHubUpdate = {
+      itemKey: 'event:701',
+      eventType: 'pr_merged',
+      accountLogin: 'octo',
+      repoFullName: 'octo/bot',
+      repoShortName: 'bot',
+      repoUrl: 'https://github.com/octo/bot',
+      title: 'PR #21 merged: Granular events',
+      description: '',
+      url: 'https://github.com/octo/bot/pull/21',
+      authorLogin: 'alice',
+      authorAvatarUrl: 'https://avatars.githubusercontent.com/u/10?v=4',
+      authorUrl: 'https://github.com/alice',
+      branch: 'main',
+      tag: null,
+      isPrerelease: false,
+      isPrivate: false,
+      contributors: [
+        {
+          login: 'alice',
+          name: 'Alice',
+          avatarUrl: 'https://avatars.githubusercontent.com/u/10?v=4',
+          profileUrl: 'https://github.com/alice'
+        }
+      ],
+      timestamp: '2026-01-01T00:00:00Z'
+    };
+
+    const mergedEmbed = buildUpdateEmbed(prMerged, baseRule);
+    expect(mergedEmbed.footer?.text).toContain('PR Merged');
+    expect(mergedEmbed.fields?.some((f) => f.name === 'Contributors (1)')).toBe(true);
+
+    const repoDeleted: GitHubUpdate = {
+      ...prMerged,
+      itemKey: 'repo_deleted:1',
+      eventType: 'repo_deleted',
+      branch: null,
+      url: 'https://github.com/octo',
+      contributors: undefined
+    };
+    expect(buildGitHubPreviewUrl(repoDeleted)).toBeNull();
+
+    const issueDeleted: GitHubUpdate = {
+      ...prMerged,
+      itemKey: 'issue_deleted:1',
+      eventType: 'issue_deleted',
+      branch: null,
+      url: 'https://github.com/octo/bot/issues',
+      contributors: undefined
+    };
+    expect(buildGitHubPreviewUrl(issueDeleted)).toBeNull();
+  });
 });

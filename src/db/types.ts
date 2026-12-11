@@ -2,8 +2,17 @@ export type EventType =
   | 'commits'
   | 'releases'
   | 'prs'
+  | 'pr_created'
+  | 'pr_comment'
+  | 'pr_merged'
   | 'issues'
+  | 'issue_created'
+  | 'issue_deleted'
+  | 'issue_modified'
+  | 'issue_comment'
   | 'repos'
+  | 'repo_created'
+  | 'repo_deleted'
   | 'branches_tags'
   | 'stars_forks'
   | 'workflows';
@@ -12,12 +21,40 @@ export const ALL_EVENT_TYPES: readonly EventType[] = [
   'commits',
   'releases',
   'prs',
+  'pr_created',
+  'pr_comment',
+  'pr_merged',
   'issues',
+  'issue_created',
+  'issue_deleted',
+  'issue_modified',
+  'issue_comment',
   'repos',
+  'repo_created',
+  'repo_deleted',
   'branches_tags',
   'stars_forks',
   'workflows'
 ] as const;
+
+export const EVENT_GROUP_MEMBERS: Partial<Record<EventType, readonly EventType[]>> = {
+  issues: ['issue_created', 'issue_deleted', 'issue_modified', 'issue_comment'],
+  prs: ['pr_created', 'pr_comment', 'pr_merged'],
+  repos: ['repo_created', 'repo_deleted']
+};
+
+export function ruleMatchesEventType(
+  ruleEvents: readonly EventType[],
+  eventType: EventType
+): boolean {
+  if (ruleEvents.includes(eventType)) return true;
+  return ruleEvents.some((e) => EVENT_GROUP_MEMBERS[e]?.includes(eventType) ?? false);
+}
+
+export function expandEventTypeFilter(eventType: EventType): EventType[] {
+  const members = EVENT_GROUP_MEMBERS[eventType];
+  return members ? [eventType, ...members] : [eventType];
+}
 
 export type AccountType = 'user' | 'org';
 export type RepoMode = 'all' | 'include' | 'exclude';

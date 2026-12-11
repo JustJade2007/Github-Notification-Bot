@@ -10,7 +10,7 @@ import type {
 } from './types.js';
 
 const GITHUB_API_BASE = 'https://api.github.com';
-const USER_AGENT = 'Github-Notification-Bot/0.2.15';
+const USER_AGENT = 'Github-Notification-Bot/0.2.16';
 
 export interface EventsFetchResult {
   notModified: boolean;
@@ -40,6 +40,29 @@ export interface RepoCommitRecord {
 export interface RepoBranchRecord {
   name: string;
   headSha: string;
+}
+
+export interface AccountRepoRecord {
+  id: number;
+  fullName: string;
+  name: string;
+  htmlUrl: string;
+  description: string;
+  isPrivate: boolean;
+  createdAt: string;
+}
+
+export interface RepoIssueRecord {
+  number: number;
+  title: string;
+  state: string;
+  body: string;
+  labels: string[];
+  htmlUrl: string;
+  updatedAt: string;
+  userLogin: string;
+  userAvatarUrl: string | null;
+  userUrl: string | null;
 }
 
 export class GitHubClient {
@@ -331,6 +354,83 @@ export class GitHubClient {
 
     const repos = (await res.json()) as Array<{ full_name: string }>;
     return repos.map((r) => r.full_name);
+  }
+
+  async fetchAccountRepoDetails(
+    login: string,
+    accountType: AccountType,
+    token?: string
+  ): Promise<AccountRepoRecord[]> {
+    const endpoint =
+      accountType === 'org'
+        ? `${GITHUB_API_BASE}/orgs/${encodeURIComponent(login)}/repos?sort=created&direction=desc&per_page=100`
+        : `${GITHUB_API_BASE}/users/${encodeURIComponent(login)}/repos?type=owner&sort=created&direction=desc&per_page=100`;
+
+    const res = await this.fetchWithAuthFallback(endpoint, token);
+    if (!res.ok) {
+      throw new Error(`GitHub repos API returned ${res.status} for ${login}`);
+    }
+
+    const repos = (await res.json()) as Array<{
+      id?: number;
+      full_name?: string;
+      name?: string;
+      html_url?: string;
+      description?: string | null;
+      private?: boolean;
+      created_at?: string;
+    }>;
+
+    return repos
+      .filter((r) => Boolean(r.id && r.full_name && r.name))
+      .map((r) => ({
+        id: r.id!,
+        fullName: r.full_name!,
+        name: r.name!,
+        htmlUrl: r.html_url ?? `https://github.com/${r.full_name!}`,
+        description: r.description ?? '',
+        isPrivate: Boolean(r.private),
+        createdAt: r.created_at ?? new Date().toISOString()
+      }));
+  }
+
+  async fetchRepoIssues(repoFullName: string, token?: string): Promise<RepoIssueRecord[]> {
+    const endpoint = `${GITHUB_API_BASE}/repos/${repoFullName}/issues?state=all&sort=updated&direction=desc&per_page=30`;
+    const res = await this.fetchWithAuthFallback(endpoint, token);
+    if (!res.ok) {
+      throw new Error(
+        `GitHub issues API returned ${res.status} for ${repoFullName} (rate remaining: ${this.rateLimit.remaining}/${this.rateLimit.limit})`
+      );
+    }
+
+    const data = (await res.json()) as Array<{
+      number?: number;
+      title?: string;
+      state?: string;
+      body?: string | null;
+      html_url?: string;
+      updated_at?: string;
+      pull_request?: unknown;
+      labels?: Array<{ name?: string }>;
+      user?: { login?: string; avatar_url?: string; html_url?: string };
+    }>;
+
+    return data
+      .filter((item) => Boolean(item.number) && !item.pull_request)
+      .map((item) => ({
+        number: item.number!,
+        title: item.title ?? '',
+        state: item.state ?? 'open',
+        body: item.body ?? '',
+        labels: (item.labels ?? [])
+          .map((l) => l.name)
+          .filter((n): n is string => Boolean(n)),
+        htmlUrl: item.html_url ?? `https://github.com/${repoFullName}/issues/${item.number!}`,
+        updatedAt: item.updated_at ?? new Date().toISOString(),
+        userLogin: item.user?.login ?? 'unknown',
+        userAvatarUrl: item.user?.avatar_url ?? null,
+        userUrl: item.user?.html_url ?? null
+      }));
   }
 
   async fetchRepoWorkflowRuns(
