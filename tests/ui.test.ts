@@ -186,7 +186,8 @@ describe('interactive Discord UI builders', () => {
       db: {
         getMeta: async (key: string) =>
           key === 'last_poll_status' ? 'OK' : key === 'last_poll_cycle_at' ? '2026-12-10T23:45:00Z' : null,
-        listTrackedAccounts: async () => []
+        listTrackedAccounts: async () => [],
+        getGuildConfig: async () => ({ deployBranch: 'beta-test' })
       },
       env: { DEPLOY_BRANCH: 'release' }
     } as unknown as CommandContext;
@@ -198,11 +199,14 @@ describe('interactive Discord UI builders', () => {
     const initialBody = (await initial.json()) as {
       type: number;
       data: {
-        embeds: Array<{ title: string }>;
+        embeds: Array<{ title: string; fields: Array<{ name: string; value: string }> }>;
         components: Array<{ components: Array<{ custom_id: string; label: string }> }>;
       };
     };
     expect(initialBody.type).toBe(4);
+    expect(
+      initialBody.data.embeds[0]?.fields.find((f) => f.name === 'Server Branch')?.value
+    ).toBe('`beta-test` (running `release`)');
     expect(initialBody.data.components[0]?.components[0]?.custom_id).toBe(STATUS_REFRESH_BUTTON_ID);
     expect(initialBody.data.components[0]?.components[0]?.label).toBe('Refresh');
 

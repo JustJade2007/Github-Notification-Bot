@@ -171,6 +171,15 @@ async function buildStatusPayload(
   }
 
   const accounts = await ctx.db.listTrackedAccounts(interaction.guild_id ?? undefined);
+  const guildConfig = interaction.guild_id
+    ? await ctx.db.getGuildConfig(interaction.guild_id)
+    : null;
+  const serverBranch = guildConfig?.deployBranch ?? 'release';
+  const runningBranch = ctx.env.DEPLOY_BRANCH ?? 'release';
+  const branchText =
+    serverBranch === runningBranch
+      ? `\`${serverBranch}\``
+      : `\`${serverBranch}\` (running \`${runningBranch}\`)`;
 
   return {
     embeds: [
@@ -178,8 +187,8 @@ async function buildStatusPayload(
         color: 0x2ea44f,
         title: 'GitHub Notification Bot — Status',
         fields: [
-          { name: 'Version', value: 'v0.2.26', inline: true },
-          { name: 'Branch', value: `\`${ctx.env.DEPLOY_BRANCH ?? 'release'}\``, inline: true },
+          { name: 'Version', value: 'v0.2.27', inline: true },
+          { name: 'Server Branch', value: branchText, inline: true },
           { name: 'Runtime', value: 'Cloudflare Workers + D1', inline: true },
           { name: 'Tracked Accounts', value: `${accounts.length}`, inline: true },
           {

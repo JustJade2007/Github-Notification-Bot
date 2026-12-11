@@ -2,6 +2,11 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.2.27] - 2026-12-11
+
+### Changed
+- Updated `/status` to display the server's configured `Server Branch` from `guild_configs.deploy_branch` (alongside the running Worker branch if different).
+
 ## [0.2.26] - 2026-12-11
 
 ### Fixed
