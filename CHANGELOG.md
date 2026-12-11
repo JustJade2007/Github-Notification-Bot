@@ -2,6 +2,13 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.2.29] - 2026-12-11
+
+### Fixed
+- Prevented old/stale GitHub Events API and workflow run notifications by enforcing a 1-hour max-age cutoff (`EVENT_UPDATE_MAX_AGE_MS`) and silently marking older events as seen.
+- Added cross-source deduplication so delayed `PushEvent`s are skipped when their `headSha` was already recorded by direct commit polling.
+- Filtered incoming GitHub Events API items against `account.lastEventId` (with monotonic `maxEventId` tracking) so previously processed or older event IDs are ignored.
+
 ## [0.2.28] - 2026-12-11
 
 ### Added

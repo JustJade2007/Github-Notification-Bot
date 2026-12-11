@@ -23,7 +23,27 @@ import { parseGitHubEvent, parseWorkflowRun } from './events.js';
 import type { CommitSummary, ContributorInfo, GitHubUpdate } from './types.js';
 
 const DIRECT_COMMIT_MAX_AGE_MS = 15 * 60 * 1000;
+const EVENT_UPDATE_MAX_AGE_MS = 60 * 60 * 1000;
 const MAX_EMBEDS_PER_MESSAGE = 10;
+
+function isOlderOrEqualEventId(eventId: string, lastEventId: string | null): boolean {
+  if (!lastEventId) return false;
+  try {
+    return BigInt(eventId) <= BigInt(lastEventId);
+  } catch {
+    return false;
+  }
+}
+
+function maxEventId(a: string | null | undefined, b: string | null | undefined): string | null {
+  if (!a) return b ?? null;
+  if (!b) return a;
+  try {
+    return BigInt(a) >= BigInt(b) ? a : b;
+  } catch {
+    return a;
+  }
+}
 
 interface RepoSnapshotEntry {
   id: number;
@@ -286,6 +306,12 @@ export class GitHubPoller {
       if (!eventsResult.notModified) {
         const chronological = [...eventsResult.events].reverse();
         for (const rawEvent of chronological) {
+          if (
+            account.baselineInitialized &&
+            isOlderOrEqualEventId(rawEvent.id, account.lastEventId)
+          ) {
+            continue;
+          }
           const parsed = parseGitHubEvent(rawEvent, account.githubLogin);
           if (parsed) updates.push(parsed);
         }
@@ -655,7 +681,7 @@ export class GitHubPoller {
         }
       }
 
-      const newestEventId = eventsResult.events[0]?.id ?? account.lastEventId;
+      const newestEventId = maxEventId(eventsResult.events[0]?.id, account.lastEventId);
 
       if (!account.baselineInitialized) {
         for (const update of updates) {
@@ -697,6 +723,20 @@ export class GitHubPoller {
           continue;
         }
         await this.db.markItemSeen(account.guildId, account.id, update.itemKey);
+
+        if (update.itemKey.startsWith('event:') || update.itemKey.startsWith('workflow:')) {
+          const updateAgeMs = nowMs - Date.parse(update.timestamp);
+          if (!Number.isNaN(updateAgeMs) && updateAgeMs > EVENT_UPDATE_MAX_AGE_MS) {
+            continue;
+          }
+        }
+
+        if (update.eventType === 'commits' && update.headSha) {
+          const headKey = `commit:${update.repoFullName.toLowerCase()}:${update.headSha}`;
+          if (await this.db.isItemSeen(account.guildId, account.id, headKey)) {
+            continue;
+          }
+        }
 
         if (hasDefaultBranchRule && update.branch && !update.defaultBranch) {
           update.defaultBranch = await getDefaultBranch(update.repoFullName);
