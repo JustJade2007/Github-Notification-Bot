@@ -2,6 +2,16 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.2.15] - 2026-12-10
+
+### Added
+- Added `/changelog` slash command (available to everyone) that fetches and formats `CHANGELOG.md` from the repository, with an optional `version` filter and a direct link button to the full file on GitHub.
+
+## [0.2.14] - 2026-12-10
+
+### Added
+- Added `/feedback` slash command (available to everyone) with direct link buttons to the repository's GitHub Issues page (`/issues` and `/issues/new/choose`).
+
 ## [0.2.14] - 2026-12-10
 
 ### Added
@@ -13,6 +23,18 @@ All notable changes to this project will be documented in this file.
 - Contributor attribution and GitHub profile pictures (PFPs) at the bottom of **Pull Request** and **Commit** notification embeds:
   - Hydrates all commit authors on Pull Requests (`fetchPullRequestContributors`) and Push comparisons (`fetchPushCommits`), and merges contributors across batched commit updates.
   - Displays a `Contributors (N)` field with clickable GitHub profile links, sets the footer icon to the lead contributor's GitHub PFP, and appends compact contributor PFP cards when multiple contributors are present.
+
+## [0.2.13] - 2026-12-10
+
+### Added
+- Contributor attribution and GitHub profile pictures (PFPs) at the bottom of **Pull Request** and **Commit** notification embeds:
+  - Hydrates all commit authors on Pull Requests (`fetchPullRequestContributors`) and Push comparisons (`fetchPushCommits`), and merges contributors across batched commit updates.
+  - Displays a `Contributors (N)` field with clickable GitHub profile links, sets the footer icon to the lead contributor's GitHub PFP, and appends compact contributor PFP cards when multiple contributors are present.
+
+## [0.2.12] - 2026-12-10
+
+### Added
+- Admin `/rule test` command to simulate any GitHub event (`commits`, `releases`, `prs`, `issues`, `repos`, `branches_tags`, `stars_forks`, `workflows`) on a hypothetical repository/branch, explain exact mismatch reasons if filtered out, preview the rendered embed ephemerally, or optionally send it to the rule's channel (`send: true`).
 
 ## [0.2.12] - 2026-12-10
 

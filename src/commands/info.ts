@@ -3,6 +3,7 @@ import { editInteractionResponse } from '../discord/api.js';
 import { PRESET_COLORS } from '../discord/embeds.js';
 import { InteractionResponseType, MessageFlags } from '../discord/types.js';
 import { getDefaultPollInterval, getEncryptionKey } from '../env.js';
+import { fetchRepoChangelog, parseChangelog } from '../utils/changelog.js';
 import { decryptSecret } from '../utils/crypto.js';
 import { logger } from '../utils/logger.js';
 import {
@@ -161,7 +162,7 @@ export const statusCommand: CommandHandler = {
       color: 0x2ea44f,
       title: 'GitHub Notification Bot — Status',
       fields: [
-        { name: 'Version', value: 'v0.2.14', inline: true },
+        { name: 'Version', value: 'v0.2.15', inline: true },
         { name: 'Runtime', value: 'Cloudflare Workers + D1', inline: true },
         { name: 'Tracked Accounts', value: `${accounts.length}`, inline: true },
         {
@@ -257,7 +258,7 @@ export const helpCommand: CommandHandler = {
           {
             name: 'Everyone',
             value:
-              'Can run `/settings`, `/rule list`, `/account list`, `/history notifications`, `/history changes`, `/status`, `/feedback`, and `/help`.'
+              'Can run `/settings`, `/rule list`, `/account list`, `/history notifications`, `/history changes`, `/status`, `/changelog`, `/feedback`, and `/help`.'
           },
           {
             name: 'Bot Admins (Administrator, Manage Server, or Bot Admin Role)',
@@ -381,6 +382,7 @@ export const helpCommand: CommandHandler = {
             '`/rule list` — View all active & disabled rules',
             '`/history notifications | changes` — View past GitHub updates or admin edits',
             '`/status` — Check bot version, last poll cycle & GitHub API rate limit',
+            '`/changelog` — View recent bot updates from `CHANGELOG.md`',
             '`/feedback` — Open the GitHub Issues page to report bugs or request features'
           ].join('\n')
         }
@@ -434,5 +436,89 @@ export const feedbackCommand: CommandHandler = {
         ]
       }
     });
+  }
+};
+
+export const changelogCommand: CommandHandler = {
+  name: 'changelog',
+  async execute(interaction, ctx) {
+    const { options } = getSubcommandAndOptions(interaction);
+    const requestedVersion = getStringOption(options, 'version')?.trim().replace(/^v/i, '') || null;
+
+    ctx.executionCtx.waitUntil(
+      (async () => {
+        try {
+          const { markdown, blobUrl } = await fetchRepoChangelog();
+          const entries = parseChangelog(markdown);
+
+          if (entries.length === 0) {
+            await editInteractionResponse(ctx.env.DISCORD_CLIENT_ID, interaction.token, {
+              content: 'No changelog entries found.'
+            });
+            return;
+          }
+
+          let selected = entries.slice(0, 3);
+          if (requestedVersion) {
+            const match = entries.find(
+              (e) => e.version.toLowerCase() === requestedVersion.toLowerCase()
+            );
+            if (!match) {
+              const available = entries
+                .slice(0, 10)
+                .map((e) => `\`${e.version}\``)
+                .join(', ');
+              await editInteractionResponse(ctx.env.DISCORD_CLIENT_ID, interaction.token, {
+                content: `Version \`${requestedVersion}\` was not found in \`CHANGELOG.md\`.\nRecent versions: ${available}`
+              });
+              return;
+            }
+            selected = [match];
+          }
+
+          const description = selected
+            .map((e) => {
+              const header = e.date ? `**v${e.version}** *(${e.date})*` : `**v${e.version}**`;
+              return `${header}\n${e.body}`;
+            })
+            .join('\n\n')
+            .slice(0, 3900);
+
+          await editInteractionResponse(ctx.env.DISCORD_CLIENT_ID, interaction.token, {
+            embeds: [
+              {
+                color: 0x00d4ff,
+                title: requestedVersion
+                  ? `Changelog — v${selected[0]!.version}`
+                  : 'GitHub Notification Bot — Recent Changelog',
+                description,
+                footer: { text: `Showing ${selected.length} of ${entries.length} release(s)` }
+              }
+            ],
+            components: [
+              {
+                type: 1,
+                components: [
+                  {
+                    type: 2,
+                    style: 5,
+                    label: 'View Full CHANGELOG.md',
+                    url: blobUrl
+                  }
+                ]
+              }
+            ]
+          });
+        } catch (error) {
+          const msg = error instanceof Error ? error.message : 'Unexpected error.';
+          logger.error('Changelog command failed:', error);
+          await editInteractionResponse(ctx.env.DISCORD_CLIENT_ID, interaction.token, {
+            content: `Error: ${msg}`
+          });
+        }
+      })()
+    );
+
+    return deferredEphemeral();
   }
 };

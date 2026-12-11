@@ -78,7 +78,7 @@ export async function updateBotAvatar(botToken: string, dataUri: string): Promis
 export async function editInteractionResponse(
   clientId: string,
   interactionToken: string,
-  payload: { content?: string; embeds?: APIEmbed[] }
+  payload: { content?: string; embeds?: APIEmbed[]; components?: unknown[] }
 ): Promise<void> {
   const res = await fetch(
     `${DISCORD_API_BASE}/webhooks/${clientId}/${interactionToken}/messages/@original`,

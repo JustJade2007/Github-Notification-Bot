@@ -501,5 +501,16 @@ export const COMMAND_DEFINITIONS: APICommandDefinition[] = [
   {
     name: 'feedback',
     description: 'Submit a bug report, feature request, or feedback on GitHub'
+  },
+  {
+    name: 'changelog',
+    description: 'View recent bot updates from CHANGELOG.md',
+    options: [
+      {
+        type: Opt.STRING,
+        name: 'version',
+        description: 'Specific version to view (e.g. 0.2.15), or omit for latest'
+      }
+    ]
   }
 ];
