@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { resolveDefaultRepoMode } from '../src/commands/rule.js';
 import type { NotificationRule } from '../src/db/types.js';
 import type { GitHubUpdate } from '../src/github/types.js';
 import { matchesBranch, matchRules } from '../src/rules/matcher.js';
@@ -90,5 +91,11 @@ describe('rule matcher', () => {
   it('skips disabled rules', () => {
     const update = makeUpdate();
     expect(matchRules(update, [makeRule({ enabled: false })])).toHaveLength(0);
+  });
+
+  it('defaults repo_mode to include when repos are provided and all when empty', () => {
+    expect(resolveDefaultRepoMode(null, ['Test-Repo'])).toBe('include');
+    expect(resolveDefaultRepoMode(null, [])).toBe('all');
+    expect(resolveDefaultRepoMode('exclude', ['Test-Repo'])).toBe('exclude');
   });
 });

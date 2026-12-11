@@ -41,6 +41,14 @@ function parseEventsInput(raw: string): EventType[] {
   return [...valid];
 }
 
+export function resolveDefaultRepoMode(
+  explicitMode: RepoMode | null,
+  repoList: string[]
+): RepoMode {
+  if (explicitMode) return explicitMode;
+  return repoList.length > 0 ? 'include' : 'all';
+}
+
 function parseCsvList(raw: string | null): string[] {
   if (!raw) return [];
   return raw
@@ -153,8 +161,9 @@ export const ruleCommand: CommandHandler = {
             const name = (getStringOption(options, 'name') ?? '').trim();
             const accountLogin = (getStringOption(options, 'account') ?? '').trim();
             const eventsRaw = getStringOption(options, 'events') ?? '';
-            const repoMode = (getStringOption(options, 'repo_mode') ?? 'all') as RepoMode;
             const repoList = parseCsvList(getStringOption(options, 'repos'));
+            const explicitRepoMode = getStringOption(options, 'repo_mode') as RepoMode | null;
+            const repoMode = resolveDefaultRepoMode(explicitRepoMode, repoList);
             const branchFilter = getStringOption(options, 'branch_filter')?.trim() || null;
             const includePrereleases = getBooleanOption(options, 'include_prereleases') ?? false;
             const roleId = getStringOption(options, 'role');
@@ -303,7 +312,17 @@ export const ruleCommand: CommandHandler = {
             const patch: Parameters<typeof ctx.db.updateRule>[1] = {};
             if (eventsRaw) patch.events = parseEventsInput(eventsRaw);
             if (repoMode) patch.repoMode = repoMode;
-            if (reposRaw !== null) patch.repoList = parseCsvList(reposRaw);
+            if (reposRaw !== null) {
+              const cleaned = reposRaw.trim().toLowerCase() === 'none' ? [] : parseCsvList(reposRaw);
+              patch.repoList = cleaned;
+              if (!repoMode) {
+                if (cleaned.length > 0 && existing.repoMode === 'all') {
+                  patch.repoMode = 'include';
+                } else if (cleaned.length === 0 && existing.repoMode !== 'all') {
+                  patch.repoMode = 'all';
+                }
+              }
+            }
             if (branchFilterRaw !== null) {
               patch.branchFilter =
                 branchFilterRaw.trim().toLowerCase() === 'none' ? null : branchFilterRaw.trim();

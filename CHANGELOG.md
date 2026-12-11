@@ -2,6 +2,11 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.2.5] - 2026-12-10
+
+### Changed
+- `/rule create` and `/rule edit` now automatically default `repo_mode` to `include` when `repos` is provided without an explicit mode, and `all` when both are empty.
+
 ## [0.2.4] - 2026-12-10
 
 ### Fixed

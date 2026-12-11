@@ -134,7 +134,7 @@ export const COMMAND_DEFINITIONS: APICommandDefinition[] = [
           {
             type: Opt.STRING,
             name: 'repo_mode',
-            description: 'Which repositories this rule applies to',
+            description: 'Repo filter (defaults to "include" if repos is set, otherwise "all")',
             choices: [
               { name: 'All repositories', value: 'all' },
               { name: 'Only listed repositories', value: 'include' },

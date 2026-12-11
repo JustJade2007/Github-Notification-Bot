@@ -9,7 +9,7 @@ import type {
 } from './types.js';
 
 const GITHUB_API_BASE = 'https://api.github.com';
-const USER_AGENT = 'Github-Notification-Bot/0.2.4';
+const USER_AGENT = 'Github-Notification-Bot/0.2.5';
 
 export interface EventsFetchResult {
   notModified: boolean;
