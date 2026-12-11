@@ -535,7 +535,7 @@ export const COMMAND_DEFINITIONS: APICommandDefinition[] = [
       {
         type: Opt.STRING,
         name: 'version',
-        description: 'Specific version to view (e.g. 0.2.22), or omit for latest'
+        description: 'Specific version to view (e.g. 0.2.23), or omit for latest'
       }
     ]
   }

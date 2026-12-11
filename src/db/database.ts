@@ -246,9 +246,18 @@ export class BotDatabase {
 
   async setGuildDeployBranch(guildId: string, branch: string): Promise<GuildConfig> {
     await this.ensureGuildConfig(guildId);
+    const now = nowIso();
     await this.db
       .prepare('UPDATE guild_configs SET deploy_branch = ?, updated_at = ? WHERE guild_id = ?')
-      .bind(branch, nowIso(), guildId)
+      .bind(branch, now, guildId)
+      .run();
+    await this.db
+      .prepare(
+        `UPDATE notification_rules
+         SET branch_mode = 'include', branch_filter = ?, updated_at = ?
+         WHERE guild_id = ? AND LOWER(name) = LOWER(?)`
+      )
+      .bind(branch, now, guildId, DEFAULT_BOT_RULE_NAME)
       .run();
     return (await this.getGuildConfig(guildId))!;
   }
@@ -304,15 +313,25 @@ export class BotDatabase {
   }
 
   async removeDeployedBranch(branch: string): Promise<void> {
+    const now = nowIso();
     await this.db
       .prepare('DELETE FROM deployed_branches WHERE LOWER(branch) = LOWER(?)')
       .bind(branch)
       .run();
     await this.db
       .prepare(
+        `UPDATE notification_rules
+         SET branch_mode = 'include', branch_filter = 'release', updated_at = ?
+         WHERE LOWER(name) = LOWER(?)
+           AND guild_id IN (SELECT guild_id FROM guild_configs WHERE LOWER(deploy_branch) = LOWER(?))`
+      )
+      .bind(now, DEFAULT_BOT_RULE_NAME, branch)
+      .run();
+    await this.db
+      .prepare(
         `UPDATE guild_configs SET deploy_branch = 'release', updated_at = ? WHERE LOWER(deploy_branch) = LOWER(?)`
       )
-      .bind(nowIso(), branch)
+      .bind(now, branch)
       .run();
   }
 

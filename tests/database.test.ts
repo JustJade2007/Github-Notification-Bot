@@ -213,10 +213,18 @@ describe('BotDatabase (D1)', () => {
 
     const updatedCfg = await db.setGuildDeployBranch('guild-branch-1', 'beta-test');
     expect(updatedCfg.deployBranch).toBe('beta-test');
+    const ruleOnBeta = await db.getRuleByName('guild-branch-1', 'Bot Release Updates');
+    expect(ruleOnBeta?.branchFilter).toBe('beta-test');
 
     await db.removeDeployedBranch('beta-test');
     expect(await db.listDeployedBranches()).toHaveLength(0);
     const revertedCfg = await db.getGuildConfig('guild-branch-1');
     expect(revertedCfg?.deployBranch).toBe('release');
+    const ruleAfterRevert = await db.getRuleByName('guild-branch-1', 'Bot Release Updates');
+    expect(ruleAfterRevert?.branchFilter).toBe('release');
+
+    await db.deleteRule('guild-branch-1', ruleAfterRevert!.id);
+    await db.setGuildDeployBranch('guild-branch-1', 'beta-test');
+    expect(await db.getRuleByName('guild-branch-1', 'Bot Release Updates')).toBeNull();
   });
 });

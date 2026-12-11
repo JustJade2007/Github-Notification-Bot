@@ -207,9 +207,9 @@ jobs:
               if (shouldDelete) {
                 console.log('Cleaning up merged/deleted branch:', b);
                 try { execSync('npx wrangler delete --name ' + w + ' --force', { stdio: 'inherit' }); } catch {}
-                const esc = b.replace(/'/g, \"''\");
+                const esc = b.replace(/'/g, "''");
                 const now = new Date().toISOString();
-                execSync('npx wrangler d1 execute github-notification-bot-db --remote --command \"DELETE FROM deployed_branches WHERE branch = \'' + esc + '\'; UPDATE guild_configs SET deploy_branch = \'release\', updated_at = \'' + now + '\' WHERE deploy_branch = \'' + esc + '\';\"', { stdio: 'inherit' });
+                execSync('npx wrangler d1 execute github-notification-bot-db --remote --command "DELETE FROM deployed_branches WHERE branch = \'' + esc + '\'; UPDATE notification_rules SET branch_mode = \'include\', branch_filter = \'release\', updated_at = \'' + now + '\' WHERE LOWER(name) = LOWER(\'Bot Release Updates\') AND guild_id IN (SELECT guild_id FROM guild_configs WHERE deploy_branch = \'' + esc + '\'); UPDATE guild_configs SET deploy_branch = \'release\', updated_at = \'' + now + '\' WHERE deploy_branch = \'' + esc + '\';"', { stdio: 'inherit' });
               }
             }
           " "$ROWS"
@@ -264,5 +264,5 @@ jobs:
             "
             BRANCH_ESC=$(printf '%s' "$BRANCH" | sed "s/'/''/g")
             NOW_ISO=$(date -u +"%Y-%m-%dT%H:%M:%SZ")
-            npx wrangler d1 execute "$DB_NAME" --remote --command "DELETE FROM deployed_branches WHERE LOWER(branch) = LOWER('${BRANCH_ESC}'); UPDATE guild_configs SET deploy_branch = 'release', updated_at = '${NOW_ISO}' WHERE LOWER(deploy_branch) = LOWER('${BRANCH_ESC}');"
+            npx wrangler d1 execute "$DB_NAME" --remote --command "DELETE FROM deployed_branches WHERE LOWER(branch) = LOWER('${BRANCH_ESC}'); UPDATE notification_rules SET branch_mode = 'include', branch_filter = 'release', updated_at = '${NOW_ISO}' WHERE LOWER(name) = LOWER('Bot Release Updates') AND guild_id IN (SELECT guild_id FROM guild_configs WHERE LOWER(deploy_branch) = LOWER('${BRANCH_ESC}')); UPDATE guild_configs SET deploy_branch = 'release', updated_at = '${NOW_ISO}' WHERE LOWER(deploy_branch) = LOWER('${BRANCH_ESC}');"
           fi
