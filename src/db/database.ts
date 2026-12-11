@@ -50,6 +50,8 @@ interface NotificationRuleRow {
   branch_filter: string | null;
   include_prereleases: number;
   role_ids: string;
+  ping_cooldown_minutes: number;
+  last_ping_at: string | null;
   message_template: string | null;
   embed_color: string | null;
   show_previews: number;
@@ -358,6 +360,8 @@ export class BotDatabase {
       branchFilter: row.branch_filter,
       includePrereleases: row.include_prereleases === 1,
       roleIds: safeJsonArray<string>(row.role_ids),
+      pingCooldownMinutes: row.ping_cooldown_minutes ?? 30,
+      lastPingAt: row.last_ping_at ?? null,
       messageTemplate: row.message_template,
       embedColor: row.embed_color,
       showPreviews: row.show_previews !== 0,
@@ -383,6 +387,7 @@ export class BotDatabase {
     branchFilter?: string | null;
     includePrereleases?: boolean;
     roleIds?: string[];
+    pingCooldownMinutes?: number;
     messageTemplate?: string | null;
     embedColor?: string | null;
     showPreviews?: boolean;
@@ -397,10 +402,10 @@ export class BotDatabase {
       .prepare(
         `INSERT INTO notification_rules (
           guild_id, account_id, name, repo_mode, repo_list, events,
-          branch_mode, branch_filter, include_prereleases, role_ids, message_template,
-          embed_color, show_previews, image_url, webhook_name, channel_id, webhook_id, webhook_token_enc,
-          enabled, created_at, updated_at
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?)`
+          branch_mode, branch_filter, include_prereleases, role_ids, ping_cooldown_minutes,
+          message_template, embed_color, show_previews, image_url, webhook_name,
+          channel_id, webhook_id, webhook_token_enc, enabled, created_at, updated_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?)`
       )
       .bind(
         input.guildId,
@@ -413,6 +418,7 @@ export class BotDatabase {
         input.branchFilter ?? null,
         input.includePrereleases ? 1 : 0,
         JSON.stringify(input.roleIds ?? []),
+        input.pingCooldownMinutes ?? 30,
         input.messageTemplate ?? null,
         input.embedColor ?? null,
         input.showPreviews === false ? 0 : 1,
@@ -494,6 +500,7 @@ export class BotDatabase {
       branchFilter: string | null;
       includePrereleases: boolean;
       roleIds: string[];
+      pingCooldownMinutes: number;
       messageTemplate: string | null;
       embedColor: string | null;
       showPreviews: boolean;
@@ -539,6 +546,10 @@ export class BotDatabase {
     if (patch.roleIds !== undefined) {
       sets.push('role_ids = ?');
       values.push(JSON.stringify(patch.roleIds));
+    }
+    if (patch.pingCooldownMinutes !== undefined) {
+      sets.push('ping_cooldown_minutes = ?');
+      values.push(patch.pingCooldownMinutes);
     }
     if (patch.messageTemplate !== undefined) {
       sets.push('message_template = ?');
@@ -594,6 +605,13 @@ export class BotDatabase {
       .bind(guildId, ruleId)
       .run();
     return (res.meta.changes ?? 0) > 0;
+  }
+
+  async recordRulePing(ruleId: number, pingedAt = nowIso()): Promise<void> {
+    await this.db
+      .prepare('UPDATE notification_rules SET last_ping_at = ? WHERE id = ?')
+      .bind(pingedAt, ruleId)
+      .run();
   }
 
   // --- Deduplication ---

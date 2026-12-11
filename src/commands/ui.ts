@@ -75,6 +75,7 @@ export interface RuleBuilderDraft {
   branchFilter: string | null;
   includePrereleases: boolean;
   roleIds: string[];
+  pingCooldownMinutes: number;
   channelId: string | null;
   embedColor: string | null;
   showPreviews: boolean;
@@ -172,6 +173,7 @@ export function ruleToDraft(rule: NotificationRule): RuleBuilderDraft {
     branchFilter: rule.branchFilter,
     includePrereleases: rule.includePrereleases,
     roleIds: [...rule.roleIds],
+    pingCooldownMinutes: rule.pingCooldownMinutes,
     channelId: rule.channelId,
     embedColor: rule.embedColor,
     showPreviews: rule.showPreviews,
@@ -379,7 +381,7 @@ export function buildRuleBuilderMessage(
       { name: 'Channel', value: channelText, inline: true },
       {
         name: 'Options',
-        value: `Pre-releases: **${session.includePrereleases ? 'ON' : 'OFF'}** • Previews: **${session.showPreviews ? 'ON' : 'OFF'}** • Color: \`${session.embedColor ?? 'Event Default'}\``,
+        value: `Pre-releases: **${session.includePrereleases ? 'ON' : 'OFF'}** • Previews: **${session.showPreviews ? 'ON' : 'OFF'}** • Ping Cooldown: **${session.pingCooldownMinutes > 0 ? `${session.pingCooldownMinutes}m` : 'Off'}** • Color: \`${session.embedColor ?? 'Event Default'}\``,
         inline: true
       }
     ],
@@ -813,6 +815,7 @@ export async function handleUiComponent(
           branchFilter: null,
           includePrereleases: false,
           roleIds: [],
+          pingCooldownMinutes: 30,
           channelId: null,
           embedColor: null,
           showPreviews: true,
@@ -1028,6 +1031,21 @@ export async function handleUiComponent(
               placeholder: 'https://example.com/banner.png',
               required: false,
               max_length: 300
+            }
+          ]
+        },
+        {
+          type: ComponentType.ACTION_ROW,
+          components: [
+            {
+              type: ComponentType.TEXT_INPUT,
+              custom_id: 'ping_cooldown',
+              label: 'Role Ping Cooldown in min (0-1440, def 30)',
+              style: 1,
+              value: String(session.pingCooldownMinutes),
+              placeholder: '30 (0 = no cooldown)',
+              required: false,
+              max_length: 4
             }
           ]
         }
@@ -1293,6 +1311,7 @@ export async function handleUiComponent(
                 branchFilter: session.branchFilter,
                 includePrereleases: session.includePrereleases,
                 roleIds: session.roleIds,
+                pingCooldownMinutes: session.pingCooldownMinutes,
                 messageTemplate: session.messageTemplate,
                 embedColor: session.embedColor,
                 showPreviews: session.showPreviews,
@@ -1340,6 +1359,7 @@ export async function handleUiComponent(
               branchFilter: session.branchFilter,
               includePrereleases: session.includePrereleases,
               roleIds: session.roleIds,
+              pingCooldownMinutes: session.pingCooldownMinutes,
               messageTemplate: session.messageTemplate,
               embedColor: session.embedColor,
               showPreviews: session.showPreviews,
@@ -1483,11 +1503,25 @@ export async function handleUiModal(
       const whName = (inputs.get('webhook_name') ?? '').trim();
       session.webhookName = whName || null;
       const imgUrl = (inputs.get('image_url') ?? '').trim();
+      const cooldownRaw = (inputs.get('ping_cooldown') ?? '').trim();
+      let cooldownValid = true;
+      if (cooldownRaw) {
+        const parsedCooldown = Number.parseInt(cooldownRaw, 10);
+        if (!/^\d+$/.test(cooldownRaw) || parsedCooldown < 0 || parsedCooldown > 1440) {
+          cooldownValid = false;
+          session.notice = 'Invalid Ping Cooldown: enter a whole number between 0 and 1440.';
+        } else {
+          session.pingCooldownMinutes = parsedCooldown;
+        }
+      }
+
       if (imgUrl && !imgUrl.startsWith('https://')) {
         session.notice = 'Invalid Banner Image URL: it must start with `https://`.';
       } else {
         session.imageUrl = imgUrl || null;
-        session.notice = undefined;
+        if (cooldownValid) {
+          session.notice = undefined;
+        }
       }
       await saveSession(ctx, session);
       return updateMessage(buildRuleBuilderMessage(session, accounts));

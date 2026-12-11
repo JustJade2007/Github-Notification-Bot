@@ -7,7 +7,8 @@ import {
   buildUpdateEmbeds,
   extractFirstImageUrl,
   renderMessageContent,
-  resolveColorHex
+  resolveColorHex,
+  shouldPingRoles
 } from '../src/discord/embeds.js';
 import { mergeRuleUpdates } from '../src/github/poller.js';
 import type { GitHubUpdate } from '../src/github/types.js';
@@ -24,6 +25,8 @@ const baseRule: NotificationRule = {
   branchFilter: null,
   includePrereleases: true,
   roleIds: ['999'],
+  pingCooldownMinutes: 30,
+  lastPingAt: null,
   messageTemplate: '{roles} New {event} on {repo} ({tag})',
   embedColor: '#00D4FF',
   showPreviews: true,
@@ -296,5 +299,52 @@ describe('embeds & templates', () => {
       contributors: undefined
     };
     expect(buildGitHubPreviewUrl(issueDeleted)).toBeNull();
+  });
+
+  it('enforces per-rule role-ping cooldowns and suppresses role mentions during cooldown', () => {
+    const now = Date.parse('2026-12-10T12:00:00Z');
+
+    expect(
+      shouldPingRoles({ roleIds: ['999'], pingCooldownMinutes: 30, lastPingAt: null }, now)
+    ).toBe(true);
+    expect(
+      shouldPingRoles(
+        { roleIds: ['999'], pingCooldownMinutes: 30, lastPingAt: '2026-12-10T11:45:00Z' },
+        now
+      )
+    ).toBe(false);
+    expect(
+      shouldPingRoles(
+        { roleIds: ['999'], pingCooldownMinutes: 30, lastPingAt: '2026-12-10T11:30:00Z' },
+        now
+      )
+    ).toBe(true);
+    expect(
+      shouldPingRoles(
+        { roleIds: ['999'], pingCooldownMinutes: 0, lastPingAt: '2026-12-10T11:59:00Z' },
+        now
+      )
+    ).toBe(true);
+
+    const update: GitHubUpdate = {
+      itemKey: 'event:888',
+      eventType: 'releases',
+      accountLogin: 'octo',
+      repoFullName: 'octo/bot',
+      repoShortName: 'bot',
+      repoUrl: 'https://github.com/octo/bot',
+      title: 'Release published',
+      description: '',
+      url: 'https://github.com/octo/bot/releases',
+      authorLogin: 'octo',
+      authorAvatarUrl: null,
+      authorUrl: null,
+      branch: null,
+      tag: 'v0.2.0',
+      isPrerelease: false,
+      timestamp: '2026-12-10T12:00:00Z'
+    };
+
+    expect(renderMessageContent(update, baseRule, true)).toBe('New Release on octo/bot (v0.2.0)');
   });
 });

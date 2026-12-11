@@ -124,6 +124,14 @@ describe('BotDatabase (D1)', () => {
     expect(rule.branchFilter).toBe('gh-pages');
     expect(rule.showPreviews).toBe(false);
     expect(rule.imageUrl).toBe('https://example.com/banner.png');
+    expect(rule.pingCooldownMinutes).toBe(30);
+    expect(rule.lastPingAt).toBeNull();
+
+    await db.updateRule(rule.id, { pingCooldownMinutes: 15 });
+    await db.recordRulePing(rule.id, '2026-12-10T12:00:00Z');
+    const updatedRule = await db.getRuleById(rule.id);
+    expect(updatedRule?.pingCooldownMinutes).toBe(15);
+    expect(updatedRule?.lastPingAt).toBe('2026-12-10T12:00:00Z');
 
     expect(await db.isItemSeen('guild-1', account.id, 'event:1')).toBe(false);
     await db.markItemSeen('guild-1', account.id, 'event:1');

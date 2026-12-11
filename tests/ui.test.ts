@@ -62,6 +62,7 @@ function makeSession(overrides: Partial<RuleBuilderSession> = {}): RuleBuilderSe
     branchFilter: null,
     includePrereleases: false,
     roleIds: [],
+    pingCooldownMinutes: 30,
     channelId: null,
     embedColor: null,
     showPreviews: true,

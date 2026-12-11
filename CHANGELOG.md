@@ -2,6 +2,12 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.2.19] - 2026-12-10
+
+### Added
+- Per-rule **Role-Ping Cooldown** (`ping_cooldown`, default **30 minutes**, customizable `0–1440` minutes via `/rule create`, `/rule edit`, and the interactive Rule Builder UI, with D1 migration `migrations/0004_ping_cooldown.sql`).
+- When multiple updates match the same rule within the cooldown window, notification embeds are still delivered without re-pinging the configured roles.
+
 ## [0.2.18] - 2026-12-10
 
 ### Added

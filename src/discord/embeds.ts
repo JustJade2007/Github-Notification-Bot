@@ -174,8 +174,23 @@ export function formatRoleMentions(roleIds: string[]): string {
   return roleIds.map((id) => `<@&${id}>`).join(' ');
 }
 
-export function renderMessageContent(update: GitHubUpdate, rule: NotificationRule): string {
-  const roles = formatRoleMentions(rule.roleIds);
+export function shouldPingRoles(
+  rule: Pick<NotificationRule, 'roleIds' | 'pingCooldownMinutes' | 'lastPingAt'>,
+  nowMs = Date.now()
+): boolean {
+  if (rule.roleIds.length === 0) return false;
+  if (rule.pingCooldownMinutes <= 0 || !rule.lastPingAt) return true;
+  const lastMs = Date.parse(rule.lastPingAt);
+  if (Number.isNaN(lastMs)) return true;
+  return nowMs - lastMs >= rule.pingCooldownMinutes * 60_000;
+}
+
+export function renderMessageContent(
+  update: GitHubUpdate,
+  rule: NotificationRule,
+  suppressRolePings = false
+): string {
+  const roles = suppressRolePings ? '' : formatRoleMentions(rule.roleIds);
   if (!rule.messageTemplate || rule.messageTemplate.trim().length === 0) {
     return roles;
   }
@@ -191,9 +206,9 @@ export function renderMessageContent(update: GitHubUpdate, rule: NotificationRul
     .replaceAll('{url}', update.url);
 
   if (roles && !rule.messageTemplate.includes('{roles}')) {
-    return `${roles} ${replaced}`.trim();
+    return `${roles} ${replaced}`.replace(/\s{2,}/g, ' ').trim();
   }
-  return replaced.trim();
+  return replaced.replace(/\s{2,}/g, ' ').trim();
 }
 
 export function resolveContributors(update: GitHubUpdate): ContributorInfo[] {

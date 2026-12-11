@@ -1,6 +1,6 @@
 # GitHub Notification Bot
 
-A 100% free, serverless Discord bot (`v0.2.18`) running on **Cloudflare Workers + Cloudflare D1 (SQLite)** with **Discord HTTP Interactions** and a **2-minute Cron Trigger**, deployed automatically via GitHub Actions.
+A 100% free, serverless Discord bot (`v0.2.19`) running on **Cloudflare Workers + Cloudflare D1 (SQLite)** with **Discord HTTP Interactions** and a **2-minute Cron Trigger**, deployed automatically via GitHub Actions.
 
 ## Features
 
@@ -10,7 +10,7 @@ A 100% free, serverless Discord bot (`v0.2.18`) running on **Cloudflare Workers 
   - Target all repositories (`all`), an allowlist (`include`), or an exclusion list (`exclude`) with wildcard support.
   - Filter by event type: `commits`, `releases`, `prs` (`pr_created`, `pr_comment`, `pr_merged`), `issues` (`issue_created`, `issue_deleted`, `issue_modified`, `issue_comment`), `repos` (`repo_created`, `repo_deleted`), `branches_tags`, `stars_forks`, `workflows`.
   - Branch glob filtering (`main,release/*`) and pre-release toggles.
-  - Custom role pings, message templates (`{repo}`, `{account}`, `{event}`, `{branch}`, `{author}`, `{tag}`, `{roles}`, `{url}`), embed colors, and per-rule channel overrides.
+  - Custom role pings with customizable per-rule ping cooldown (`ping_cooldown`, default 30 minutes), message templates (`{repo}`, `{account}`, `{event}`, `{branch}`, `{author}`, `{tag}`, `{roles}`, `{url}`), embed colors, and per-rule channel overrides.
 - **Auto-Managed Webhooks & Custom Bot Icon**: Automatically creates and manages Discord webhooks when a channel (or channel ID) is configured, and syncs [assets/bot-icon.png](assets/bot-icon.png) to the bot's avatar and webhooks.
 - **Role-Based Permissions & Audit Trail**:
   - Admins (`Administrator`, `Manage Server`, or a custom Bot Admin role) configure channels, accounts, rules, and tokens.

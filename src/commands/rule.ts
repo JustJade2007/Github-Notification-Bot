@@ -24,6 +24,7 @@ import {
   getActorIdentity,
   getBooleanOption,
   getFocusedOption,
+  getIntegerOption,
   getStringOption,
   getSubcommandAndOptions,
   type CommandHandler
@@ -184,10 +185,12 @@ export const ruleCommand: CommandHandler = {
                 : r.branchMode === 'all'
                   ? 'all branches'
                   : `${r.branchMode}: \`${r.branchFilter ?? 'none'}\``;
+            const cooldownText =
+              r.pingCooldownMinutes > 0 ? `${r.pingCooldownMinutes}m` : 'Off';
             return [
               `**${r.name}** [${status}] — Account: \`${r.accountLogin ?? r.accountId}\``,
               `Events: \`${r.events.join(', ')}\` • Repos: ${repoText}`,
-              `Channel: ${channelText} • Pings: ${rolesText} • Branches: ${branchText}`
+              `Channel: ${channelText} • Pings: ${rolesText} (Cooldown: ${cooldownText}) • Branches: ${branchText}`
             ].join('\n');
           })
           .join('\n\n')
@@ -239,6 +242,7 @@ export const ruleCommand: CommandHandler = {
             getStringOption(options, 'role'),
             getStringOption(options, 'extra_roles')
           ),
+          pingCooldownMinutes: getIntegerOption(options, 'ping_cooldown') ?? 30,
           channelId,
           embedColor: rawColor ? resolveColorHex(rawColor) : null,
           showPreviews: getBooleanOption(options, 'show_previews') ?? true,
@@ -285,6 +289,7 @@ export const ruleCommand: CommandHandler = {
             const roleId = getStringOption(options, 'role');
             const extraRoles = getStringOption(options, 'extra_roles');
             const roleIds = parseRoleIds(roleId, extraRoles);
+            const pingCooldownMinutes = getIntegerOption(options, 'ping_cooldown') ?? 30;
             const messageTemplate = getStringOption(options, 'message_template')?.trim() || null;
             const rawColor = getStringOption(options, 'color')?.trim() || null;
             let embedColor: string | null = null;
@@ -377,6 +382,7 @@ export const ruleCommand: CommandHandler = {
               branchFilter,
               includePrereleases,
               roleIds,
+              pingCooldownMinutes,
               messageTemplate,
               embedColor,
               showPreviews,
@@ -558,6 +564,7 @@ export const ruleCommand: CommandHandler = {
             const includePrereleases = getBooleanOption(options, 'include_prereleases');
             const roleId = getStringOption(options, 'role');
             const extraRolesRaw = getStringOption(options, 'extra_roles');
+            const pingCooldown = getIntegerOption(options, 'ping_cooldown');
             const templateRaw = getStringOption(options, 'message_template');
             const colorRaw = getStringOption(options, 'color');
             const showPreviews = getBooleanOption(options, 'show_previews');
@@ -596,6 +603,7 @@ export const ruleCommand: CommandHandler = {
             } else if (roleId || extraRolesRaw !== null) {
               patch.roleIds = parseRoleIds(roleId, extraRolesRaw);
             }
+            if (pingCooldown !== null) patch.pingCooldownMinutes = pingCooldown;
             if (templateRaw !== null) {
               patch.messageTemplate =
                 templateRaw.trim().toLowerCase() === 'none' ? null : templateRaw.trim();

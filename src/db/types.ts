@@ -97,6 +97,8 @@ export interface NotificationRule {
   branchFilter: string | null;
   includePrereleases: boolean;
   roleIds: string[];
+  pingCooldownMinutes: number;
+  lastPingAt: string | null;
   messageTemplate: string | null;
   embedColor: string | null;
   showPreviews: boolean;

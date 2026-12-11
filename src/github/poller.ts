@@ -7,7 +7,12 @@ import {
   type TrackedAccount
 } from '../db/types.js';
 import { ensureChannelWebhook, sendWebhookNotification } from '../discord/api.js';
-import { buildUpdateEmbeds, extractFirstImageUrl, renderMessageContent } from '../discord/embeds.js';
+import {
+  buildUpdateEmbeds,
+  extractFirstImageUrl,
+  renderMessageContent,
+  shouldPingRoles
+} from '../discord/embeds.js';
 import { getDefaultPollInterval, getEncryptionKey, type WorkerEnv } from '../env.js';
 import { matchRules } from '../rules/matcher.js';
 import { decryptSecret } from '../utils/crypto.js';
@@ -879,7 +884,8 @@ export class GitHubPoller {
 
       const webhookToken = await decryptSecret(webhookTokenEnc, encryptionKey);
       const embeds = updates.flatMap((u) => buildUpdateEmbeds(u, rule));
-      const content = renderMessageContent(updates[0]!, rule);
+      const pingRoles = shouldPingRoles(rule);
+      const content = renderMessageContent(updates[0]!, rule, !pingRoles);
 
       let messagesSent = 0;
       for (let i = 0; i < embeds.length; i += MAX_EMBEDS_PER_MESSAGE) {
@@ -888,9 +894,13 @@ export class GitHubPoller {
           content: i === 0 ? content || undefined : undefined,
           embeds: chunk,
           username: rule.webhookName ?? undefined,
-          roleIds: i === 0 ? rule.roleIds : []
+          roleIds: i === 0 && pingRoles ? rule.roleIds : []
         });
         messagesSent += 1;
+      }
+
+      if (messagesSent > 0 && pingRoles) {
+        await this.db.recordRulePing(rule.id);
       }
 
       for (const update of updates) {

@@ -174,6 +174,13 @@ export const COMMAND_DEFINITIONS: APICommandDefinition[] = [
             description: 'Additional role IDs or @mentions'
           },
           {
+            type: Opt.INTEGER,
+            name: 'ping_cooldown',
+            description: 'Minutes between role pings (default 30, 0 = no cooldown)',
+            min_value: 0,
+            max_value: 1440
+          },
+          {
             type: Opt.STRING,
             name: 'message_template',
             description:
@@ -274,6 +281,13 @@ export const COMMAND_DEFINITIONS: APICommandDefinition[] = [
             type: Opt.STRING,
             name: 'extra_roles',
             description: 'Additional role IDs (use "none" to clear all)'
+          },
+          {
+            type: Opt.INTEGER,
+            name: 'ping_cooldown',
+            description: 'Minutes between role pings (default 30, 0 = no cooldown)',
+            min_value: 0,
+            max_value: 1440
           },
           {
             type: Opt.STRING,
@@ -508,7 +522,7 @@ export const COMMAND_DEFINITIONS: APICommandDefinition[] = [
       {
         type: Opt.STRING,
         name: 'version',
-        description: 'Specific version to view (e.g. 0.2.18), or omit for latest'
+        description: 'Specific version to view (e.g. 0.2.19), or omit for latest'
       }
     ]
   }
