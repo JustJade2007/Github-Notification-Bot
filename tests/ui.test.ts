@@ -1,5 +1,10 @@
 import { describe, expect, it } from 'vitest';
-import { creditCommand } from '../src/commands/info.js';
+import {
+  STATUS_REFRESH_BUTTON_ID,
+  creditCommand,
+  handleStatusRefresh,
+  statusCommand
+} from '../src/commands/info.js';
 import type { CommandContext } from '../src/commands/types.js';
 import {
   buildRuleBuilderMessage,
@@ -174,5 +179,46 @@ describe('interactive Discord UI builders', () => {
       'https://github.com/JustJade2007/Github-Notification-Bot',
       'https://creativecommons.org/licenses/by-nc/4.0/'
     ]);
+  });
+
+  it('renders /status with a Refresh button and handles refresh in place', async () => {
+    const mockCtx = {
+      db: {
+        getMeta: async (key: string) =>
+          key === 'last_poll_status' ? 'OK' : key === 'last_poll_cycle_at' ? '2026-12-10T23:45:00Z' : null,
+        listTrackedAccounts: async () => []
+      },
+      env: { DEPLOY_BRANCH: 'release' }
+    } as unknown as CommandContext;
+
+    const initial = await statusCommand.execute(
+      { id: '1', application_id: '2', type: 2, token: 'tok', guild_id: '100' },
+      mockCtx
+    );
+    const initialBody = (await initial.json()) as {
+      type: number;
+      data: {
+        embeds: Array<{ title: string }>;
+        components: Array<{ components: Array<{ custom_id: string; label: string }> }>;
+      };
+    };
+    expect(initialBody.type).toBe(4);
+    expect(initialBody.data.components[0]?.components[0]?.custom_id).toBe(STATUS_REFRESH_BUTTON_ID);
+    expect(initialBody.data.components[0]?.components[0]?.label).toBe('Refresh');
+
+    const refreshed = await handleStatusRefresh(
+      { id: '2', application_id: '2', type: 3, token: 'tok', guild_id: '100' },
+      mockCtx
+    );
+    const refreshedBody = (await refreshed.json()) as {
+      type: number;
+      data: {
+        embeds: Array<{ title: string }>;
+        components: Array<{ components: Array<{ custom_id: string }> }>;
+      };
+    };
+    expect(refreshedBody.type).toBe(7);
+    expect(refreshedBody.data.embeds[0]?.title).toBe('GitHub Notification Bot — Status');
+    expect(refreshedBody.data.components[0]?.components[0]?.custom_id).toBe(STATUS_REFRESH_BUTTON_ID);
   });
 });

@@ -1,4 +1,5 @@
 import { GITHUB_TOKEN_MODAL_ID, configCommand } from './commands/config.js';
+import { STATUS_REFRESH_BUTTON_ID, handleStatusRefresh } from './commands/info.js';
 import { COMMAND_MAP } from './commands/registry.js';
 import {
   autocompleteResult,
@@ -31,7 +32,7 @@ export default {
     if (request.method === 'GET' && (url.pathname === '/' || url.pathname === '/health')) {
       return jsonResponse({
         status: 'ok',
-        version: '0.2.23',
+        version: '0.2.24',
         branch: env.DEPLOY_BRANCH ?? 'release',
         runtime: 'cloudflare-workers',
         publicKeyConfigured: Boolean(env.DISCORD_PUBLIC_KEY?.trim()),
@@ -131,6 +132,9 @@ export default {
       }
 
       if (interaction.type === InteractionType.MESSAGE_COMPONENT) {
+        if (interaction.data?.custom_id === STATUS_REFRESH_BUTTON_ID) {
+          return await handleStatusRefresh(interaction, ctx);
+        }
         if (interaction.data?.custom_id?.startsWith('ui:')) {
           return await handleUiComponent(interaction, ctx);
         }

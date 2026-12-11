@@ -2,6 +2,11 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.2.24] - 2026-12-10
+
+### Added
+- Added an interactive **Refresh** button to the `/status` embed so users can update the poll cycle, status, and GitHub rate limit in place without re-running `/status`.
+
 ## [0.2.23] - 2026-12-10
 
 ### Changed

@@ -1,7 +1,14 @@
 import type { EventType } from '../db/types.js';
 import { editInteractionResponse } from '../discord/api.js';
 import { PRESET_COLORS } from '../discord/embeds.js';
-import { InteractionResponseType, MessageFlags } from '../discord/types.js';
+import {
+  ButtonStyle,
+  ComponentType,
+  InteractionResponseType,
+  MessageFlags,
+  type APIEmbed,
+  type APIInteraction
+} from '../discord/types.js';
 import { getDefaultPollInterval, getEncryptionKey } from '../env.js';
 import { fetchRepoChangelog, parseChangelog } from '../utils/changelog.js';
 import { decryptSecret } from '../utils/crypto.js';
@@ -9,11 +16,14 @@ import { logger } from '../utils/logger.js';
 import {
   deferredEphemeral,
   ephemeralEmbed,
+  ephemeralMessage,
   ephemeralText,
   getIntegerOption,
   getStringOption,
   getSubcommandAndOptions,
   jsonResponse,
+  updateMessage,
+  type CommandContext,
   type CommandHandler
 } from './types.js';
 
@@ -141,41 +151,75 @@ export const historyCommand: CommandHandler = {
   }
 };
 
+export const STATUS_REFRESH_BUTTON_ID = 'ui:status:refresh';
+
+async function buildStatusPayload(
+  interaction: APIInteraction,
+  ctx: CommandContext
+): Promise<{ embeds: APIEmbed[]; components: unknown[] }> {
+  const lastCycle = await ctx.db.getMeta('last_poll_cycle_at');
+  const lastStatus = await ctx.db.getMeta('last_poll_status');
+  const rateRaw = await ctx.db.getMeta('github_rate_limit');
+  let rateText = 'Not yet polled';
+  if (rateRaw) {
+    try {
+      const parsed = JSON.parse(rateRaw) as { remaining: number; limit: number };
+      rateText = `${parsed.remaining} / ${parsed.limit}`;
+    } catch {
+      rateText = 'Unknown';
+    }
+  }
+
+  const accounts = await ctx.db.listTrackedAccounts(interaction.guild_id ?? undefined);
+
+  return {
+    embeds: [
+      {
+        color: 0x2ea44f,
+        title: 'GitHub Notification Bot — Status',
+        fields: [
+          { name: 'Version', value: 'v0.2.24', inline: true },
+          { name: 'Branch', value: `\`${ctx.env.DEPLOY_BRANCH ?? 'release'}\``, inline: true },
+          { name: 'Runtime', value: 'Cloudflare Workers + D1', inline: true },
+          { name: 'Tracked Accounts', value: `${accounts.length}`, inline: true },
+          {
+            name: 'Last Poll Cycle',
+            value: lastCycle ? `<t:${Math.floor(Date.parse(lastCycle) / 1000)}:R>` : 'Pending',
+            inline: true
+          },
+          { name: 'Poll Status', value: lastStatus ?? 'Pending', inline: true },
+          { name: 'GitHub Rate Limit', value: rateText, inline: true }
+        ],
+        timestamp: new Date().toISOString()
+      }
+    ],
+    components: [
+      {
+        type: ComponentType.ACTION_ROW,
+        components: [
+          {
+            type: ComponentType.BUTTON,
+            style: ButtonStyle.PRIMARY,
+            custom_id: STATUS_REFRESH_BUTTON_ID,
+            label: 'Refresh'
+          }
+        ]
+      }
+    ]
+  };
+}
+
+export async function handleStatusRefresh(
+  interaction: APIInteraction,
+  ctx: CommandContext
+): Promise<Response> {
+  return updateMessage(await buildStatusPayload(interaction, ctx));
+}
+
 export const statusCommand: CommandHandler = {
   name: 'status',
   async execute(interaction, ctx) {
-    const lastCycle = await ctx.db.getMeta('last_poll_cycle_at');
-    const lastStatus = await ctx.db.getMeta('last_poll_status');
-    const rateRaw = await ctx.db.getMeta('github_rate_limit');
-    let rateText = 'Not yet polled';
-    if (rateRaw) {
-      try {
-        const parsed = JSON.parse(rateRaw) as { remaining: number; limit: number };
-        rateText = `${parsed.remaining} / ${parsed.limit}`;
-      } catch {
-        rateText = 'Unknown';
-      }
-    }
-
-    const accounts = await ctx.db.listTrackedAccounts(interaction.guild_id ?? undefined);
-
-    return ephemeralEmbed({
-      color: 0x2ea44f,
-      title: 'GitHub Notification Bot — Status',
-      fields: [
-        { name: 'Version', value: 'v0.2.23', inline: true },
-        { name: 'Branch', value: `\`${ctx.env.DEPLOY_BRANCH ?? 'release'}\``, inline: true },
-        { name: 'Runtime', value: 'Cloudflare Workers + D1', inline: true },
-        { name: 'Tracked Accounts', value: `${accounts.length}`, inline: true },
-        {
-          name: 'Last Poll Cycle',
-          value: lastCycle ? `<t:${Math.floor(Date.parse(lastCycle) / 1000)}:R>` : 'Pending',
-          inline: true
-        },
-        { name: 'Poll Status', value: lastStatus ?? 'Pending', inline: true },
-        { name: 'GitHub Rate Limit', value: rateText, inline: true }
-      ]
-    });
+    return ephemeralMessage(await buildStatusPayload(interaction, ctx));
   }
 };
 
