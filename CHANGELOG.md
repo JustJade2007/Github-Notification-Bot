@@ -2,6 +2,11 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.2.28] - 2026-12-11
+
+### Added
+- Added a 1280×640px social preview banner (`assets/social-preview.png`) representing the Discord bot and embedded it in `README.md`.
+
 ## [0.2.27] - 2026-12-11
 
 ### Changed
