@@ -4,6 +4,7 @@ import {
   type AccountType,
   type AuditLogEntry,
   type BranchMode,
+  type DeployedBranch,
   type EventType,
   type GuildConfig,
   type NotificationHistoryEntry,
@@ -21,7 +22,16 @@ interface GuildConfigRow {
   admin_role_id: string | null;
   github_token_enc: string | null;
   poll_interval_seconds: number;
+  deploy_branch?: string;
   created_at: string;
+  updated_at: string;
+}
+
+interface DeployedBranchRow {
+  branch: string;
+  worker_name: string;
+  worker_url: string;
+  commit_sha: string | null;
   updated_at: string;
 }
 
@@ -144,6 +154,7 @@ export class BotDatabase {
       adminRoleId: row.admin_role_id,
       githubTokenEnc: row.github_token_enc,
       pollIntervalSeconds: row.poll_interval_seconds,
+      deployBranch: row.deploy_branch ?? 'release',
       createdAt: row.created_at,
       updatedAt: row.updated_at
     };
@@ -231,6 +242,78 @@ export class BotDatabase {
       .bind(seconds, nowIso(), guildId)
       .run();
     return (await this.getGuildConfig(guildId))!;
+  }
+
+  async setGuildDeployBranch(guildId: string, branch: string): Promise<GuildConfig> {
+    await this.ensureGuildConfig(guildId);
+    await this.db
+      .prepare('UPDATE guild_configs SET deploy_branch = ?, updated_at = ? WHERE guild_id = ?')
+      .bind(branch, nowIso(), guildId)
+      .run();
+    return (await this.getGuildConfig(guildId))!;
+  }
+
+  // --- Deployed Branches ---
+
+  async listDeployedBranches(): Promise<DeployedBranch[]> {
+    const res = await this.db
+      .prepare('SELECT * FROM deployed_branches ORDER BY updated_at DESC, branch ASC')
+      .all<DeployedBranchRow>();
+    return res.results.map((r) => ({
+      branch: r.branch,
+      workerName: r.worker_name,
+      workerUrl: r.worker_url,
+      commitSha: r.commit_sha,
+      updatedAt: r.updated_at
+    }));
+  }
+
+  async getDeployedBranch(branch: string): Promise<DeployedBranch | null> {
+    const row = await this.db
+      .prepare('SELECT * FROM deployed_branches WHERE LOWER(branch) = LOWER(?)')
+      .bind(branch)
+      .first<DeployedBranchRow>();
+    if (!row) return null;
+    return {
+      branch: row.branch,
+      workerName: row.worker_name,
+      workerUrl: row.worker_url,
+      commitSha: row.commit_sha,
+      updatedAt: row.updated_at
+    };
+  }
+
+  async upsertDeployedBranch(entry: {
+    branch: string;
+    workerName: string;
+    workerUrl: string;
+    commitSha?: string | null;
+  }): Promise<void> {
+    await this.db
+      .prepare(
+        `INSERT INTO deployed_branches (branch, worker_name, worker_url, commit_sha, updated_at)
+         VALUES (?, ?, ?, ?, ?)
+         ON CONFLICT(branch) DO UPDATE SET
+           worker_name = excluded.worker_name,
+           worker_url = excluded.worker_url,
+           commit_sha = excluded.commit_sha,
+           updated_at = excluded.updated_at`
+      )
+      .bind(entry.branch, entry.workerName, entry.workerUrl, entry.commitSha ?? null, nowIso())
+      .run();
+  }
+
+  async removeDeployedBranch(branch: string): Promise<void> {
+    await this.db
+      .prepare('DELETE FROM deployed_branches WHERE LOWER(branch) = LOWER(?)')
+      .bind(branch)
+      .run();
+    await this.db
+      .prepare(
+        `UPDATE guild_configs SET deploy_branch = 'release', updated_at = ? WHERE LOWER(deploy_branch) = LOWER(?)`
+      )
+      .bind(nowIso(), branch)
+      .run();
   }
 
   // --- Tracked Accounts ---

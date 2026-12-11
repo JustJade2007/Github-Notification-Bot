@@ -2,6 +2,15 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.2.22] - 2026-12-10
+
+### Added
+- **Per-Server Branch Selection & Dynamic Branch Worker Routing**:
+  - Added `/config branch` (Administrator only) with live autocomplete so each Discord server can independently switch between `release` and any currently deployed beta branch.
+  - Added D1 migration `migrations/0005_guild_branch.sql` (`guild_configs.deploy_branch` and `deployed_branches` table).
+  - Updated `src/worker.ts` to route guild interactions to each server's selected branch Worker (while keeping `/config branch` handled safely on `release`) and automatically fall back to `release` if a branch is removed.
+  - Updated `.github/workflows/ci-deploy.yml` to deploy non-`release` branches as dedicated branch Workers (`github-notification-bot-b-<branch>`), register them in D1, and automatically delete the branch Worker and revert servers to `release` when a branch is merged, closed, or deleted.
+
 ## [0.2.21] - 2026-12-10
 
 ### Changed

@@ -3,9 +3,11 @@ import { InteractionResponseType } from '../discord/types.js';
 import { getDefaultPollInterval, getEncryptionKey } from '../env.js';
 import { encryptSecret } from '../utils/crypto.js';
 import {
+  autocompleteResult,
   ephemeralText,
   getActorIdentity,
   getBooleanOption,
+  getFocusedOption,
   getIntegerOption,
   getStringOption,
   getSubcommandAndOptions,
@@ -18,6 +20,30 @@ const GITHUB_TOKEN_INPUT_ID = 'github_pat_input';
 
 export const configCommand: CommandHandler = {
   name: 'config',
+  async autocomplete(interaction, ctx) {
+    const { subcommand, options } = getSubcommandAndOptions(interaction);
+    const focused = getFocusedOption(options);
+    if (subcommand !== 'branch' || !focused || focused.name !== 'branch') {
+      return autocompleteResult([]);
+    }
+
+    const query = focused.value.toLowerCase();
+    const deployed = await ctx.db.listDeployedBranches();
+    const choices: Array<{ name: string; value: string }> = [
+      { name: 'release (default stable)', value: 'release' },
+      ...deployed
+        .filter((b) => b.branch.toLowerCase() !== 'release')
+        .map((b) => ({
+          name: `${b.branch} (beta preview)`,
+          value: b.branch
+        }))
+    ];
+
+    return autocompleteResult(
+      choices.filter((c) => c.name.toLowerCase().includes(query)).slice(0, 25)
+    );
+  },
+
   async execute(interaction, ctx) {
     if (!interaction.guild_id) {
       return ephemeralText('This command can only be used inside a Discord server.');
@@ -110,6 +136,50 @@ export const configCommand: CommandHandler = {
           ]
         }
       });
+    }
+
+    if (subcommand === 'branch') {
+      const requested = getStringOption(options, 'branch')?.trim();
+      const deployed = await ctx.db.listDeployedBranches();
+      const available = ['release', ...deployed.map((b) => b.branch).filter((b) => b !== 'release')];
+
+      if (!requested) {
+        return ephemeralText(
+          `Current server bot branch: \`${guildConfig.deployBranch}\`\nAvailable branches: ${available.map((b) => `\`${b}\``).join(', ')}`
+        );
+      }
+
+      if (requested.toLowerCase() === 'release') {
+        await ctx.db.setGuildDeployBranch(guildId, 'release');
+        await ctx.db.recordAuditLog({
+          guildId,
+          userId: actor.userId,
+          userTag: actor.userTag,
+          action: 'DEPLOY_BRANCH_UPDATED',
+          details: 'Switched server bot branch to release'
+        });
+        return ephemeralText('Server bot branch set to **`release`** (default stable).');
+      }
+
+      const target = await ctx.db.getDeployedBranch(requested);
+      if (!target) {
+        return ephemeralText(
+          `Branch \`${requested}\` is not currently deployed.\nAvailable branches: ${available.map((b) => `\`${b}\``).join(', ')}`
+        );
+      }
+
+      await ctx.db.setGuildDeployBranch(guildId, target.branch);
+      await ctx.db.recordAuditLog({
+        guildId,
+        userId: actor.userId,
+        userTag: actor.userTag,
+        action: 'DEPLOY_BRANCH_UPDATED',
+        details: `Switched server bot branch to ${target.branch}`
+      });
+
+      return ephemeralText(
+        `Server bot branch set to **\`${target.branch}\`**. It will automatically revert to \`release\` when that branch is merged or deleted.`
+      );
     }
 
     return ephemeralText('Unknown config subcommand.');

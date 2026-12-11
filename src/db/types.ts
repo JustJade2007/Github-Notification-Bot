@@ -68,6 +68,7 @@ export interface GuildConfig {
   adminRoleId: string | null;
   githubTokenEnc: string | null;
   pollIntervalSeconds: number;
+  deployBranch: string;
   createdAt: string;
   updatedAt: string;
 }
@@ -133,6 +134,14 @@ export interface AuditLogEntry {
   action: string;
   details: string;
   createdAt: string;
+}
+
+export interface DeployedBranch {
+  branch: string;
+  workerName: string;
+  workerUrl: string;
+  commitSha: string | null;
+  updatedAt: string;
 }
 
 export interface PaginatedResult<T> {

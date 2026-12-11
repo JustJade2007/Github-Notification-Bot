@@ -1,6 +1,6 @@
 {
   "name": "github-notification-bot",
-  "version": "0.2.21",
+  "version": "0.2.22",
   "license": "CC-BY-NC-4.0",
   "description": "Cloudflare Workers Discord bot for customizable GitHub repository notifications via webhooks and D1.",
   "type": "module",

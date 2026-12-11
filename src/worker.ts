@@ -31,7 +31,8 @@ export default {
     if (request.method === 'GET' && (url.pathname === '/' || url.pathname === '/health')) {
       return jsonResponse({
         status: 'ok',
-        version: '0.2.21',
+        version: '0.2.22',
+        branch: env.DEPLOY_BRANCH ?? 'release',
         runtime: 'cloudflare-workers',
         publicKeyConfigured: Boolean(env.DISCORD_PUBLIC_KEY?.trim()),
         tokenConfigured: Boolean(env.DISCORD_TOKEN?.trim()),
@@ -66,6 +67,56 @@ export default {
     }
 
     const db = new BotDatabase(env.DB);
+
+    const isConfigBranchInteraction =
+      interaction.data?.name === 'config' &&
+      interaction.data?.options?.[0]?.name === 'branch';
+
+    if (
+      !request.headers.get('X-Routed-Branch') &&
+      interaction.guild_id &&
+      !isConfigBranchInteraction
+    ) {
+      const guildCfg = await db.getGuildConfig(interaction.guild_id);
+      if (guildCfg && guildCfg.deployBranch && guildCfg.deployBranch !== 'release') {
+        const target = await db.getDeployedBranch(guildCfg.deployBranch);
+        if (!target) {
+          await db.setGuildDeployBranch(interaction.guild_id, 'release');
+        } else {
+          try {
+            const forwardHeaders: Record<string, string> = {
+              'Content-Type': 'application/json',
+              'X-Routed-Branch': target.branch
+            };
+            const sig = request.headers.get('X-Signature-Ed25519');
+            const ts = request.headers.get('X-Signature-Timestamp');
+            if (sig) forwardHeaders['X-Signature-Ed25519'] = sig;
+            if (ts) forwardHeaders['X-Signature-Timestamp'] = ts;
+
+            const upstream = await fetch(`${target.workerUrl}/interactions`, {
+              method: 'POST',
+              headers: forwardHeaders,
+              body: rawBody
+            });
+            if (upstream.ok) {
+              return new Response(upstream.body, {
+                status: upstream.status,
+                headers: { 'Content-Type': 'application/json' }
+              });
+            }
+            logger.warn(
+              `Branch Worker "${target.branch}" returned ${upstream.status}; falling back to release.`
+            );
+          } catch (err) {
+            logger.warn(
+              `Failed routing interaction to branch "${target.branch}"; falling back to release:`,
+              err
+            );
+          }
+        }
+      }
+    }
+
     const github = new GitHubClient();
     const ctx: CommandContext = { db, github, env, executionCtx };
 

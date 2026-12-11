@@ -430,6 +430,19 @@ export const COMMAND_DEFINITIONS: APICommandDefinition[] = [
             description: 'Set true to remove the stored GitHub PAT'
           }
         ]
+      },
+      {
+        type: Opt.SUB_COMMAND,
+        name: 'branch',
+        description: 'Choose which deployed bot branch this server runs (Administrator only)',
+        options: [
+          {
+            type: Opt.STRING,
+            name: 'branch',
+            description: 'Branch to run (default: release; omit to view available branches)',
+            autocomplete: true
+          }
+        ]
       }
     ]
   },
@@ -522,7 +535,7 @@ export const COMMAND_DEFINITIONS: APICommandDefinition[] = [
       {
         type: Opt.STRING,
         name: 'version',
-        description: 'Specific version to view (e.g. 0.2.21), or omit for latest'
+        description: 'Specific version to view (e.g. 0.2.22), or omit for latest'
       }
     ]
   }

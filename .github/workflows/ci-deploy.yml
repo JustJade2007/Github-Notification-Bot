@@ -14,21 +14,13 @@ on:
       - synchronize
       - reopened
       - closed
+  delete:
   workflow_dispatch:
-    inputs:
-      allow_beta_deploy:
-        description: 'Allow deploying from a non-release branch (sets it as active beta branch until merged into release)'
-        type: boolean
-        default: false
-      reset_to_release:
-        description: 'Reset the active deploy branch back to release'
-        type: boolean
-        default: false
 
 jobs:
   ci:
     name: Typecheck, Lint, Test & Build
-    if: github.event_name != 'pull_request' || github.event.action != 'closed'
+    if: github.event_name != 'delete' && (github.event_name != 'pull_request' || github.event.action != 'closed')
     runs-on: ubuntu-latest
     steps:
       - name: Checkout repository
@@ -55,45 +47,10 @@ jobs:
       - name: Build Worker bundle (dry-run)
         run: npm run build
 
-  reset-beta-branch:
-    name: Reset Active Deploy Branch to release
-    if: |
-      (github.event_name == 'pull_request' && github.event.action == 'closed' && github.event.pull_request.merged == true && github.base_ref == 'release' && vars.ACTIVE_DEPLOY_BRANCH != '' && vars.ACTIVE_DEPLOY_BRANCH != 'release' && github.head_ref == vars.ACTIVE_DEPLOY_BRANCH) ||
-      (github.event_name == 'workflow_dispatch' && inputs.reset_to_release == true)
-    runs-on: ubuntu-latest
-    env:
-      GH_PAT: ${{ secrets.GH_PAT }}
-    steps:
-      - name: Reset ACTIVE_DEPLOY_BRANCH variable to release
-        run: |
-          if [ -z "$GH_PAT" ]; then
-            echo "GH_PAT secret is not set; skipping automatic ACTIVE_DEPLOY_BRANCH reset." >> "$GITHUB_STEP_SUMMARY"
-            exit 0
-          fi
-          API_BASE="https://api.github.com/repos/${GITHUB_REPOSITORY}/actions/variables"
-          PAYLOAD='{"name":"ACTIVE_DEPLOY_BRANCH","value":"release"}'
-          STATUS=$(curl -sS -o /tmp/var_resp.txt -w "%{http_code}" -X PATCH \
-            -H "Authorization: Bearer $GH_PAT" \
-            -H "Accept: application/vnd.github+json" \
-            "$API_BASE/ACTIVE_DEPLOY_BRANCH" -d "$PAYLOAD")
-          if [ "$STATUS" = "404" ]; then
-            STATUS=$(curl -sS -o /tmp/var_resp.txt -w "%{http_code}" -X POST \
-              -H "Authorization: Bearer $GH_PAT" \
-              -H "Accept: application/vnd.github+json" \
-              "$API_BASE" -d "$PAYLOAD")
-          fi
-          if [ "$STATUS" -ge 200 ] && [ "$STATUS" -lt 300 ]; then
-            echo "Reset ACTIVE_DEPLOY_BRANCH to \`release\`." >> "$GITHUB_STEP_SUMMARY"
-          else
-            echo "Could not update ACTIVE_DEPLOY_BRANCH (HTTP $STATUS); ensure GH_PAT has Variables: Read and write permission." >> "$GITHUB_STEP_SUMMARY"
-          fi
-
   deploy:
     name: Deploy to Cloudflare Workers
     needs: ci
-    if: |
-      (github.event_name == 'push' && (github.ref_name == 'release' || (vars.ACTIVE_DEPLOY_BRANCH != '' && github.ref_name == vars.ACTIVE_DEPLOY_BRANCH))) ||
-      (github.event_name == 'workflow_dispatch' && !inputs.reset_to_release && (github.ref_name == 'release' || inputs.allow_beta_deploy == true))
+    if: github.event_name == 'push' || github.event_name == 'workflow_dispatch'
     environment:
       name: ${{ github.ref_name == 'release' && 'production' || 'beta' }}
     runs-on: ubuntu-latest
@@ -106,47 +63,11 @@ jobs:
       DISCORD_PUBLIC_KEY: ${{ secrets.DISCORD_PUBLIC_KEY }}
       ENCRYPTION_KEY: ${{ secrets.ENCRYPTION_KEY }}
       GH_PAT: ${{ secrets.GH_PAT }}
-      ACTIVE_DEPLOY_BRANCH: ${{ vars.ACTIVE_DEPLOY_BRANCH }}
-      ALLOW_BETA_DEPLOY: ${{ inputs.allow_beta_deploy }}
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
         with:
           fetch-depth: 0
-
-      - name: Sync active deploy branch state
-        run: |
-          if [ -z "$GH_PAT" ]; then
-            exit 0
-          fi
-          API_BASE="https://api.github.com/repos/${GITHUB_REPOSITORY}/actions/variables"
-          set_active_branch() {
-            TARGET="$1"
-            PAYLOAD="{\"name\":\"ACTIVE_DEPLOY_BRANCH\",\"value\":\"$TARGET\"}"
-            STATUS=$(curl -sS -o /tmp/var_resp.txt -w "%{http_code}" -X PATCH \
-              -H "Authorization: Bearer $GH_PAT" \
-              -H "Accept: application/vnd.github+json" \
-              "$API_BASE/ACTIVE_DEPLOY_BRANCH" -d "$PAYLOAD")
-            if [ "$STATUS" = "404" ]; then
-              STATUS=$(curl -sS -o /tmp/var_resp.txt -w "%{http_code}" -X POST \
-                -H "Authorization: Bearer $GH_PAT" \
-                -H "Accept: application/vnd.github+json" \
-                "$API_BASE" -d "$PAYLOAD")
-            fi
-            if [ "$STATUS" -ge 200 ] && [ "$STATUS" -lt 300 ]; then
-              echo "ACTIVE_DEPLOY_BRANCH updated to \`$TARGET\`." >> "$GITHUB_STEP_SUMMARY"
-            else
-              echo "Could not update ACTIVE_DEPLOY_BRANCH (HTTP $STATUS); ensure GH_PAT has Variables: Read and write permission." >> "$GITHUB_STEP_SUMMARY"
-            fi
-          }
-
-          if [ "${{ github.event_name }}" = "workflow_dispatch" ] && [ "$ALLOW_BETA_DEPLOY" = "true" ] && [ "${{ github.ref_name }}" != "release" ]; then
-            set_active_branch "${{ github.ref_name }}"
-          elif [ "${{ github.event_name }}" = "push" ] && [ "${{ github.ref_name }}" = "release" ] && [ -n "$ACTIVE_DEPLOY_BRANCH" ] && [ "$ACTIVE_DEPLOY_BRANCH" != "release" ]; then
-            if ! git show-ref --verify --quiet "refs/remotes/origin/$ACTIVE_DEPLOY_BRANCH" || git merge-base --is-ancestor "origin/$ACTIVE_DEPLOY_BRANCH" HEAD; then
-              set_active_branch "release"
-            fi
-          fi
 
       - name: Setup Node.js 22
         uses: actions/setup-node@v4
@@ -156,6 +77,21 @@ jobs:
 
       - name: Install dependencies
         run: npm ci
+
+      - name: Compute Worker target for branch
+        id: target
+        run: |
+          BRANCH="${{ github.ref_name }}"
+          if [ "$BRANCH" = "release" ]; then
+            echo "is_release=true" >> "$GITHUB_OUTPUT"
+            echo "worker_name=github-notification-bot" >> "$GITHUB_OUTPUT"
+          else
+            SLUG=$(printf '%s' "$BRANCH" | tr '[:upper:]' '[:lower:]' | sed -E 's/[^a-z0-9-]+/-/g; s/^-+//; s/-+$//' | cut -c1-30)
+            [ -z "$SLUG" ] && SLUG="branch"
+            echo "is_release=false" >> "$GITHUB_OUTPUT"
+            echo "worker_name=github-notification-bot-b-${SLUG}" >> "$GITHUB_OUTPUT"
+          fi
+          echo "branch=$BRANCH" >> "$GITHUB_OUTPUT"
 
       - name: Ensure D1 database exists and patch wrangler.toml
         if: env.CLOUDFLARE_API_TOKEN != '' && env.CLOUDFLARE_ACCOUNT_ID != ''
@@ -176,15 +112,24 @@ jobs:
             ")
           fi
           echo "Using D1 database_id: $DB_ID"
+          WORKER_NAME="${{ steps.target.outputs.worker_name }}"
+          IS_RELEASE="${{ steps.target.outputs.is_release }}"
+          BRANCH_NAME="${{ steps.target.outputs.branch }}"
           node -e "
             const fs = require('fs');
             let toml = fs.readFileSync('wrangler.toml', 'utf8');
             toml = toml.replace('00000000-0000-0000-0000-000000000000', '$DB_ID');
-            if (process.env.CLOUDFLARE_CUSTOM_DOMAIN) {
-              toml = toml.replace(
-                'compatibility_date = \"2025-01-01\"',
-                'compatibility_date = \"2025-01-01\"\nroutes = [{ pattern = \"' + process.env.CLOUDFLARE_CUSTOM_DOMAIN.trim() + '\", custom_domain = true }]'
-              );
+            toml = toml.replace('name = \"github-notification-bot\"', 'name = \"$WORKER_NAME\"');
+            toml = toml.replace('LOG_LEVEL = \"info\"', 'LOG_LEVEL = \"info\"\nDEPLOY_BRANCH = \"$BRANCH_NAME\"');
+            if ('$IS_RELEASE' === 'true') {
+              if (process.env.CLOUDFLARE_CUSTOM_DOMAIN) {
+                toml = toml.replace(
+                  'compatibility_date = \"2025-01-01\"',
+                  'compatibility_date = \"2025-01-01\"\nroutes = [{ pattern = \"' + process.env.CLOUDFLARE_CUSTOM_DOMAIN.trim() + '\", custom_domain = true }]'
+                );
+              }
+            } else {
+              toml = toml.replace(/\[triggers\]\s*\ncrons\s*=\s*\[[^\]]*\]\s*\n?/m, '');
             }
             fs.writeFileSync('wrangler.toml', toml);
           "
@@ -194,30 +139,130 @@ jobs:
         run: npx wrangler d1 migrations apply github-notification-bot-db --remote
 
       - name: Deploy Worker
+        id: deploy_worker
         if: env.CLOUDFLARE_API_TOKEN != '' && env.CLOUDFLARE_ACCOUNT_ID != ''
-        run: npx wrangler deploy
+        run: |
+          npx wrangler deploy | tee /tmp/wrangler-deploy.log
+          WORKER_URL=$(grep -Eo 'https://[a-zA-Z0-9._-]+\.workers\.dev' /tmp/wrangler-deploy.log | head -n 1 || true)
+          echo "worker_url=$WORKER_URL" >> "$GITHUB_OUTPUT"
 
       - name: Sync Worker runtime secrets
         if: env.CLOUDFLARE_API_TOKEN != '' && env.CLOUDFLARE_ACCOUNT_ID != ''
         run: |
+          WORKER_NAME="${{ steps.target.outputs.worker_name }}"
           if [ -n "$DISCORD_TOKEN" ]; then
-            printf '%s' "$DISCORD_TOKEN" | npx wrangler secret put DISCORD_TOKEN
+            printf '%s' "$DISCORD_TOKEN" | npx wrangler secret put DISCORD_TOKEN --name "$WORKER_NAME"
           fi
           if [ -n "$DISCORD_CLIENT_ID" ]; then
-            printf '%s' "$DISCORD_CLIENT_ID" | npx wrangler secret put DISCORD_CLIENT_ID
+            printf '%s' "$DISCORD_CLIENT_ID" | npx wrangler secret put DISCORD_CLIENT_ID --name "$WORKER_NAME"
           fi
           if [ -n "$DISCORD_PUBLIC_KEY" ]; then
-            printf '%s' "$DISCORD_PUBLIC_KEY" | npx wrangler secret put DISCORD_PUBLIC_KEY
+            printf '%s' "$DISCORD_PUBLIC_KEY" | npx wrangler secret put DISCORD_PUBLIC_KEY --name "$WORKER_NAME"
           fi
           if [ -n "$ENCRYPTION_KEY" ]; then
-            printf '%s' "$ENCRYPTION_KEY" | npx wrangler secret put ENCRYPTION_KEY
+            printf '%s' "$ENCRYPTION_KEY" | npx wrangler secret put ENCRYPTION_KEY --name "$WORKER_NAME"
           fi
           if [ -n "$GH_PAT" ]; then
-            printf '%s' "$GH_PAT" | npx wrangler secret put GITHUB_TOKEN
+            printf '%s' "$GH_PAT" | npx wrangler secret put GITHUB_TOKEN --name "$WORKER_NAME"
           else
-            npx wrangler secret delete GITHUB_TOKEN --force || true
+            npx wrangler secret delete GITHUB_TOKEN --name "$WORKER_NAME" --force || true
           fi
 
+      - name: Register deployed branch in D1
+        if: steps.target.outputs.is_release != 'true' && env.CLOUDFLARE_API_TOKEN != '' && env.CLOUDFLARE_ACCOUNT_ID != ''
+        run: |
+          BRANCH_ESC=$(printf '%s' "${{ steps.target.outputs.branch }}" | sed "s/'/''/g")
+          WORKER_NAME="${{ steps.target.outputs.worker_name }}"
+          WORKER_URL="${{ steps.deploy_worker.outputs.worker_url }}"
+          COMMIT_SHA="${{ github.sha }}"
+          NOW_ISO=$(date -u +"%Y-%m-%dT%H:%M:%SZ")
+          if [ -z "$WORKER_URL" ]; then
+            echo "No workers.dev URL detected; skipping D1 branch registration."
+            exit 0
+          fi
+          npx wrangler d1 execute github-notification-bot-db --remote --command "INSERT INTO deployed_branches (branch, worker_name, worker_url, commit_sha, updated_at) VALUES ('${BRANCH_ESC}', '${WORKER_NAME}', '${WORKER_URL}', '${COMMIT_SHA}', '${NOW_ISO}') ON CONFLICT(branch) DO UPDATE SET worker_name=excluded.worker_name, worker_url=excluded.worker_url, commit_sha=excluded.commit_sha, updated_at=excluded.updated_at;"
+
+      - name: Clean up merged or deleted branches from D1 on release push
+        if: steps.target.outputs.is_release == 'true' && env.CLOUDFLARE_API_TOKEN != '' && env.CLOUDFLARE_ACCOUNT_ID != ''
+        run: |
+          ROWS=$(npx wrangler d1 execute github-notification-bot-db --remote --json --command "SELECT branch, worker_name FROM deployed_branches;" || echo "[]")
+          node -e "
+            const { execSync } = require('child_process');
+            const parsed = JSON.parse(process.argv[1] || '[]');
+            const results = parsed?.[0]?.results ?? [];
+            for (const row of results) {
+              const b = row.branch;
+              const w = row.worker_name;
+              if (!b || b === 'release') continue;
+              let shouldDelete = false;
+              try {
+                execSync('git show-ref --verify --quiet \"refs/remotes/origin/' + b.replace(/\"/g, '') + '\"');
+                try {
+                  execSync('git merge-base --is-ancestor \"origin/' + b.replace(/\"/g, '') + '\" HEAD');
+                  shouldDelete = true;
+                } catch {}
+              } catch {
+                shouldDelete = true;
+              }
+              if (shouldDelete) {
+                console.log('Cleaning up merged/deleted branch:', b);
+                try { execSync('npx wrangler delete --name ' + w + ' --force', { stdio: 'inherit' }); } catch {}
+                const esc = b.replace(/'/g, \"''\");
+                const now = new Date().toISOString();
+                execSync('npx wrangler d1 execute github-notification-bot-db --remote --command \"DELETE FROM deployed_branches WHERE branch = \'' + esc + '\'; UPDATE guild_configs SET deploy_branch = \'release\', updated_at = \'' + now + '\' WHERE deploy_branch = \'' + esc + '\';\"', { stdio: 'inherit' });
+              }
+            }
+          " "$ROWS"
+
       - name: Register Discord Slash Commands & Sync Bot Avatar
-        if: env.DISCORD_TOKEN != '' && env.DISCORD_CLIENT_ID != ''
+        if: steps.target.outputs.is_release == 'true' && env.DISCORD_TOKEN != '' && env.DISCORD_CLIENT_ID != ''
         run: npm run register-commands
+
+  cleanup-branch:
+    name: Clean Up Closed/Deleted Branch Worker
+    if: |
+      (github.event_name == 'pull_request' && github.event.action == 'closed' && github.event.pull_request.head.ref != 'release') ||
+      (github.event_name == 'delete' && github.event.ref_type == 'branch' && github.event.ref != 'release')
+    runs-on: ubuntu-latest
+    env:
+      CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+      CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: 'npm'
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Delete branch Worker and revert servers to release
+        if: env.CLOUDFLARE_API_TOKEN != '' && env.CLOUDFLARE_ACCOUNT_ID != ''
+        run: |
+          BRANCH="${{ github.event_name == 'pull_request' && github.event.pull_request.head.ref || github.event.ref }}"
+          SLUG=$(printf '%s' "$BRANCH" | tr '[:upper:]' '[:lower:]' | sed -E 's/[^a-z0-9-]+/-/g; s/^-+//; s/-+$//' | cut -c1-30)
+          [ -z "$SLUG" ] && SLUG="branch"
+          WORKER_NAME="github-notification-bot-b-${SLUG}"
+          npx wrangler delete --name "$WORKER_NAME" --force || true
+
+          DB_NAME="github-notification-bot-db"
+          DB_ID=$(npx wrangler d1 list --json | node -e "
+            const list = JSON.parse(require('fs').readFileSync(0, 'utf8'));
+            const found = list.find((d) => d.name === '$DB_NAME');
+            if (found) process.stdout.write(found.uuid);
+          ")
+          if [ -n "$DB_ID" ]; then
+            node -e "
+              const fs = require('fs');
+              let toml = fs.readFileSync('wrangler.toml', 'utf8');
+              toml = toml.replace('00000000-0000-0000-0000-000000000000', '$DB_ID');
+              fs.writeFileSync('wrangler.toml', toml);
+            "
+            BRANCH_ESC=$(printf '%s' "$BRANCH" | sed "s/'/''/g")
+            NOW_ISO=$(date -u +"%Y-%m-%dT%H:%M:%SZ")
+            npx wrangler d1 execute "$DB_NAME" --remote --command "DELETE FROM deployed_branches WHERE LOWER(branch) = LOWER('${BRANCH_ESC}'); UPDATE guild_configs SET deploy_branch = 'release', updated_at = '${NOW_ISO}' WHERE LOWER(deploy_branch) = LOWER('${BRANCH_ESC}');"
+          fi

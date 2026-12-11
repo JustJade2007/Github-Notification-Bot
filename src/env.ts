@@ -10,6 +10,7 @@ export interface WorkerEnv {
   GITHUB_TOKEN?: string;
   POLL_INTERVAL_SECONDS?: string;
   LOG_LEVEL?: string;
+  DEPLOY_BRANCH?: string;
 }
 
 export function initLogging(env: WorkerEnv): void {

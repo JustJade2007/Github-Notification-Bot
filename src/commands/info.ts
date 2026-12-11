@@ -61,6 +61,7 @@ export const settingsCommand: CommandHandler = {
           value: `${enabledRules} enabled / ${rules.length} total`,
           inline: true
         },
+        { name: 'Bot Branch', value: `\`${cfg.deployBranch}\``, inline: true },
         {
           name: 'Tracked Accounts',
           value:
@@ -162,7 +163,8 @@ export const statusCommand: CommandHandler = {
       color: 0x2ea44f,
       title: 'GitHub Notification Bot — Status',
       fields: [
-        { name: 'Version', value: 'v0.2.21', inline: true },
+        { name: 'Version', value: 'v0.2.22', inline: true },
+        { name: 'Branch', value: `\`${ctx.env.DEPLOY_BRANCH ?? 'release'}\``, inline: true },
         { name: 'Runtime', value: 'Cloudflare Workers + D1', inline: true },
         { name: 'Tracked Accounts', value: `${accounts.length}`, inline: true },
         {
@@ -276,7 +278,7 @@ export const helpCommand: CommandHandler = {
           },
           {
             name: 'Strict Administrators (Discord Administrator Only)',
-            value: 'Can run `/config admin-role` and `/config github-token`.'
+            value: 'Can run `/config admin-role`, `/config github-token`, and `/config branch`.'
           },
           {
             name: 'Secret Protection',
@@ -380,7 +382,7 @@ export const helpCommand: CommandHandler = {
             '`/channel set | test` — Set default channel (auto-creates webhook) or send test embed',
             '`/account add | remove | list` — Manage tracked GitHub users/orgs',
             '`/rule create | edit | toggle | delete | test` — Interactive UI (omit args) or CLI flags for repo/event filters & pings',
-            '`/config poll-interval | admin-role | github-token` — Configure polling, admin role & PAT',
+            '`/config poll-interval | admin-role | github-token | branch` — Configure polling, admin role, PAT & bot branch',
             '`/poll` — Manually trigger an immediate GitHub poll cycle'
           ].join('\n')
         },

@@ -1,6 +1,6 @@
 # GitHub Notification Bot
 
-A 100% free, serverless Discord bot (`v0.2.21`) running on **Cloudflare Workers + Cloudflare D1 (SQLite)** with **Discord HTTP Interactions** and a **2-minute Cron Trigger**, deployed automatically via GitHub Actions.
+A 100% free, serverless Discord bot (`v0.2.22`) running on **Cloudflare Workers + Cloudflare D1 (SQLite)** with **Discord HTTP Interactions** and a **2-minute Cron Trigger**, deployed automatically via GitHub Actions.
 
 ## Features
 
@@ -69,10 +69,11 @@ A 100% free, serverless Discord bot (`v0.2.21`) running on **Cloudflare Workers 
 
 [`.github/workflows/ci-deploy.yml`](.github/workflows/ci-deploy.yml) automatically:
 1. Runs `typecheck`, `lint`, `test`, and `npm run build` (`wrangler deploy --dry-run --outdir dist`).
-2. By default, deployments only run on pushes to `release`. To deploy from another existing branch:
-   - Open **Actions → CI & Deploy (Cloudflare Workers) → Run workflow**, pick any existing branch from the **Use workflow from** dropdown, and check **Allow deploying from a non-release branch** (`allow_beta_deploy`).
-   - This deploys that branch to the `beta` GitHub environment and sets the `ACTIVE_DEPLOY_BRANCH` repository variable (when `GH_PAT` has **Variables: Read and write** permission) so subsequent pushes to that branch also deploy.
-   - As soon as that beta branch is merged into `release` (via PR or push to `release`), `ACTIVE_DEPLOY_BRANCH` automatically resets back to `release` (or you can reset it manually via **Run workflow → `reset_to_release`**).
+2. **Per-Server Branch Workers & Fluid Cleanup**:
+   - Pushes to `release` deploy the main `production` Worker (handling slash command registration, cron polling, and optional `CLOUDFLARE_CUSTOM_DOMAIN`).
+   - Pushes to any other branch (e.g. `beta-test`) automatically deploy a dedicated branch Worker (`github-notification-bot-b-<branch>`) and register it in D1 (`deployed_branches`).
+   - Discord server Administrators can switch their server to any deployed branch using `/config branch` (with live autocomplete), or reset back to `release`.
+   - When a branch is merged into `release`, closed in a PR, or deleted, GitHub Actions deletes its branch Worker and automatically reverts all servers on that branch back to `release`.
 
 ### Required GitHub Repository Secrets
 - `CLOUDFLARE_API_TOKEN`
@@ -113,6 +114,7 @@ A 100% free, serverless Discord bot (`v0.2.21`) running on **Cloudflare Workers 
 - `/config poll-interval` — Set per-server polling interval (120–3600s).
 - `/config admin-role` — *(Administrator only)* Set or clear a custom Bot Admin role.
 - `/config github-token` — *(Administrator only)* Store an encrypted server-specific GitHub PAT via modal.
+- `/config branch` — *(Administrator only)* Switch this server between `release` and any currently deployed beta branch.
 - `/poll` — Manually trigger an immediate GitHub poll cycle.
 
 ### Everyone Commands

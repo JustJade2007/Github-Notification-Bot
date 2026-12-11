@@ -194,4 +194,29 @@ describe('BotDatabase (D1)', () => {
     expect(await db.getRuleByName('new-guild', 'Bot Release Updates')).toBeNull();
     expect(await db.listTrackedAccounts('new-guild')).toHaveLength(0);
   });
+
+  it('tracks deployed branches and reverts servers to release when a branch is removed', async () => {
+    const db = createDb();
+    const cfg = await db.ensureGuildConfig('guild-branch-1', 120);
+    expect(cfg.deployBranch).toBe('release');
+
+    await db.upsertDeployedBranch({
+      branch: 'beta-test',
+      workerName: 'github-notification-bot-b-beta-test',
+      workerUrl: 'https://github-notification-bot-b-beta-test.example.workers.dev',
+      commitSha: 'abc1234'
+    });
+
+    const branches = await db.listDeployedBranches();
+    expect(branches).toHaveLength(1);
+    expect(branches[0]?.branch).toBe('beta-test');
+
+    const updatedCfg = await db.setGuildDeployBranch('guild-branch-1', 'beta-test');
+    expect(updatedCfg.deployBranch).toBe('beta-test');
+
+    await db.removeDeployedBranch('beta-test');
+    expect(await db.listDeployedBranches()).toHaveLength(0);
+    const revertedCfg = await db.getGuildConfig('guild-branch-1');
+    expect(revertedCfg?.deployBranch).toBe('release');
+  });
 });
