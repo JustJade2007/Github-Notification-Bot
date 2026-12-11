@@ -1,6 +1,6 @@
 # GitHub Notification Bot
 
-A 100% free, serverless Discord bot (`v0.2.1`) running on **Cloudflare Workers + Cloudflare D1 (SQLite)** with **Discord HTTP Interactions** and a **2-minute Cron Trigger**, deployed automatically via GitHub Actions.
+A 100% free, serverless Discord bot (`v0.2.2`) running on **Cloudflare Workers + Cloudflare D1 (SQLite)** with **Discord HTTP Interactions** and a **2-minute Cron Trigger**, deployed automatically via GitHub Actions.
 
 ## Features
 
@@ -90,6 +90,7 @@ A 100% free, serverless Discord bot (`v0.2.1`) running on **Cloudflare Workers +
 - `/config poll-interval` — Set per-server polling interval (120–3600s).
 - `/config admin-role` — *(Administrator only)* Set or clear a custom Bot Admin role.
 - `/config github-token` — *(Administrator only)* Store an encrypted server-specific GitHub PAT via modal.
+- `/poll` — Manually trigger an immediate GitHub poll cycle.
 
 ### Everyone Commands
 - `/settings` — View current server configuration (tokens and webhook URLs are hidden).

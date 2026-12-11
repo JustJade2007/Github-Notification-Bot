@@ -5,6 +5,7 @@ import {
 } from '../discord/api.js';
 import { isBotAdmin } from '../discord/permissions.js';
 import { getDefaultPollInterval, getEncryptionKey } from '../env.js';
+import { GitHubPoller } from '../github/poller.js';
 import { decryptSecret } from '../utils/crypto.js';
 import { logger } from '../utils/logger.js';
 import {
@@ -247,6 +248,46 @@ export const channelCommand: CommandHandler = {
         } catch (error) {
           const msg = error instanceof Error ? error.message : 'Unexpected error.';
           logger.error('Channel command failed:', error);
+          await editInteractionResponse(ctx.env.DISCORD_CLIENT_ID, interaction.token, {
+            content: `Error: ${msg}`
+          });
+        }
+      })()
+    );
+
+    return deferredEphemeral();
+  }
+};
+
+export const pollCommand: CommandHandler = {
+  name: 'poll',
+  async execute(interaction, ctx) {
+    if (!interaction.guild_id) {
+      return ephemeralText('This command can only be used inside a Discord server.');
+    }
+
+    const guildConfig = await ctx.db.ensureGuildConfig(
+      interaction.guild_id,
+      getDefaultPollInterval(ctx.env)
+    );
+    if (!isBotAdmin(interaction.member, guildConfig)) {
+      return ephemeralText(
+        'You need Administrator, Manage Server, or the Bot Admin role to trigger a poll.'
+      );
+    }
+
+    ctx.executionCtx.waitUntil(
+      (async () => {
+        try {
+          const poller = new GitHubPoller(ctx.db, ctx.github, ctx.env);
+          const summary = await poller.runPollCycle(true);
+          const status = (await ctx.db.getMeta('last_poll_status')) ?? 'OK';
+          await editInteractionResponse(ctx.env.DISCORD_CLIENT_ID, interaction.token, {
+            content: `Poll complete (**${status}**): checked **${summary.accountsPolled}** account(s), sent **${summary.notificationsSent}** notification(s).`
+          });
+        } catch (error) {
+          const msg = error instanceof Error ? error.message : 'Unexpected error.';
+          logger.error('Manual poll command failed:', error);
           await editInteractionResponse(ctx.env.DISCORD_CLIENT_ID, interaction.token, {
             content: `Error: ${msg}`
           });

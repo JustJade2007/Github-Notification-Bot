@@ -9,7 +9,7 @@ import type {
 } from './types.js';
 
 const GITHUB_API_BASE = 'https://api.github.com';
-const USER_AGENT = 'Github-Notification-Bot/0.2.1';
+const USER_AGENT = 'Github-Notification-Bot/0.2.2';
 
 export interface EventsFetchResult {
   notModified: boolean;
@@ -21,6 +21,18 @@ export interface PushCommitsResult {
   commits: CommitSummary[];
   totalCommits: number;
   compareUrl: string;
+}
+
+export interface RepoCommitRecord {
+  sha: string;
+  shortSha: string;
+  message: string;
+  authorName: string;
+  authorLogin: string;
+  authorAvatarUrl: string | null;
+  authorUrl: string | null;
+  url: string;
+  timestamp: string;
 }
 
 export class GitHubClient {
@@ -266,5 +278,43 @@ export class GitHubClient {
 
     const data = (await res.json()) as { workflow_runs?: RawWorkflowRun[] };
     return data.workflow_runs ?? [];
+  }
+
+  async fetchRecentRepoCommits(
+    repoFullName: string,
+    token?: string
+  ): Promise<RepoCommitRecord[]> {
+    const endpoint = `${GITHUB_API_BASE}/repos/${repoFullName}/commits?per_page=5`;
+    const res = await this.fetchWithAuthFallback(endpoint, token);
+    if (!res.ok) return [];
+
+    const data = (await res.json()) as Array<{
+      sha?: string;
+      html_url?: string;
+      commit?: {
+        message?: string;
+        author?: { name?: string; date?: string };
+      };
+      author?: { login?: string; avatar_url?: string; html_url?: string };
+    }>;
+
+    return data
+      .filter((c) => Boolean(c.sha))
+      .map((c) => {
+        const sha = c.sha!;
+        const firstLine = (c.commit?.message ?? 'Commit').split('\n')[0] ?? 'Commit';
+        const authorLogin = c.author?.login ?? c.commit?.author?.name ?? 'unknown';
+        return {
+          sha,
+          shortSha: sha.slice(0, 7),
+          message: firstLine.length > 72 ? `${firstLine.slice(0, 71)}…` : firstLine,
+          authorName: c.commit?.author?.name ?? authorLogin,
+          authorLogin,
+          authorAvatarUrl: c.author?.avatar_url ?? null,
+          authorUrl: c.author?.html_url ?? null,
+          url: c.html_url ?? `https://github.com/${repoFullName}/commit/${sha}`,
+          timestamp: c.commit?.author?.date ?? new Date().toISOString()
+        };
+      });
   }
 }

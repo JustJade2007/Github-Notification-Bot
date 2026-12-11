@@ -2,6 +2,12 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.2.2] - 2026-12-10
+
+### Added
+- Direct repository commit polling in `GitHubPoller` (`fetchRecentRepoCommits`) for explicit `include` rules and recently pushed repos so commits on new repositories are detected immediately even when GitHub's Events API lags or omits them.
+- Admin `/poll` slash command to trigger an immediate poll cycle on demand and report accounts checked, notifications sent, and poll status.
+
 ## [0.2.1] - 2026-12-10
 
 ### Fixed

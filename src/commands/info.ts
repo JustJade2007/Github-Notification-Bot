@@ -154,7 +154,7 @@ export const statusCommand: CommandHandler = {
       color: 0x2ea44f,
       title: 'GitHub Notification Bot — Status',
       fields: [
-        { name: 'Version', value: 'v0.2.1', inline: true },
+        { name: 'Version', value: 'v0.2.2', inline: true },
         { name: 'Runtime', value: 'Cloudflare Workers + D1', inline: true },
         { name: 'Tracked Accounts', value: `${accounts.length}`, inline: true },
         {
@@ -183,7 +183,8 @@ export const helpCommand: CommandHandler = {
             '`/channel set | test` — Set default channel (auto-creates webhook) or send test embed',
             '`/account add | remove | list` — Manage tracked GitHub users/orgs',
             '`/rule create | edit | toggle | delete` — Customize repo/event filters, role pings & templates',
-            '`/config poll-interval | admin-role | github-token` — Configure polling, admin role & PAT'
+            '`/config poll-interval | admin-role | github-token` — Configure polling, admin role & PAT',
+            '`/poll` — Manually trigger an immediate GitHub poll cycle'
           ].join('\n')
         },
         {
