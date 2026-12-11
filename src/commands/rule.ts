@@ -205,6 +205,14 @@ export const ruleCommand: CommandHandler = {
             const pickedChannel = getStringOption(options, 'channel');
             const rawChannelId = getStringOption(options, 'channel_id')?.trim() || null;
             const webhookName = getStringOption(options, 'webhook_name')?.trim() || null;
+            const showPreviews = getBooleanOption(options, 'show_previews') ?? true;
+            const rawImageUrl = getStringOption(options, 'image_url')?.trim() || null;
+            if (rawImageUrl && !rawImageUrl.startsWith('https://')) {
+              await editInteractionResponse(ctx.env.DISCORD_CLIENT_ID, interaction.token, {
+                content: 'Invalid `image_url`: it must start with `https://`.'
+              });
+              return;
+            }
 
             if (await ctx.db.getRuleByName(guildId, name)) {
               await editInteractionResponse(ctx.env.DISCORD_CLIENT_ID, interaction.token, {
@@ -268,6 +276,8 @@ export const ruleCommand: CommandHandler = {
               roleIds,
               messageTemplate,
               embedColor,
+              showPreviews,
+              imageUrl: rawImageUrl,
               webhookName,
               channelId: overrideChannelId,
               webhookId: overrideWebhookId,
@@ -339,6 +349,8 @@ export const ruleCommand: CommandHandler = {
             const extraRolesRaw = getStringOption(options, 'extra_roles');
             const templateRaw = getStringOption(options, 'message_template');
             const colorRaw = getStringOption(options, 'color');
+            const showPreviews = getBooleanOption(options, 'show_previews');
+            const imageUrlRaw = getStringOption(options, 'image_url');
 
             const patch: Parameters<typeof ctx.db.updateRule>[1] = {};
             if (eventsRaw) patch.events = parseEventsInput(eventsRaw);
@@ -380,6 +392,20 @@ export const ruleCommand: CommandHandler = {
                   return;
                 }
                 patch.embedColor = resolved;
+              }
+            }
+            if (showPreviews !== null) patch.showPreviews = showPreviews;
+            if (imageUrlRaw !== null) {
+              const trimmedImg = imageUrlRaw.trim();
+              if (trimmedImg.toLowerCase() === 'none') {
+                patch.imageUrl = null;
+              } else if (!trimmedImg.startsWith('https://')) {
+                await editInteractionResponse(ctx.env.DISCORD_CLIENT_ID, interaction.token, {
+                  content: 'Invalid `image_url`: it must start with `https://` (or `"none"` to clear).'
+                });
+                return;
+              } else {
+                patch.imageUrl = trimmedImg;
               }
             }
 

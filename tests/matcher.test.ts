@@ -18,6 +18,8 @@ function makeRule(overrides: Partial<NotificationRule> = {}): NotificationRule {
     roleIds: [],
     messageTemplate: null,
     embedColor: null,
+    showPreviews: true,
+    imageUrl: null,
     webhookName: null,
     channelId: null,
     webhookId: null,

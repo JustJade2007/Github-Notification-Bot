@@ -60,6 +60,8 @@ export interface NotificationRule {
   roleIds: string[];
   messageTemplate: string | null;
   embedColor: string | null;
+  showPreviews: boolean;
+  imageUrl: string | null;
   webhookName: string | null;
   channelId: string | null;
   webhookId: string | null;

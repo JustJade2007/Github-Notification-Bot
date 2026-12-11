@@ -2,6 +2,19 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.2.9] - 2026-12-10
+
+### Added
+- Rich repository image previews and author thumbnails on notification embeds:
+  - Extracts non-badge screenshots from release notes, release image assets, pull requests, and issue bodies.
+  - Generates GitHub OpenGraph social preview cards for public repositories on releases, PRs, issues, repo events, and stars/forks.
+  - Added per-rule `show_previews` toggle and custom `image_url` banner support on `/rule create` and `/rule edit` (with D1 migration `migrations/0002_rule_previews.sql`).
+
+## [0.2.8] - 2026-12-10
+
+### Added
+- Topic-based `/help` options: `Overview & Commands`, `Event Types & Filters`, `Visible Repositories` (live list of visible repos for each tracked account), `Message Templates & Placeholders`, `Preset Embed Colors`, and `Permissions & Security`.
+
 ## [0.2.8] - 2026-12-10
 
 ### Added

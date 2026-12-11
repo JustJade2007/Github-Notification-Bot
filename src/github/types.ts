@@ -23,6 +23,8 @@ export interface GitHubUpdate {
   branch: string | null;
   tag: string | null;
   isPrerelease: boolean;
+  isPrivate?: boolean;
+  previewImageUrl?: string | null;
   commits?: CommitSummary[];
   totalCommits?: number;
   compareUrl?: string;
@@ -35,6 +37,7 @@ export interface GitHubUpdate {
 export interface RawGitHubEvent {
   id: string;
   type: string;
+  public?: boolean;
   actor: {
     login: string;
     avatar_url?: string;

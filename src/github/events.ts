@@ -1,3 +1,4 @@
+import { extractFirstImageUrl } from '../discord/embeds.js';
 import type { CommitSummary, GitHubUpdate, RawGitHubEvent, RawWorkflowRun } from './types.js';
 
 function shortRepoName(fullName: string): string {
@@ -27,6 +28,7 @@ export function parseGitHubEvent(
   const authorLogin = event.actor?.login ?? accountLogin;
   const authorAvatarUrl = event.actor?.avatar_url ?? null;
   const authorUrl = authorLogin ? `https://github.com/${authorLogin}` : null;
+  const isPrivate = event.public === false;
   const payload = event.payload ?? {};
 
   switch (event.type) {
@@ -86,6 +88,7 @@ export function parseGitHubEvent(
         branch,
         tag: null,
         isPrerelease: false,
+        isPrivate,
         commits,
         totalCommits: count,
         compareUrl,
@@ -106,6 +109,7 @@ export function parseGitHubEvent(
             body?: string;
             prerelease?: boolean;
             html_url?: string;
+            assets?: Array<{ browser_download_url?: string; content_type?: string }>;
           }
         | undefined;
       if (!release) return null;
@@ -114,6 +118,13 @@ export function parseGitHubEvent(
       const releaseTitle = release.name?.trim() || tag;
       const isPrerelease = Boolean(release.prerelease);
       const url = release.html_url ?? `${repoUrl}/releases`;
+      const assetImage = release.assets?.find(
+        (a) =>
+          a.browser_download_url?.startsWith('https://') &&
+          (a.content_type?.startsWith('image/') ||
+            /\.(?:png|jpe?g|webp|gif)(?:\?|$)/i.test(a.browser_download_url))
+      )?.browser_download_url;
+      const previewImageUrl = extractFirstImageUrl(release.body) ?? assetImage ?? null;
 
       return {
         itemKey: `event:${event.id}`,
@@ -131,6 +142,8 @@ export function parseGitHubEvent(
         branch: null,
         tag,
         isPrerelease,
+        isPrivate,
+        previewImageUrl,
         metadataFields: [
           { name: 'Tag', value: `\`${tag}\``, inline: true },
           { name: 'Type', value: isPrerelease ? 'Pre-release' : 'Stable', inline: true }
@@ -177,6 +190,8 @@ export function parseGitHubEvent(
         branch: baseBranch,
         tag: null,
         isPrerelease: false,
+        isPrivate,
+        previewImageUrl: extractFirstImageUrl(pr.body),
         metadataFields: [
           { name: 'Status', value: finalAction.toUpperCase(), inline: true },
           ...(headBranch && baseBranch
@@ -224,6 +239,8 @@ export function parseGitHubEvent(
         branch: null,
         tag: null,
         isPrerelease: false,
+        isPrivate,
+        previewImageUrl: extractFirstImageUrl(issue.body),
         metadataFields: [
           { name: 'Action', value: action.toUpperCase(), inline: true },
           ...(labels.length > 0
@@ -258,6 +275,7 @@ export function parseGitHubEvent(
           branch: null,
           tag: null,
           isPrerelease: false,
+          isPrivate,
           timestamp: event.created_at
         };
       }
@@ -279,6 +297,7 @@ export function parseGitHubEvent(
           branch: refType === 'branch' ? refName : null,
           tag: refType === 'tag' ? refName : null,
           isPrerelease: false,
+          isPrivate,
           timestamp: event.created_at
         };
       }
@@ -306,6 +325,7 @@ export function parseGitHubEvent(
         branch: refType === 'branch' ? refName : null,
         tag: refType === 'tag' ? refName : null,
         isPrerelease: false,
+        isPrivate,
         timestamp: event.created_at
       };
     }
@@ -327,6 +347,7 @@ export function parseGitHubEvent(
         branch: null,
         tag: null,
         isPrerelease: false,
+        isPrivate,
         timestamp: event.created_at
       };
     }
@@ -349,6 +370,7 @@ export function parseGitHubEvent(
         branch: null,
         tag: null,
         isPrerelease: false,
+        isPrivate,
         timestamp: event.created_at
       };
     }
@@ -370,6 +392,7 @@ export function parseGitHubEvent(
         branch: null,
         tag: null,
         isPrerelease: false,
+        isPrivate,
         timestamp: event.created_at
       };
     }
@@ -393,6 +416,7 @@ export function parseGitHubEvent(
         branch: null,
         tag: null,
         isPrerelease: false,
+        isPrivate,
         timestamp: event.created_at
       };
     }

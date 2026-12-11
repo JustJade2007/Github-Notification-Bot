@@ -47,6 +47,8 @@ export interface APIEmbed {
   color?: number;
   footer?: { text: string; icon_url?: string };
   author?: { name: string; url?: string; icon_url?: string };
+  image?: { url: string };
+  thumbnail?: { url: string };
   fields?: APIEmbedField[];
 }
 

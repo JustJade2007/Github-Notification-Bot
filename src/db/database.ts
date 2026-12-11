@@ -49,6 +49,8 @@ interface NotificationRuleRow {
   role_ids: string;
   message_template: string | null;
   embed_color: string | null;
+  show_previews: number;
+  image_url: string | null;
   webhook_name: string | null;
   channel_id: string | null;
   webhook_id: string | null;
@@ -330,6 +332,8 @@ export class BotDatabase {
       roleIds: safeJsonArray<string>(row.role_ids),
       messageTemplate: row.message_template,
       embedColor: row.embed_color,
+      showPreviews: row.show_previews !== 0,
+      imageUrl: row.image_url,
       webhookName: row.webhook_name,
       channelId: row.channel_id,
       webhookId: row.webhook_id,
@@ -352,6 +356,8 @@ export class BotDatabase {
     roleIds?: string[];
     messageTemplate?: string | null;
     embedColor?: string | null;
+    showPreviews?: boolean;
+    imageUrl?: string | null;
     webhookName?: string | null;
     channelId?: string | null;
     webhookId?: string | null;
@@ -363,9 +369,9 @@ export class BotDatabase {
         `INSERT INTO notification_rules (
           guild_id, account_id, name, repo_mode, repo_list, events,
           branch_filter, include_prereleases, role_ids, message_template,
-          embed_color, webhook_name, channel_id, webhook_id, webhook_token_enc,
+          embed_color, show_previews, image_url, webhook_name, channel_id, webhook_id, webhook_token_enc,
           enabled, created_at, updated_at
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?)`
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?)`
       )
       .bind(
         input.guildId,
@@ -379,6 +385,8 @@ export class BotDatabase {
         JSON.stringify(input.roleIds ?? []),
         input.messageTemplate ?? null,
         input.embedColor ?? null,
+        input.showPreviews === false ? 0 : 1,
+        input.imageUrl ?? null,
         input.webhookName ?? null,
         input.channelId ?? null,
         input.webhookId ?? null,
@@ -457,6 +465,8 @@ export class BotDatabase {
       roleIds: string[];
       messageTemplate: string | null;
       embedColor: string | null;
+      showPreviews: boolean;
+      imageUrl: string | null;
       webhookName: string | null;
       channelId: string | null;
       webhookId: string | null;
@@ -502,6 +512,14 @@ export class BotDatabase {
     if (patch.embedColor !== undefined) {
       sets.push('embed_color = ?');
       values.push(patch.embedColor);
+    }
+    if (patch.showPreviews !== undefined) {
+      sets.push('show_previews = ?');
+      values.push(patch.showPreviews ? 1 : 0);
+    }
+    if (patch.imageUrl !== undefined) {
+      sets.push('image_url = ?');
+      values.push(patch.imageUrl);
     }
     if (patch.webhookName !== undefined) {
       sets.push('webhook_name = ?');

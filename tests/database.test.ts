@@ -5,12 +5,16 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { BotDatabase } from '../src/db/database.js';
 
 function createMockD1(sqlite: Database.Database): D1Database {
-  const migrationSql = fs.readFileSync(
-    path.resolve(process.cwd(), 'migrations', '0001_init.sql'),
-    'utf8'
-  );
+  const migrationsDir = path.resolve(process.cwd(), 'migrations');
+  const migrationFiles = fs
+    .readdirSync(migrationsDir)
+    .filter((f) => f.endsWith('.sql'))
+    .sort();
   sqlite.pragma('foreign_keys = ON');
-  sqlite.exec(migrationSql);
+  for (const file of migrationFiles) {
+    const sql = fs.readFileSync(path.join(migrationsDir, file), 'utf8');
+    sqlite.exec(sql);
+  }
 
   const makeStatement = (sql: string, params: unknown[] = []): D1PreparedStatement => {
     const stmt = sqlite.prepare(sql);
@@ -109,9 +113,13 @@ describe('BotDatabase (D1)', () => {
       repoMode: 'all',
       repoList: [],
       events: ['commits'],
-      roleIds: ['role-1']
+      roleIds: ['role-1'],
+      showPreviews: false,
+      imageUrl: 'https://example.com/banner.png'
     });
     expect(rule.enabled).toBe(true);
+    expect(rule.showPreviews).toBe(false);
+    expect(rule.imageUrl).toBe('https://example.com/banner.png');
 
     expect(await db.isItemSeen('guild-1', account.id, 'event:1')).toBe(false);
     await db.markItemSeen('guild-1', account.id, 'event:1');

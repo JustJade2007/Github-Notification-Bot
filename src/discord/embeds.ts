@@ -40,6 +40,79 @@ export const PRESET_COLORS: Record<string, { label: string; hex: string }> = {
   dark: { label: 'Dark', hex: '#1E293B' }
 };
 
+const BADGE_URL_PATTERN =
+  /(?:img\.shields\.io|badgen\.net|codecov\.io|coveralls\.io|travis-ci\.|circleci\.com|github\.com\/[^/]+\/[^/]+\/actions\/workflows\/[^/]+\/badge\.svg|badge\.svg)/i;
+
+/**
+ * Extracts the first non-badge HTTPS image URL from Markdown (`![alt](url)`) or HTML (`<img src="url">`).
+ */
+export function extractFirstImageUrl(markdown: string | null | undefined): string | null {
+  if (!markdown) return null;
+
+  const candidates: string[] = [];
+  const mdRegex = /!\[[^\]]*\]\((https:\/\/[^\s)]+)\)/gi;
+  let match: RegExpExecArray | null;
+  while ((match = mdRegex.exec(markdown)) !== null) {
+    if (match[1]) candidates.push(match[1]);
+  }
+
+  const htmlRegex = /<img[^>]+src=["'](https:\/\/[^"'\s>]+)["'][^>]*>/gi;
+  while ((match = htmlRegex.exec(markdown)) !== null) {
+    if (match[1]) candidates.push(match[1]);
+  }
+
+  for (const url of candidates) {
+    if (!BADGE_URL_PATTERN.test(url)) {
+      return url;
+    }
+  }
+  return null;
+}
+
+function shortCacheKey(input: string): string {
+  let hash = 0x811c9dc5;
+  for (let i = 0; i < input.length; i++) {
+    hash ^= input.charCodeAt(i);
+    hash = Math.imul(hash, 0x01000193);
+  }
+  return (hash >>> 0).toString(16).padStart(8, '0');
+}
+
+/**
+ * Builds a GitHub OpenGraph social preview card URL for public repositories
+ * on visually rich event types (releases, PRs, issues, repos, stars/forks).
+ */
+export function buildGitHubPreviewUrl(update: GitHubUpdate): string | null {
+  if (update.isPrivate) return null;
+
+  const key = shortCacheKey(update.itemKey);
+  if (update.eventType === 'prs') {
+    const prMatch = /\/pull\/(\d+)/.exec(update.url);
+    if (prMatch?.[1]) {
+      return `https://opengraph.githubassets.com/${key}/${update.repoFullName}/pull/${prMatch[1]}`;
+    }
+    return `https://opengraph.githubassets.com/${key}/${update.repoFullName}`;
+  }
+
+  if (update.eventType === 'issues') {
+    const issueMatch = /\/issues\/(\d+)/.exec(update.url);
+    if (issueMatch?.[1]) {
+      return `https://opengraph.githubassets.com/${key}/${update.repoFullName}/issues/${issueMatch[1]}`;
+    }
+    return `https://opengraph.githubassets.com/${key}/${update.repoFullName}`;
+  }
+
+  if (
+    update.eventType === 'releases' ||
+    update.eventType === 'repos' ||
+    update.eventType === 'stars_forks'
+  ) {
+    return `https://opengraph.githubassets.com/${key}/${update.repoFullName}`;
+  }
+
+  return null;
+}
+
 /**
  * Resolves a preset color name (e.g. "cyan") or hex string ("#5865F2" / "5865F2")
  * into a normalized "#RRGGBB" hex string, or returns null if invalid.
@@ -141,6 +214,18 @@ export function buildUpdateEmbed(update: GitHubUpdate, rule: NotificationRule): 
   }
   if (fields.length > 0) {
     embed.fields = fields.slice(0, 6);
+  }
+
+  if (rule.showPreviews !== false) {
+    if (update.authorAvatarUrl) {
+      embed.thumbnail = { url: update.authorAvatarUrl };
+    }
+
+    const previewUrl =
+      rule.imageUrl ?? update.previewImageUrl ?? buildGitHubPreviewUrl(update);
+    if (previewUrl) {
+      embed.image = { url: previewUrl };
+    }
   }
 
   return embed;

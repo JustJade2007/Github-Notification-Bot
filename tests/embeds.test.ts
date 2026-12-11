@@ -1,7 +1,13 @@
 import { describe, expect, it } from 'vitest';
 import type { NotificationRule } from '../src/db/types.js';
 import { sanitizeWebhookName } from '../src/discord/api.js';
-import { buildUpdateEmbed, renderMessageContent, resolveColorHex } from '../src/discord/embeds.js';
+import {
+  buildGitHubPreviewUrl,
+  buildUpdateEmbed,
+  extractFirstImageUrl,
+  renderMessageContent,
+  resolveColorHex
+} from '../src/discord/embeds.js';
 import { mergeRuleUpdates } from '../src/github/poller.js';
 import type { GitHubUpdate } from '../src/github/types.js';
 
@@ -18,6 +24,8 @@ const baseRule: NotificationRule = {
   roleIds: ['999'],
   messageTemplate: '{roles} New {event} on {repo} ({tag})',
   embedColor: '#00D4FF',
+  showPreviews: true,
+  imageUrl: null,
   webhookName: null,
   channelId: null,
   webhookId: null,
@@ -136,5 +144,58 @@ describe('embeds & templates', () => {
     expect(merged[0]?.totalCommits).toBe(3);
     expect(merged[0]?.commits).toHaveLength(3);
     expect(merged[0]?.title).toBe('3 new commits pushed to bot');
+  });
+
+  it('extracts screenshots while skipping CI badge URLs', () => {
+    const md = [
+      '![build](https://img.shields.io/badge/build-passing-brightgreen)',
+      '![screenshot](https://user-images.githubusercontent.com/1/preview.png)'
+    ].join('\n');
+    expect(extractFirstImageUrl(md)).toBe('https://user-images.githubusercontent.com/1/preview.png');
+    expect(extractFirstImageUrl('<img src="https://example.com/demo.webp" />')).toBe(
+      'https://example.com/demo.webp'
+    );
+  });
+
+  it('builds OpenGraph preview URLs for public repos and skips private repos and commits', () => {
+    const prUpdate: GitHubUpdate = {
+      itemKey: 'event:101',
+      eventType: 'prs',
+      accountLogin: 'octo',
+      repoFullName: 'octo/bot',
+      repoShortName: 'bot',
+      repoUrl: 'https://github.com/octo/bot',
+      title: 'PR #7 opened',
+      description: '',
+      url: 'https://github.com/octo/bot/pull/7',
+      authorLogin: 'octo',
+      authorAvatarUrl: 'https://avatars.githubusercontent.com/u/1?v=4',
+      authorUrl: null,
+      branch: 'main',
+      tag: null,
+      isPrerelease: false,
+      isPrivate: false,
+      timestamp: '2026-01-01T00:00:00Z'
+    };
+
+    expect(buildGitHubPreviewUrl(prUpdate)).toMatch(
+      /^https:\/\/opengraph\.githubassets\.com\/[0-9a-f]{8}\/octo\/bot\/pull\/7$/
+    );
+    expect(buildGitHubPreviewUrl({ ...prUpdate, isPrivate: true })).toBeNull();
+    expect(buildGitHubPreviewUrl({ ...prUpdate, eventType: 'commits' })).toBeNull();
+
+    const embedWithPreview = buildUpdateEmbed(prUpdate, baseRule);
+    expect(embedWithPreview.thumbnail?.url).toBe('https://avatars.githubusercontent.com/u/1?v=4');
+    expect(embedWithPreview.image?.url).toContain('opengraph.githubassets.com');
+
+    const embedWithCustomBanner = buildUpdateEmbed(prUpdate, {
+      ...baseRule,
+      imageUrl: 'https://example.com/custom.png'
+    });
+    expect(embedWithCustomBanner.image?.url).toBe('https://example.com/custom.png');
+
+    const embedNoPreviews = buildUpdateEmbed(prUpdate, { ...baseRule, showPreviews: false });
+    expect(embedNoPreviews.image).toBeUndefined();
+    expect(embedNoPreviews.thumbnail).toBeUndefined();
   });
 });

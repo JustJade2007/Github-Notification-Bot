@@ -193,6 +193,16 @@ export const COMMAND_DEFINITIONS: APICommandDefinition[] = [
             type: Opt.STRING,
             name: 'webhook_name',
             description: 'Custom webhook display name'
+          },
+          {
+            type: Opt.BOOLEAN,
+            name: 'show_previews',
+            description: 'Show repo preview cards, screenshots, and thumbnails (default: true)'
+          },
+          {
+            type: Opt.STRING,
+            name: 'image_url',
+            description: 'Optional custom HTTPS banner image URL for this rule'
           }
         ]
       },
@@ -258,6 +268,16 @@ export const COMMAND_DEFINITIONS: APICommandDefinition[] = [
             name: 'color',
             description: 'Preset color name or hex code ("none" to reset)',
             autocomplete: true
+          },
+          {
+            type: Opt.BOOLEAN,
+            name: 'show_previews',
+            description: 'Show repo preview cards, screenshots, and thumbnails'
+          },
+          {
+            type: Opt.STRING,
+            name: 'image_url',
+            description: 'Custom HTTPS banner image URL ("none" to clear)'
           }
         ]
       },
