@@ -27,8 +27,8 @@
     "tsx": "^4.19.3",
     "typescript": "^5.8.2",
     "typescript-eslint": "^8.25.0",
-    "vitest": "^3.0.7",
-    "wrangler": "^3.109.2"
+    "vitest": "^4.1.11",
+    "wrangler": "^4.173.1"
   },
   "engines": {
     "node": ">=22.0.0"
