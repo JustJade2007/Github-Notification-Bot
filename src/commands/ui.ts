@@ -1,5 +1,6 @@
 import {
   ALL_EVENT_TYPES,
+  type AccountScope,
   type BranchMode,
   type EventType,
   type GuildConfig,
@@ -68,6 +69,7 @@ export interface RuleBuilderDraft {
   ruleId?: number;
   name: string;
   accountLogin: string;
+  accountScope: AccountScope;
   events: EventType[];
   repoMode: RepoMode;
   repoList: string[];
@@ -166,6 +168,7 @@ export function ruleToDraft(rule: NotificationRule): RuleBuilderDraft {
     ruleId: rule.id,
     name: rule.name,
     accountLogin: rule.accountLogin ?? '',
+    accountScope: rule.accountScope ?? 'repos',
     events: [...rule.events],
     repoMode: rule.repoMode,
     repoList: [...rule.repoList],
@@ -366,7 +369,9 @@ export function buildRuleBuilderMessage(
       { name: 'Rule Name', value: session.name ? `\`${session.name}\`` : '*Not set*', inline: true },
       {
         name: 'Account',
-        value: session.accountLogin ? `\`${session.accountLogin}\`` : '*Not set*',
+        value: session.accountLogin
+          ? `\`${session.accountLogin}\` • ${session.accountScope === 'activity' ? "User's edits" : "User's repos"}`
+          : '*Not set*',
         inline: true
       },
       {
@@ -487,6 +492,12 @@ export function buildRuleBuilderMessage(
           style: session.showPreviews ? ButtonStyle.SUCCESS : ButtonStyle.SECONDARY,
           custom_id: `ui:rule:${sid}:toggle_previews`,
           label: `Previews: ${session.showPreviews ? 'ON' : 'OFF'}`
+        },
+        {
+          type: ComponentType.BUTTON,
+          style: ButtonStyle.PRIMARY,
+          custom_id: `ui:rule:${sid}:toggle_scope`,
+          label: session.accountScope === 'repos' ? "Scope: User's Repos" : "Scope: User's Edits"
         }
       ]
     });
@@ -808,6 +819,7 @@ export async function handleUiComponent(
           mode: 'create',
           name: '',
           accountLogin: '',
+          accountScope: 'repos',
           events: ['commits'],
           repoMode: 'all',
           repoList: [],
@@ -1161,6 +1173,12 @@ export async function handleUiComponent(
       return updateMessage(buildRuleBuilderMessage(session, accounts));
     }
 
+    if (action === 'toggle_scope') {
+      session.accountScope = session.accountScope === 'repos' ? 'activity' : 'repos';
+      await saveSession(ctx, session);
+      return updateMessage(buildRuleBuilderMessage(session, accounts));
+    }
+
     if (action === 'toggle_previews') {
       session.showPreviews = !session.showPreviews;
       await saveSession(ctx, session);
@@ -1303,6 +1321,7 @@ export async function handleUiComponent(
               const created = await ctx.db.createRule({
                 guildId,
                 accountId: acct.id,
+                accountScope: session.accountScope,
                 name: cleanName,
                 repoMode: session.repoMode,
                 repoList: session.repoList,
@@ -1352,6 +1371,7 @@ export async function handleUiComponent(
 
             const updated = (await ctx.db.updateRule(existing.id, {
               name: cleanName,
+              accountScope: session.accountScope,
               repoMode: session.repoMode,
               repoList: session.repoList,
               events: session.events,

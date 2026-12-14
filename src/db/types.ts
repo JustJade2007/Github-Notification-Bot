@@ -57,6 +57,7 @@ export function expandEventTypeFilter(eventType: EventType): EventType[] {
 }
 
 export type AccountType = 'user' | 'org';
+export type AccountScope = 'repos' | 'activity';
 export type RepoMode = 'all' | 'include' | 'exclude';
 export type BranchMode = 'default' | 'all' | 'include' | 'exclude';
 
@@ -90,6 +91,7 @@ export interface NotificationRule {
   guildId: string;
   accountId: number;
   accountLogin?: string;
+  accountScope: AccountScope;
   name: string;
   repoMode: RepoMode;
   repoList: string[];

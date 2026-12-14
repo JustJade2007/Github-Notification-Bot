@@ -2,6 +2,16 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.2.30] - 2026-12-13
+
+### Added
+- Added `account_scope` to notification rules (`repos`: track the user's repositories including edits/releases by collaborators and bots like `github-actions[bot]`; `activity`: track the user's own edits/activity across any repository), defaulting all existing and new rules to `repos`. Exposed via `/rule create`, `/rule edit`, `/rule list`, and the interactive Rule Builder UI.
+- Added direct `/repos/{owner}/{repo}/events` and `/repos/{owner}/{repo}/releases` polling for `repos`-scoped rules, with cross-source tag deduplication (`release_tag:<repo>:<tag>`) so releases published by `github-actions[bot]` or collaborators are reliably detected without duplicates.
+- Updated `fetchAccountRepos` to query `/user/repos?affiliation=owner` when an authenticated token is configured so private owned repositories are included in direct polling.
+
+### Fixed
+- Removed the non-monotonic numeric `lastEventId` filter that could skip newer `ReleaseEvent`, `IssuesEvent`, and `PullRequestEvent` items whose GitHub event IDs are smaller than earlier `PushEvent` / `CreateEvent` IDs.
+
 ## [0.2.29] - 2026-12-11
 
 ### Fixed

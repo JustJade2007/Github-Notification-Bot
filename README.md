@@ -115,7 +115,7 @@ A 100% free, serverless Discord bot (`v0.2.28`) running on **Cloudflare Workers 
 - `/setup` — Open the interactive setup UI (channel picker, poll interval, add account, create rule) or pass arguments directly.
 - `/channel set | test` — Set default notification channel (auto-creates webhook) or send a test embed.
 - `/account add | remove` — Add or remove tracked GitHub accounts.
-- `/rule create | edit | toggle | delete | test` — Launch the interactive tabbed Rule Builder/Editor (when run without arguments) or pass CLI flags directly.
+- `/rule create | edit | toggle | delete | test` — Launch the interactive tabbed Rule Builder/Editor (when run without arguments) or pass CLI flags directly (including `account_scope` to choose between tracking the user's repos including others' edits, or only the user's own edits across any repo).
 - `/config poll-interval` — Set per-server polling interval (120–3600s).
 - `/config admin-role` — *(Administrator only)* Set or clear a custom Bot Admin role.
 - `/config github-token` — *(Administrator only)* Store an encrypted server-specific GitHub PAT via modal.

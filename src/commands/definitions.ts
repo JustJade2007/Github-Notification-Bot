@@ -124,6 +124,15 @@ export const COMMAND_DEFINITIONS: APICommandDefinition[] = [
           },
           {
             type: Opt.STRING,
+            name: 'account_scope',
+            description: "Track user's repos (incl. others' edits) or user's own edits (incl. others' repos)",
+            choices: [
+              { name: "User's repos (including others' edits)", value: 'repos' },
+              { name: "User's edits (including others' repos)", value: 'activity' }
+            ]
+          },
+          {
+            type: Opt.STRING,
             name: 'events',
             description: 'Events or "all" (omit args for interactive UI)'
           },
@@ -230,6 +239,15 @@ export const COMMAND_DEFINITIONS: APICommandDefinition[] = [
             name: 'rule',
             description: 'Rule to edit (omit to pick from an interactive list)',
             autocomplete: true
+          },
+          {
+            type: Opt.STRING,
+            name: 'account_scope',
+            description: "Track user's repos (incl. others' edits) or user's own edits (incl. others' repos)",
+            choices: [
+              { name: "User's repos (including others' edits)", value: 'repos' },
+              { name: "User's edits (including others' repos)", value: 'activity' }
+            ]
           },
           {
             type: Opt.STRING,

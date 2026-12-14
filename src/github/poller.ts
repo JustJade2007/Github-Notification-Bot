@@ -1,6 +1,8 @@
 import type { BotDatabase } from '../db/database.js';
 import {
+  ALL_EVENT_TYPES,
   ruleMatchesEventType,
+  type AccountScope,
   type EventType,
   type GuildConfig,
   type NotificationRule,
@@ -25,25 +27,6 @@ import type { CommitSummary, ContributorInfo, GitHubUpdate } from './types.js';
 const DIRECT_COMMIT_MAX_AGE_MS = 15 * 60 * 1000;
 const EVENT_UPDATE_MAX_AGE_MS = 60 * 60 * 1000;
 const MAX_EMBEDS_PER_MESSAGE = 10;
-
-function isOlderOrEqualEventId(eventId: string, lastEventId: string | null): boolean {
-  if (!lastEventId) return false;
-  try {
-    return BigInt(eventId) <= BigInt(lastEventId);
-  } catch {
-    return false;
-  }
-}
-
-function maxEventId(a: string | null | undefined, b: string | null | undefined): string | null {
-  if (!a) return b ?? null;
-  if (!b) return a;
-  try {
-    return BigInt(a) >= BigInt(b) ? a : b;
-  } catch {
-    return a;
-  }
-}
 
 interface RepoSnapshotEntry {
   id: number;
@@ -240,10 +223,14 @@ export class GitHubPoller {
     account: TrackedAccount,
     rules: NotificationRule[],
     targetEvents: readonly EventType[],
-    token?: string
+    token?: string,
+    scopeFilter?: AccountScope
   ): Promise<string[]> {
     const matchingRules = rules.filter(
-      (r) => r.enabled && targetEvents.some((ev) => ruleMatchesEventType(r.events, ev))
+      (r) =>
+        r.enabled &&
+        (!scopeFilter || r.accountScope === scopeFilter) &&
+        targetEvents.some((ev) => ruleMatchesEventType(r.events, ev))
     );
     if (matchingRules.length === 0) return [];
 
@@ -272,7 +259,8 @@ export class GitHubPoller {
           account.accountType,
           token
         );
-        for (const fullName of repos.slice(0, 5)) {
+        const limit = token ? 10 : 5;
+        for (const fullName of repos.slice(0, limit)) {
           targets.add(fullName);
         }
       } catch (error) {
@@ -303,17 +291,78 @@ export class GitHubPoller {
       );
 
       const updates: GitHubUpdate[] = [];
+      const seenEventIdsInCycle = new Set<string>();
       if (!eventsResult.notModified) {
         const chronological = [...eventsResult.events].reverse();
         for (const rawEvent of chronological) {
-          if (
-            account.baselineInitialized &&
-            isOlderOrEqualEventId(rawEvent.id, account.lastEventId)
-          ) {
-            continue;
-          }
+          seenEventIdsInCycle.add(rawEvent.id);
           const parsed = parseGitHubEvent(rawEvent, account.githubLogin);
           if (parsed) updates.push(parsed);
+        }
+      }
+
+      const repoScopedTargetRepos = await this.resolveTargetReposForEvents(
+        account,
+        rules,
+        ALL_EVENT_TYPES,
+        token,
+        'repos'
+      );
+      const repoLimit = token ? 10 : 5;
+      for (const repoFullName of repoScopedTargetRepos.slice(0, repoLimit)) {
+        try {
+          const repoEvents = await this.github.fetchRepoEvents(repoFullName, token);
+          for (const rawEvent of [...repoEvents].reverse()) {
+            if (seenEventIdsInCycle.has(rawEvent.id)) continue;
+            seenEventIdsInCycle.add(rawEvent.id);
+            const parsed = parseGitHubEvent(rawEvent, account.githubLogin);
+            if (parsed) updates.push(parsed);
+          }
+        } catch (err) {
+          logger.warn(`Repo events poll failed for ${repoFullName}:`, err);
+        }
+      }
+
+      const releaseTargetRepos = await this.resolveTargetReposForEvents(
+        account,
+        rules,
+        ['releases'],
+        token,
+        'repos'
+      );
+      for (const repoFullName of releaseTargetRepos.slice(0, repoLimit)) {
+        try {
+          const releases = await this.github.fetchRepoReleases(repoFullName, token);
+          const repoShort = repoFullName.split('/').pop() ?? repoFullName;
+          const repoUrl = `https://github.com/${repoFullName}`;
+          for (const release of [...releases].reverse()) {
+            const releaseTitle = release.name || release.tagName;
+            updates.push({
+              itemKey: `release:${repoFullName.toLowerCase()}:${release.id}`,
+              eventType: 'releases',
+              accountLogin: account.githubLogin,
+              repoFullName,
+              repoShortName: repoShort,
+              repoUrl,
+              title: `${release.prerelease ? 'Pre-release' : 'Release'} published: ${repoShort} ${releaseTitle}`,
+              description: truncateSummary(release.body, 550),
+              url: release.htmlUrl,
+              authorLogin: release.authorLogin,
+              authorAvatarUrl: release.authorAvatarUrl,
+              authorUrl: release.authorUrl,
+              branch: null,
+              tag: release.tagName,
+              isPrerelease: release.prerelease,
+              previewImageUrl: extractFirstImageUrl(release.body) ?? release.assetImageUrl ?? null,
+              metadataFields: [
+                { name: 'Tag', value: `\`${release.tagName}\``, inline: true },
+                { name: 'Type', value: release.prerelease ? 'Pre-release' : 'Stable', inline: true }
+              ],
+              timestamp: release.publishedAt
+            });
+          }
+        } catch (err) {
+          logger.warn(`Direct release poll failed for ${repoFullName}:`, err);
         }
       }
 
@@ -681,11 +730,18 @@ export class GitHubPoller {
         }
       }
 
-      const newestEventId = maxEventId(eventsResult.events[0]?.id, account.lastEventId);
+      const newestEventId = eventsResult.events[0]?.id ?? account.lastEventId;
 
       if (!account.baselineInitialized) {
         for (const update of updates) {
           await this.db.markItemSeen(account.guildId, account.id, update.itemKey);
+          if (update.eventType === 'releases' && update.tag) {
+            await this.db.markItemSeen(
+              account.guildId,
+              account.id,
+              `release_tag:${update.repoFullName.toLowerCase()}:${update.tag.toLowerCase()}`
+            );
+          }
         }
         await this.db.updateAccountPollState(account.id, {
           etag: eventsResult.etag,
@@ -724,11 +780,23 @@ export class GitHubPoller {
         }
         await this.db.markItemSeen(account.guildId, account.id, update.itemKey);
 
-        if (update.itemKey.startsWith('event:') || update.itemKey.startsWith('workflow:')) {
+        if (
+          update.itemKey.startsWith('event:') ||
+          update.itemKey.startsWith('workflow:') ||
+          update.itemKey.startsWith('release:')
+        ) {
           const updateAgeMs = nowMs - Date.parse(update.timestamp);
           if (!Number.isNaN(updateAgeMs) && updateAgeMs > EVENT_UPDATE_MAX_AGE_MS) {
             continue;
           }
+        }
+
+        if (update.eventType === 'releases' && update.tag) {
+          const releaseTagKey = `release_tag:${update.repoFullName.toLowerCase()}:${update.tag.toLowerCase()}`;
+          if (await this.db.isItemSeen(account.guildId, account.id, releaseTagKey)) {
+            continue;
+          }
+          await this.db.markItemSeen(account.guildId, account.id, releaseTagKey);
         }
 
         if (update.eventType === 'commits' && update.headSha) {

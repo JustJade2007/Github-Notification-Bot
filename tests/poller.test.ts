@@ -11,7 +11,20 @@ import { encryptSecret } from '../src/utils/crypto.js';
 import { getEncryptionKey } from '../src/env.js';
 
 vi.mock('../src/discord/api.js', () => ({
-  ensureChannelWebhook: vi.fn(),
+  ensureChannelWebhook: vi.fn(
+    async (
+      _token: string,
+      _clientId: string,
+      _guildId: string,
+      _channelId: string,
+      _encryptionKey: CryptoKey,
+      existingWebhookId: string | null,
+      existingWebhookTokenEnc: string | null
+    ) => ({
+      webhookId: existingWebhookId ?? 'wh-1',
+      webhookTokenEnc: existingWebhookTokenEnc ?? 'enc'
+    })
+  ),
   sendWebhookNotification: vi.fn().mockResolvedValue({ ok: true, status: 204 })
 }));
 
@@ -97,7 +110,28 @@ function createMockD1(sqlite: Database.Database): D1Database {
 describe('GitHubPoller stale and duplicate event filtering', () => {
   const sqlites: Database.Database[] = [];
 
-  async function setupPoller(events: RawGitHubEvent[], lastEventId = '1000') {
+  async function setupPoller(
+    events: RawGitHubEvent[],
+    lastEventId = '1000',
+    options: {
+      accountScope?: 'repos' | 'activity';
+      ruleEvents?: Array<'commits' | 'releases'>;
+      repoEvents?: RawGitHubEvent[];
+      repoReleases?: Array<{
+        id: number;
+        tagName: string;
+        name: string;
+        body: string;
+        prerelease: boolean;
+        htmlUrl: string;
+        publishedAt: string;
+        authorLogin: string;
+        authorAvatarUrl: string | null;
+        authorUrl: string | null;
+        assetImageUrl: string | null;
+      }>;
+    } = {}
+  ) {
     const sqlite = new Database(':memory:');
     sqlites.push(sqlite);
     const d1 = createMockD1(sqlite);
@@ -130,10 +164,11 @@ describe('GitHubPoller stale and duplicate event filtering', () => {
     await db.createRule({
       guildId: 'guild-1',
       accountId: account.id,
+      accountScope: options.accountScope ?? 'repos',
       name: 'Discord Bot Updates',
       repoMode: 'include',
       repoList: ['Github-Notification-Bot'],
-      events: ['commits'],
+      events: options.ruleEvents ?? ['commits'],
       branchMode: 'all'
     });
 
@@ -143,6 +178,8 @@ describe('GitHubPoller stale and duplicate event filtering', () => {
         etag: '"etag-1"',
         events
       }),
+      fetchRepoEvents: vi.fn().mockResolvedValue(options.repoEvents ?? []),
+      fetchRepoReleases: vi.fn().mockResolvedValue(options.repoReleases ?? []),
       fetchRepoDefaultBranch: vi.fn().mockResolvedValue('main'),
       fetchRepoBranches: vi.fn().mockResolvedValue([]),
       fetchRecentRepoCommits: vi.fn().mockResolvedValue([]),
@@ -216,30 +253,83 @@ describe('GitHubPoller stale and duplicate event filtering', () => {
     expect(await db.isItemSeen('guild-1', account.id, 'event:2001')).toBe(true);
   });
 
-  it('skips events with id <= account.lastEventId', async () => {
+  it('does not drop newer ReleaseEvents whose numeric id is smaller than account.lastEventId', async () => {
     const twoMinutesAgo = new Date(Date.now() - 2 * 60 * 1000).toISOString();
-    const { db, account, poller } = await setupPoller(
+    const { poller } = await setupPoller(
       [
         {
-          id: '1000',
-          type: 'PushEvent',
+          id: '23342669640',
+          type: 'ReleaseEvent',
           actor: { login: 'JustJade2007' },
           repo: { name: 'JustJade2007/Github-Notification-Bot' },
           payload: {
-            ref: 'refs/heads/main',
-            before: '1111111111111111111111111111111111111111',
-            head: 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa',
-            size: 1,
-            commits: [{ sha: 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa', message: 'old id' }]
+            action: 'published',
+            release: {
+              tag_name: 'v0.1.12',
+              name: 'v0.1.12',
+              body: 'New release',
+              prerelease: false,
+              html_url: 'https://github.com/JustJade2007/Github-Notification-Bot/releases/tag/v0.1.12'
+            }
           },
           created_at: twoMinutesAgo
         }
       ],
-      '1000'
+      '30032523651',
+      { ruleEvents: ['releases'] }
     );
 
     const summary = await poller.runPollCycle(true);
-    expect(summary.notificationsSent).toBe(0);
-    expect(await db.isItemSeen('guild-1', account.id, 'event:1000')).toBe(false);
+    expect(summary.notificationsSent).toBe(1);
+  });
+
+  it('detects github-actions[bot] releases for repos-scoped rules without duplicates, and skips them for activity-scoped rules', async () => {
+    const twoMinutesAgo = new Date(Date.now() - 2 * 60 * 1000).toISOString();
+    const botReleaseEvent: RawGitHubEvent = {
+      id: '23342669641',
+      type: 'ReleaseEvent',
+      actor: { login: 'github-actions[bot]' },
+      repo: { name: 'JustJade2007/Github-Notification-Bot' },
+      payload: {
+        action: 'published',
+        release: {
+          tag_name: 'v0.1.13',
+          name: 'v0.1.13',
+          body: 'Automated release',
+          prerelease: false,
+          html_url: 'https://github.com/JustJade2007/Github-Notification-Bot/releases/tag/v0.1.13'
+        }
+      },
+      created_at: twoMinutesAgo
+    };
+    const directRelease = {
+      id: 481067201,
+      tagName: 'v0.1.13',
+      name: 'v0.1.13',
+      body: 'Automated release',
+      prerelease: false,
+      htmlUrl: 'https://github.com/JustJade2007/Github-Notification-Bot/releases/tag/v0.1.13',
+      publishedAt: twoMinutesAgo,
+      authorLogin: 'github-actions[bot]',
+      authorAvatarUrl: null,
+      authorUrl: null,
+      assetImageUrl: null
+    };
+
+    const reposScoped = await setupPoller([], '1000', {
+      accountScope: 'repos',
+      ruleEvents: ['releases'],
+      repoEvents: [botReleaseEvent],
+      repoReleases: [directRelease]
+    });
+    const reposSummary = await reposScoped.poller.runPollCycle(true);
+    expect(reposSummary.notificationsSent).toBe(1);
+
+    const activityScoped = await setupPoller([botReleaseEvent], '1000', {
+      accountScope: 'activity',
+      ruleEvents: ['releases']
+    });
+    const activitySummary = await activityScoped.poller.runPollCycle(true);
+    expect(activitySummary.notificationsSent).toBe(0);
   });
 });

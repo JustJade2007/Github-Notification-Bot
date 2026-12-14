@@ -10,7 +10,7 @@ import type {
 } from './types.js';
 
 const GITHUB_API_BASE = 'https://api.github.com';
-const USER_AGENT = 'Github-Notification-Bot/0.2.29';
+const USER_AGENT = 'Github-Notification-Bot/0.2.30';
 
 export interface EventsFetchResult {
   notModified: boolean;
@@ -63,6 +63,20 @@ export interface RepoIssueRecord {
   userLogin: string;
   userAvatarUrl: string | null;
   userUrl: string | null;
+}
+
+export interface RepoReleaseRecord {
+  id: number;
+  tagName: string;
+  name: string;
+  body: string;
+  prerelease: boolean;
+  htmlUrl: string;
+  publishedAt: string;
+  authorLogin: string;
+  authorAvatarUrl: string | null;
+  authorUrl: string | null;
+  assetImageUrl: string | null;
 }
 
 export class GitHubClient {
@@ -341,6 +355,27 @@ export class GitHubClient {
     accountType: AccountType,
     token?: string
   ): Promise<string[]> {
+    if (accountType === 'user' && token) {
+      const authEndpoint = `${GITHUB_API_BASE}/user/repos?affiliation=owner&sort=pushed&per_page=20`;
+      const authRes = await this.fetchWithAuthFallback(authEndpoint, token);
+      if (authRes.ok) {
+        const authRepos = (await authRes.json()) as Array<{
+          full_name?: string;
+          owner?: { login?: string };
+        }>;
+        const owned = authRepos
+          .filter(
+            (r) =>
+              Boolean(r.full_name) &&
+              r.owner?.login?.toLowerCase() === login.toLowerCase()
+          )
+          .map((r) => r.full_name!);
+        if (owned.length > 0) {
+          return owned;
+        }
+      }
+    }
+
     const endpoint =
       accountType === 'org'
         ? `${GITHUB_API_BASE}/orgs/${encodeURIComponent(login)}/repos?sort=pushed&per_page=20`
@@ -354,6 +389,63 @@ export class GitHubClient {
 
     const repos = (await res.json()) as Array<{ full_name: string }>;
     return repos.map((r) => r.full_name);
+  }
+
+  async fetchRepoEvents(repoFullName: string, token?: string): Promise<RawGitHubEvent[]> {
+    const endpoint = `${GITHUB_API_BASE}/repos/${repoFullName}/events?per_page=30`;
+    const res = await this.fetchWithAuthFallback(endpoint, token);
+    if (!res.ok) {
+      return [];
+    }
+    return (await res.json()) as RawGitHubEvent[];
+  }
+
+  async fetchRepoReleases(repoFullName: string, token?: string): Promise<RepoReleaseRecord[]> {
+    const endpoint = `${GITHUB_API_BASE}/repos/${repoFullName}/releases?per_page=5`;
+    const res = await this.fetchWithAuthFallback(endpoint, token);
+    if (!res.ok) {
+      return [];
+    }
+
+    const data = (await res.json()) as Array<{
+      id?: number;
+      tag_name?: string;
+      name?: string | null;
+      body?: string | null;
+      draft?: boolean;
+      prerelease?: boolean;
+      html_url?: string;
+      created_at?: string;
+      published_at?: string | null;
+      author?: { login?: string; avatar_url?: string; html_url?: string };
+      assets?: Array<{ browser_download_url?: string; content_type?: string }>;
+    }>;
+
+    return data
+      .filter((r) => Boolean(r.id) && !r.draft)
+      .map((r) => {
+        const tagName = r.tag_name ?? 'release';
+        const assetImageUrl =
+          r.assets?.find(
+            (a) =>
+              a.browser_download_url?.startsWith('https://') &&
+              (a.content_type?.startsWith('image/') ||
+                /\.(?:png|jpe?g|webp|gif)(?:\?|$)/i.test(a.browser_download_url))
+          )?.browser_download_url ?? null;
+        return {
+          id: r.id!,
+          tagName,
+          name: r.name?.trim() || tagName,
+          body: r.body ?? '',
+          prerelease: Boolean(r.prerelease),
+          htmlUrl: r.html_url ?? `https://github.com/${repoFullName}/releases`,
+          publishedAt: r.published_at ?? r.created_at ?? new Date().toISOString(),
+          authorLogin: r.author?.login ?? repoFullName.split('/')[0] ?? 'unknown',
+          authorAvatarUrl: r.author?.avatar_url ?? null,
+          authorUrl: r.author?.html_url ?? null,
+          assetImageUrl
+        };
+      });
   }
 
   async fetchAccountRepoDetails(

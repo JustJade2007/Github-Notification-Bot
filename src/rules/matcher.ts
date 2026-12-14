@@ -59,12 +59,26 @@ export function matchesRepo(update: GitHubUpdate, rule: NotificationRule): boole
 }
 
 /**
+ * Checks whether an update matches the rule's accountScope:
+ * - `repos`: event occurred in a repository owned by the tracked account (including other contributors/bots).
+ * - `activity`: event was authored/triggered by the tracked account (including on other people's repositories).
+ */
+export function matchesAccountScope(update: GitHubUpdate, rule: NotificationRule): boolean {
+  if (rule.accountScope === 'activity') {
+    return update.authorLogin.toLowerCase() === update.accountLogin.toLowerCase();
+  }
+  const repoOwner = update.repoFullName.split('/')[0] ?? '';
+  return repoOwner.toLowerCase() === update.accountLogin.toLowerCase();
+}
+
+/**
  * Returns all enabled rules that match the incoming GitHubUpdate.
  */
 export function matchRules(update: GitHubUpdate, rules: NotificationRule[]): NotificationRule[] {
   return rules.filter((rule) => {
     if (!rule.enabled) return false;
     if (!ruleMatchesEventType(rule.events, update.eventType)) return false;
+    if (!matchesAccountScope(update, rule)) return false;
     if (!matchesRepo(update, rule)) return false;
 
     if (update.eventType === 'releases' && update.isPrerelease && !rule.includePrereleases) {

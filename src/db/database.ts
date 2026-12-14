@@ -1,6 +1,7 @@
 import { redactSecrets } from '../utils/redact.js';
 import {
   expandEventTypeFilter,
+  type AccountScope,
   type AccountType,
   type AuditLogEntry,
   type BranchMode,
@@ -52,6 +53,7 @@ interface NotificationRuleRow {
   guild_id: string;
   account_id: number;
   account_login?: string;
+  account_scope?: AccountScope;
   name: string;
   repo_mode: RepoMode;
   repo_list: string;
@@ -454,6 +456,7 @@ export class BotDatabase {
       guildId: row.guild_id,
       accountId: row.account_id,
       accountLogin: row.account_login,
+      accountScope: row.account_scope ?? 'repos',
       name: row.name,
       repoMode: row.repo_mode,
       repoList: safeJsonArray<string>(row.repo_list),
@@ -481,6 +484,7 @@ export class BotDatabase {
   async createRule(input: {
     guildId: string;
     accountId: number;
+    accountScope?: AccountScope;
     name: string;
     repoMode: RepoMode;
     repoList: string[];
@@ -503,15 +507,16 @@ export class BotDatabase {
     const res = await this.db
       .prepare(
         `INSERT INTO notification_rules (
-          guild_id, account_id, name, repo_mode, repo_list, events,
+          guild_id, account_id, account_scope, name, repo_mode, repo_list, events,
           branch_mode, branch_filter, include_prereleases, role_ids, ping_cooldown_minutes,
           message_template, embed_color, show_previews, image_url, webhook_name,
           channel_id, webhook_id, webhook_token_enc, enabled, created_at, updated_at
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?)`
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?)`
       )
       .bind(
         input.guildId,
         input.accountId,
+        input.accountScope ?? 'repos',
         input.name,
         input.repoMode,
         JSON.stringify(input.repoList),
@@ -595,6 +600,7 @@ export class BotDatabase {
     ruleId: number,
     patch: Partial<{
       name: string;
+      accountScope: AccountScope;
       repoMode: RepoMode;
       repoList: string[];
       events: EventType[];
@@ -620,6 +626,10 @@ export class BotDatabase {
     if (patch.name !== undefined) {
       sets.push('name = ?');
       values.push(patch.name);
+    }
+    if (patch.accountScope !== undefined) {
+      sets.push('account_scope = ?');
+      values.push(patch.accountScope);
     }
     if (patch.repoMode !== undefined) {
       sets.push('repo_mode = ?');

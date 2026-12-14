@@ -1,4 +1,10 @@
-import { ALL_EVENT_TYPES, type BranchMode, type EventType, type RepoMode } from '../db/types.js';
+import {
+  ALL_EVENT_TYPES,
+  type AccountScope,
+  type BranchMode,
+  type EventType,
+  type RepoMode
+} from '../db/types.js';
 import {
   editInteractionResponse,
   ensureChannelWebhook,
@@ -187,8 +193,10 @@ export const ruleCommand: CommandHandler = {
                   : `${r.branchMode}: \`${r.branchFilter ?? 'none'}\``;
             const cooldownText =
               r.pingCooldownMinutes > 0 ? `${r.pingCooldownMinutes}m` : 'Off';
+            const scopeText =
+              r.accountScope === 'activity' ? "user's edits" : "user's repos";
             return [
-              `**${r.name}** [${status}] — Account: \`${r.accountLogin ?? r.accountId}\``,
+              `**${r.name}** [${status}] — Account: \`${r.accountLogin ?? r.accountId}\` (${scopeText})`,
               `Events: \`${r.events.join(', ')}\` • Repos: ${repoText}`,
               `Channel: ${channelText} • Pings: ${rolesText} (Cooldown: ${cooldownText}) • Branches: ${branchText}`
             ].join('\n');
@@ -228,10 +236,13 @@ export const ruleCommand: CommandHandler = {
           }
         }
 
+        const accountScope =
+          (getStringOption(options, 'account_scope') as AccountScope | null) ?? 'repos';
         return startRuleBuilder(interaction, ctx, {
           mode: 'create',
           name: nameOpt,
           accountLogin: accountOpt,
+          accountScope,
           events: parsedEvents,
           repoMode: resolveDefaultRepoMode(explicitRepoMode, repoList),
           repoList,
@@ -278,6 +289,8 @@ export const ruleCommand: CommandHandler = {
           if (subcommand === 'create') {
             const name = (getStringOption(options, 'name') ?? '').trim();
             const accountLogin = (getStringOption(options, 'account') ?? '').trim();
+            const accountScope =
+              (getStringOption(options, 'account_scope') as AccountScope | null) ?? 'repos';
             const eventsRaw = getStringOption(options, 'events') ?? '';
             const repoList = parseCsvList(getStringOption(options, 'repos'));
             const explicitRepoMode = getStringOption(options, 'repo_mode') as RepoMode | null;
@@ -374,6 +387,7 @@ export const ruleCommand: CommandHandler = {
             const created = await ctx.db.createRule({
               guildId,
               accountId: account.id,
+              accountScope,
               name,
               repoMode,
               repoList,
@@ -556,6 +570,7 @@ export const ruleCommand: CommandHandler = {
           }
 
           if (subcommand === 'edit') {
+            const accountScope = getStringOption(options, 'account_scope') as AccountScope | null;
             const eventsRaw = getStringOption(options, 'events');
             const repoMode = getStringOption(options, 'repo_mode') as RepoMode | null;
             const reposRaw = getStringOption(options, 'repos');
@@ -571,6 +586,7 @@ export const ruleCommand: CommandHandler = {
             const imageUrlRaw = getStringOption(options, 'image_url');
 
             const patch: Parameters<typeof ctx.db.updateRule>[1] = {};
+            if (accountScope) patch.accountScope = accountScope;
             if (eventsRaw) patch.events = parseEventsInput(eventsRaw);
             if (repoMode) patch.repoMode = repoMode;
             if (reposRaw !== null) {

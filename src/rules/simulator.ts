@@ -1,6 +1,6 @@
 import { ruleMatchesEventType, type EventType, type NotificationRule } from '../db/types.js';
 import type { GitHubUpdate } from '../github/types.js';
-import { matchesBranch, matchesRepo } from './matcher.js';
+import { matchesAccountScope, matchesBranch, matchesRepo } from './matcher.js';
 
 export function buildSimulatedUpdate(params: {
   accountLogin: string;
@@ -268,6 +268,17 @@ export function explainRuleMismatch(update: GitHubUpdate, rule: NotificationRule
     reasons.push(
       `Event \`${update.eventType}\` is not in rule events (\`${rule.events.join(', ')}\`).`
     );
+  }
+  if (!matchesAccountScope(update, rule)) {
+    if (rule.accountScope === 'activity') {
+      reasons.push(
+        `Author \`${update.authorLogin}\` does not match tracked account \`${update.accountLogin}\` (\`account_scope: activity\`).`
+      );
+    } else {
+      reasons.push(
+        `Repository \`${update.repoFullName}\` is not owned by \`${update.accountLogin}\` (\`account_scope: repos\`).`
+      );
+    }
   }
   if (!matchesRepo(update, rule)) {
     reasons.push(

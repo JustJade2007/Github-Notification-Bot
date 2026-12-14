@@ -10,6 +10,7 @@ function makeRule(overrides: Partial<NotificationRule> = {}): NotificationRule {
     id: 1,
     guildId: '100',
     accountId: 1,
+    accountScope: 'repos',
     name: 'default',
     repoMode: 'all',
     repoList: [],
@@ -181,5 +182,37 @@ describe('rule matcher', () => {
     });
     expect(simRepoDeleted.eventType).toBe('repo_deleted');
     expect(simRepoDeleted.url).toBe('https://github.com/octo');
+  });
+
+  it('distinguishes accountScope "repos" vs "activity"', () => {
+    const reposRule = makeRule({ accountScope: 'repos', events: ['releases'] });
+    const activityRule = makeRule({ accountScope: 'activity', events: ['releases'] });
+
+    const botReleaseOnOwnedRepo = makeUpdate({
+      eventType: 'releases',
+      accountLogin: 'octo',
+      repoFullName: 'octo/app',
+      authorLogin: 'github-actions[bot]',
+      branch: null
+    });
+    expect(matchRules(botReleaseOnOwnedRepo, [reposRule])).toHaveLength(1);
+    expect(matchRules(botReleaseOnOwnedRepo, [activityRule])).toHaveLength(0);
+    expect(explainRuleMismatch(botReleaseOnOwnedRepo, activityRule)[0]).toContain(
+      'account_scope: activity'
+    );
+
+    const userActivityOnExternalRepo = makeUpdate({
+      eventType: 'releases',
+      accountLogin: 'octo',
+      repoFullName: 'other/lib',
+      repoShortName: 'lib',
+      authorLogin: 'octo',
+      branch: null
+    });
+    expect(matchRules(userActivityOnExternalRepo, [reposRule])).toHaveLength(0);
+    expect(matchRules(userActivityOnExternalRepo, [activityRule])).toHaveLength(1);
+    expect(explainRuleMismatch(userActivityOnExternalRepo, reposRule)[0]).toContain(
+      'account_scope: repos'
+    );
   });
 });

@@ -60,6 +60,7 @@ function makeSession(overrides: Partial<RuleBuilderSession> = {}): RuleBuilderSe
     mode: 'create',
     name: '',
     accountLogin: '',
+    accountScope: 'repos',
     events: ['commits', 'issue_created'],
     repoMode: 'all',
     repoList: [],
@@ -117,6 +118,10 @@ describe('interactive Discord UI builders', () => {
       sampleAccounts
     );
     const readyRows = ready.components as ActionRowLike[];
+    const scopeBtn = readyRows[3]?.components.find((c) =>
+      c.custom_id?.endsWith(':toggle_scope')
+    );
+    expect(scopeBtn?.label).toBe("Scope: User's Repos");
     const readySaveBtn = readyRows[readyRows.length - 1]?.components.find((c) =>
       c.custom_id?.endsWith(':save')
     );
