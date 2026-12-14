@@ -2,6 +2,11 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.2.31] - 2026-12-13
+
+### Changed
+- When a GitHub Actions / workflow bot (`github-actions[bot]` or `github-actions`) performs an action such as publishing a release, notification embeds, thumbnails, contributor cards, and `{author}` templates now display the repository name and the repository owner's profile picture instead of the bot's name and avatar.
+
 ## [0.2.30] - 2026-12-13
 
 ### Added

@@ -17,6 +17,7 @@ const baseRule: NotificationRule = {
   id: 1,
   guildId: '100',
   accountId: 1,
+  accountScope: 'repos',
   name: 'releases-rule',
   repoMode: 'all',
   repoList: [],
@@ -346,5 +347,40 @@ describe('embeds & templates', () => {
     };
 
     expect(renderMessageContent(update, baseRule, true)).toBe('New Release on octo/bot (v0.2.0)');
+  });
+
+  it('displays repo name and owner PFP when an action is done by github-actions[bot]', () => {
+    const update: GitHubUpdate = {
+      itemKey: 'release:justjade2007/streamers-overlay:481067201',
+      eventType: 'releases',
+      accountLogin: 'JustJade2007',
+      repoFullName: 'JustJade2007/Streamers-Overlay',
+      repoShortName: 'Streamers-Overlay',
+      repoUrl: 'https://github.com/JustJade2007/Streamers-Overlay',
+      title: 'Release published: Streamers-Overlay v0.1.12',
+      description: 'Automated release notes',
+      url: 'https://github.com/JustJade2007/Streamers-Overlay/releases/tag/v0.1.12',
+      authorLogin: 'github-actions[bot]',
+      authorAvatarUrl: 'https://avatars.githubusercontent.com/in/15368?v=4',
+      authorUrl: 'https://github.com/apps/github-actions',
+      branch: null,
+      tag: 'v0.1.12',
+      isPrerelease: false,
+      timestamp: '2026-12-14T03:28:13Z'
+    };
+
+    const embed = buildUpdateEmbed(update, baseRule);
+    expect(embed.author?.name).toBe('Streamers-Overlay');
+    expect(embed.author?.icon_url).toBe('https://github.com/JustJade2007.png');
+    expect(embed.author?.url).toBe('https://github.com/JustJade2007/Streamers-Overlay');
+    expect(embed.thumbnail?.url).toBe('https://github.com/JustJade2007.png');
+
+    const templatedRule: NotificationRule = {
+      ...baseRule,
+      messageTemplate: '{author} released {tag}'
+    };
+    expect(renderMessageContent(update, templatedRule, true)).toBe(
+      'Streamers-Overlay released v0.1.12'
+    );
   });
 });

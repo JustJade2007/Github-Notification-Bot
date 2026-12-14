@@ -185,6 +185,42 @@ export function shouldPingRoles(
   return nowMs - lastMs >= rule.pingCooldownMinutes * 60_000;
 }
 
+function isActionsBotLogin(login: string | null | undefined): boolean {
+  const normalized = (login ?? '').trim().toLowerCase();
+  return normalized === 'github-actions[bot]' || normalized === 'github-actions';
+}
+
+function getRepoOwnerAvatarUrl(update: GitHubUpdate): { owner: string; avatarUrl: string } {
+  const owner = update.repoFullName.split('/')[0] || update.accountLogin;
+  return {
+    owner,
+    avatarUrl: `https://github.com/${encodeURIComponent(owner)}.png`
+  };
+}
+
+function resolveDisplayAuthor(update: GitHubUpdate): {
+  authorName: string;
+  headerName: string;
+  iconUrl: string | undefined;
+  url: string;
+} {
+  if (isActionsBotLogin(update.authorLogin)) {
+    const { avatarUrl } = getRepoOwnerAvatarUrl(update);
+    return {
+      authorName: update.repoShortName,
+      headerName: update.repoShortName,
+      iconUrl: avatarUrl,
+      url: update.repoUrl
+    };
+  }
+  return {
+    authorName: update.authorLogin,
+    headerName: `${update.authorLogin} • ${update.repoFullName}`,
+    iconUrl: update.authorAvatarUrl ?? undefined,
+    url: update.authorUrl ?? update.repoUrl
+  };
+}
+
 export function renderMessageContent(
   update: GitHubUpdate,
   rule: NotificationRule,
@@ -195,12 +231,13 @@ export function renderMessageContent(
     return roles;
   }
 
+  const displayAuthor = resolveDisplayAuthor(update);
   const replaced = rule.messageTemplate
     .replaceAll('{repo}', update.repoFullName)
     .replaceAll('{account}', update.accountLogin)
     .replaceAll('{event}', EVENT_LABELS[update.eventType])
     .replaceAll('{branch}', update.branch ?? 'N/A')
-    .replaceAll('{author}', update.authorLogin)
+    .replaceAll('{author}', displayAuthor.authorName)
     .replaceAll('{tag}', update.tag ?? 'N/A')
     .replaceAll('{roles}', roles)
     .replaceAll('{url}', update.url);
@@ -213,7 +250,21 @@ export function renderMessageContent(
 
 export function resolveContributors(update: GitHubUpdate): ContributorInfo[] {
   const map = new Map<string, ContributorInfo>();
-  for (const c of update.contributors ?? []) {
+  const ownerInfo = getRepoOwnerAvatarUrl(update);
+  const normalizeBotContributor = (c: ContributorInfo): ContributorInfo => {
+    if (!isActionsBotLogin(c.login) && !isActionsBotLogin(c.name)) {
+      return c;
+    }
+    return {
+      login: ownerInfo.owner,
+      name: update.repoShortName,
+      avatarUrl: ownerInfo.avatarUrl,
+      profileUrl: update.repoUrl
+    };
+  };
+
+  for (const rawC of update.contributors ?? []) {
+    const c = normalizeBotContributor(rawC);
     const key = c.login.toLowerCase();
     if (!map.has(key)) {
       map.set(key, c);
@@ -221,26 +272,28 @@ export function resolveContributors(update: GitHubUpdate): ContributorInfo[] {
   }
 
   for (const commit of update.commits ?? []) {
-    const login = commit.authorLogin ?? commit.authorName;
-    if (!login) continue;
-    const key = login.toLowerCase();
+    const rawLogin = commit.authorLogin ?? commit.authorName;
+    if (!rawLogin) continue;
+    const c = normalizeBotContributor({
+      login: rawLogin,
+      name: commit.authorName || rawLogin,
+      avatarUrl: commit.authorAvatarUrl ?? `https://github.com/${rawLogin}.png`,
+      profileUrl: `https://github.com/${rawLogin}`
+    });
+    const key = c.login.toLowerCase();
     if (!map.has(key)) {
-      map.set(key, {
-        login,
-        name: commit.authorName || login,
-        avatarUrl: commit.authorAvatarUrl ?? `https://github.com/${login}.png`,
-        profileUrl: `https://github.com/${login}`
-      });
+      map.set(key, c);
     }
   }
 
   if (map.size === 0 && update.authorLogin) {
-    map.set(update.authorLogin.toLowerCase(), {
+    const c = normalizeBotContributor({
       login: update.authorLogin,
       name: update.authorLogin,
       avatarUrl: update.authorAvatarUrl ?? `https://github.com/${update.authorLogin}.png`,
       profileUrl: update.authorUrl ?? `https://github.com/${update.authorLogin}`
     });
+    map.set(c.login.toLowerCase(), c);
   }
 
   return [...map.values()];
@@ -248,14 +301,15 @@ export function resolveContributors(update: GitHubUpdate): ContributorInfo[] {
 
 export function buildUpdateEmbed(update: GitHubUpdate, rule: NotificationRule): APIEmbed {
   const color = parseEmbedColor(rule.embedColor, EVENT_COLORS[update.eventType]);
+  const displayAuthor = resolveDisplayAuthor(update);
   const embed: APIEmbed = {
     color,
     title: update.title.slice(0, 256),
     url: update.url,
     author: {
-      name: `${update.authorLogin} • ${update.repoFullName}`,
-      icon_url: update.authorAvatarUrl ?? undefined,
-      url: update.authorUrl ?? update.repoUrl
+      name: displayAuthor.headerName,
+      icon_url: displayAuthor.iconUrl,
+      url: displayAuthor.url
     },
     footer: {
       text: `${EVENT_LABELS[update.eventType]} • Rule: ${rule.name}`
@@ -319,8 +373,8 @@ export function buildUpdateEmbed(update: GitHubUpdate, rule: NotificationRule): 
   }
 
   if (rule.showPreviews !== false) {
-    if (update.authorAvatarUrl) {
-      embed.thumbnail = { url: update.authorAvatarUrl };
+    if (displayAuthor.iconUrl) {
+      embed.thumbnail = { url: displayAuthor.iconUrl };
     }
 
     const previewUrl =
