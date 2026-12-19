@@ -38,9 +38,13 @@ interface DiscordChannelRecord {
   guild_id?: string;
 }
 
+export function normalizeBotToken(botToken: string): string {
+  return botToken.trim().replace(/^Bot\s+/i, '');
+}
+
 function authHeaders(botToken: string): Record<string, string> {
   return {
-    Authorization: `Bot ${botToken}`,
+    Authorization: `Bot ${normalizeBotToken(botToken)}`,
     'Content-Type': 'application/json'
   };
 }
@@ -259,6 +263,11 @@ export async function ensureChannelWebhook(
   const channelRes = await fetch(`${DISCORD_API_BASE}/channels/${channelId}`, {
     headers: authHeaders(botToken)
   });
+  if (channelRes.status === 401) {
+    throw new Error(
+      `Discord rejected DISCORD_TOKEN (401 Unauthorized) while accessing channel ${channelId}. Verify the DISCORD_TOKEN secret in GitHub Actions / Cloudflare Workers.`
+    );
+  }
   if (!channelRes.ok) {
     throw new Error(`Channel ${channelId} could not be accessed (${channelRes.status}).`);
   }

@@ -1,6 +1,7 @@
 import type { BotDatabase } from '../db/database.js';
 import type { WorkerEnv } from '../env.js';
 import { logger } from '../utils/logger.js';
+import { normalizeBotToken } from './api.js';
 import { BOT_ICON_RAW_URL, BOT_VERSION, ISSUES_URL, REPO_URL } from './profile.js';
 import { ButtonStyle, ComponentType, type APIEmbed } from './types.js';
 
@@ -61,7 +62,7 @@ export async function findGuildBotInviterId(
   guildId: string
 ): Promise<string | null> {
   const headers = {
-    Authorization: `Bot ${botToken}`,
+    Authorization: `Bot ${normalizeBotToken(botToken)}`,
     'Content-Type': 'application/json'
   };
 
@@ -126,7 +127,7 @@ export async function sendWelcomeDmIfNeeded(
   }
 
   const headers = {
-    Authorization: `Bot ${botToken}`,
+    Authorization: `Bot ${normalizeBotToken(botToken)}`,
     'Content-Type': 'application/json'
   };
 

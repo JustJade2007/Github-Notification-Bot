@@ -2,6 +2,7 @@ import type { BotDatabase } from '../db/database.js';
 import type { WorkerEnv } from '../env.js';
 import { logger } from '../utils/logger.js';
 import { redactSecrets } from '../utils/redact.js';
+import { normalizeBotToken } from './api.js';
 import { BOT_ICON_RAW_URL, BOT_VERSION, ISSUES_URL } from './profile.js';
 import { ButtonStyle, ComponentType } from './types.js';
 import { findGuildBotInviterId } from './welcome.js';
@@ -82,7 +83,7 @@ export async function notifyGuildAdminOfError(
     const safeError = redactSecrets(input.errorMessage).slice(0, 1000);
 
     const headers = {
-      Authorization: `Bot ${botToken}`,
+      Authorization: `Bot ${normalizeBotToken(botToken)}`,
       'Content-Type': 'application/json'
     };
 

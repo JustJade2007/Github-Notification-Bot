@@ -2,9 +2,34 @@ import { ruleMatchesEventType, type BranchMode, type NotificationRule } from '..
 import type { GitHubUpdate } from '../github/types.js';
 
 function wildcardMatch(value: string, pattern: string): boolean {
-  const escaped = pattern.replace(/[.+?^${}()|[\]\\]/g, '\\$&').replace(/\*/g, '.*');
-  const regex = new RegExp(`^${escaped}$`, 'i');
-  return regex.test(value);
+  const v = value.toLowerCase();
+  const p = pattern.toLowerCase();
+  let vi = 0;
+  let pi = 0;
+  let starIdx = -1;
+  let matchIdx = 0;
+
+  while (vi < v.length) {
+    if (pi < p.length && p[pi] === v[vi]) {
+      vi += 1;
+      pi += 1;
+    } else if (pi < p.length && p[pi] === '*') {
+      starIdx = pi;
+      matchIdx = vi;
+      pi += 1;
+    } else if (starIdx !== -1) {
+      pi = starIdx + 1;
+      matchIdx += 1;
+      vi = matchIdx;
+    } else {
+      return false;
+    }
+  }
+
+  while (pi < p.length && p[pi] === '*') {
+    pi += 1;
+  }
+  return pi === p.length;
 }
 
 /**

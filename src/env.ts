@@ -64,6 +64,9 @@ export async function getEncryptionKey(env: WorkerEnv): Promise<CryptoKey> {
   if (raw && raw.length > 0) {
     return importEncryptionKey(raw);
   }
+  if (env.DEPLOY_BRANCH === 'release') {
+    throw new Error('ENCRYPTION_KEY secret is required in production (release) deployments.');
+  }
   logger.warn(
     'ENCRYPTION_KEY secret is not set; using fallback key derived from DISCORD_CLIENT_ID. Set ENCRYPTION_KEY in production!'
   );

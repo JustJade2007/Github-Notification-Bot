@@ -319,7 +319,9 @@ export default {
             }).catch(() => undefined)
           );
         }
-        return ephemeralText(`Error: ${msg}`);
+        return ephemeralText(
+          'An unexpected error occurred while processing this interaction. Please try again later.'
+        );
       }
     };
 

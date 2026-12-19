@@ -2,6 +2,17 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.2.40] - 2026-12-19
+
+### Security
+- **Ed25519 Replay Protection & Error Redaction**: Enforced 5-minute timestamp freshness and strict key/signature byte lengths in `verifyDiscordRequest()` (`src/discord/verify.ts`), and returned generic error responses to Discord users while keeping full details server-side / in redacted Admin Error DMs (`src/worker.ts`).
+- **Authorization & Info Disclosure Fixes** (`src/commands/info.ts`): Restricted `/history changes` and `/help topic:repos` (capped to 3 accounts) to Bot Admins, and prevented `/status` from exposing global account counts outside a server.
+- **ReDoS & Crypto Hardening**: Replaced regex-based `wildcardMatch()` (`src/rules/matcher.ts`) with a linear-time glob matcher, and required `ENCRYPTION_KEY` in production (`release`) deployments (`src/env.ts`).
+- **CI/CD Hardening** (`.github/workflows/ci-deploy.yml`, `.github/workflows/sync-beta.yml`): Added explicit `permissions: { contents: read }`, eliminated shell interpolation of branch names via `env: TARGET_BRANCH`, and upgraded `actions/checkout` and `actions/setup-node` to `v5` (Node 24).
+
+### Fixed
+- Added `normalizeBotToken()` (`src/discord/api.ts`, `src/discord/welcome.ts`, `src/discord/errorNotifier.ts`) to strip accidental whitespace or duplicate `Bot ` prefixes from `DISCORD_TOKEN` and improved `401` diagnostic messages in `ensureChannelWebhook()`.
+
 ## [0.2.39] - 2026-12-19
 
 ### Changed

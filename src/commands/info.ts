@@ -1,6 +1,7 @@
 import type { EventType } from '../db/types.js';
 import { editInteractionResponse, fetchCurrentApplication } from '../discord/api.js';
 import { PRESET_COLORS } from '../discord/embeds.js';
+import { isBotAdmin } from '../discord/permissions.js';
 import {
   BOT_BANNER_RAW_URL,
   BOT_ICON_RAW_URL,
@@ -140,6 +141,13 @@ export const historyCommand: CommandHandler = {
     }
 
     if (subcommand === 'changes') {
+      const guildConfig = await ctx.db.ensureGuildConfig(guildId, getDefaultPollInterval(ctx.env));
+      if (!isBotAdmin(interaction.member, guildConfig)) {
+        return ephemeralText(
+          'You need Administrator, Manage Server, or the Bot Admin role to view configuration change history.'
+        );
+      }
+
       const result = await ctx.db.listAuditLogs(guildId, { page, pageSize: 8 });
       if (result.items.length === 0) {
         return ephemeralText('No configuration changes recorded yet.');
@@ -173,7 +181,9 @@ async function buildStatusPayload(
   const lastCycle = await ctx.db.getMeta('last_poll_cycle_at');
   const lastStatus = await ctx.db.getMeta('last_poll_status');
 
-  const accounts = await ctx.db.listTrackedAccounts(interaction.guild_id ?? undefined);
+  const accounts = interaction.guild_id
+    ? await ctx.db.listTrackedAccounts(interaction.guild_id)
+    : null;
   const guildConfig = interaction.guild_id
     ? await ctx.db.getGuildConfig(interaction.guild_id)
     : null;
@@ -225,7 +235,11 @@ async function buildStatusPayload(
           { name: 'Version', value: `v${BOT_VERSION}`, inline: true },
           { name: 'Server Branch', value: branchText, inline: true },
           { name: 'Runtime', value: 'Cloudflare Workers + D1', inline: true },
-          { name: 'Tracked Accounts', value: `${accounts.length}`, inline: true },
+          {
+            name: 'Tracked Accounts',
+            value: accounts !== null ? `${accounts.length}` : 'N/A (run in a server)',
+            inline: true
+          },
           {
             name: 'Last Poll Cycle',
             value: lastCycle ? `<t:${Math.floor(Date.parse(lastCycle) / 1000)}:R>` : 'Pending',
@@ -524,6 +538,11 @@ export const helpCommand: CommandHandler = {
 
       const guildId = interaction.guild_id;
       const guildConfig = await ctx.db.ensureGuildConfig(guildId, getDefaultPollInterval(ctx.env));
+      if (!isBotAdmin(interaction.member, guildConfig)) {
+        return ephemeralText(
+          'You need Administrator, Manage Server, or the Bot Admin role to inspect visible repositories.'
+        );
+      }
       const accounts = await ctx.db.listTrackedAccounts(guildId);
 
       if (accounts.length === 0) {
@@ -541,7 +560,7 @@ export const helpCommand: CommandHandler = {
               : ctx.env.GITHUB_TOKEN?.trim() || undefined;
 
             const fields: Array<{ name: string; value: string; inline?: boolean }> = [];
-            for (const account of accounts.slice(0, 6)) {
+            for (const account of accounts.slice(0, 3)) {
               try {
                 const repos = await ctx.github.fetchAccountRepos(
                   account.githubLogin,

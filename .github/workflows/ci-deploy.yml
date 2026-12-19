@@ -17,6 +17,9 @@ on:
   delete:
   workflow_dispatch:
 
+permissions:
+  contents: read
+
 jobs:
   ci:
     name: Typecheck, Lint, Test & Build
@@ -24,10 +27,10 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@v5
 
       - name: Setup Node.js 22
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@v5
         with:
           node-version: '22'
           cache: 'npm'
@@ -69,12 +72,12 @@ jobs:
       GITHUB_APP_PRIVATE_KEY: ${{ secrets.GH_APP_PRIVATE_KEY }}
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@v5
         with:
           fetch-depth: 0
 
       - name: Setup Node.js 22
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@v5
         with:
           node-version: '22'
           cache: 'npm'
@@ -84,8 +87,10 @@ jobs:
 
       - name: Compute Worker target for branch
         id: target
+        env:
+          TARGET_BRANCH: ${{ github.ref_name }}
         run: |
-          BRANCH="${{ github.ref_name }}"
+          BRANCH="$TARGET_BRANCH"
           if [ "$BRANCH" = "release" ]; then
             echo "is_release=true" >> "$GITHUB_OUTPUT"
             echo "worker_name=github-notification-bot" >> "$GITHUB_OUTPUT"
@@ -254,10 +259,10 @@ jobs:
       CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@v5
 
       - name: Setup Node.js 22
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@v5
         with:
           node-version: '22'
           cache: 'npm'
@@ -267,8 +272,10 @@ jobs:
 
       - name: Delete branch Worker and revert servers to release
         if: env.CLOUDFLARE_API_TOKEN != '' && env.CLOUDFLARE_ACCOUNT_ID != ''
+        env:
+          TARGET_BRANCH: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.ref || github.event.ref }}
         run: |
-          BRANCH="${{ github.event_name == 'pull_request' && github.event.pull_request.head.ref || github.event.ref }}"
+          BRANCH="$TARGET_BRANCH"
           SLUG=$(printf '%s' "$BRANCH" | tr '[:upper:]' '[:lower:]' | sed -E 's/[^a-z0-9-]+/-/g; s/^-+//; s/-+$//' | cut -c1-30)
           [ -z "$SLUG" ] && SLUG="branch"
           WORKER_NAME="github-notification-bot-b-${SLUG}"
