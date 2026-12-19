@@ -22,7 +22,7 @@ Include steps to reproduce, affected files/commands, and potential impact so it 
 
 ### 1. Request Verification & Safe Diagnostics
 - **Ed25519 Signature Verification** (`src/discord/verify.ts`, `src/worker.ts`): Every incoming Discord HTTP Interaction (`POST`) is verified via Web Crypto (`Ed25519` / `NODE-ED25519`) against `DISCORD_PUBLIC_KEY` using `X-Signature-Ed25519` and `X-Signature-Timestamp`. Missing, malformed, or invalid signatures are rejected with `401`.
-- **Non-Sensitive Health & Stats Endpoints** (`GET /`, `GET /health`, and `GET /stats` in `src/worker.ts`): `/health` exposes only boolean configuration readiness flags (`publicKeyConfigured`, `tokenConfigured`, `clientIdConfigured`), Ed25519 runtime diagnostics, version, and branch name; `/stats` exposes only anonymous aggregate counts (configured servers, tracked accounts, tracked repos, active rules, and notifications sent) with no guild IDs, usernames, repository names, or secrets.
+- **Non-Sensitive Health, Stats & Profile Sync** (`GET /`, `GET /health`, `GET /stats` in `src/worker.ts`, and `syncDiscordProfileIfNeeded` in `src/discord/profile.ts`): `/health` exposes only boolean configuration readiness flags (`publicKeyConfigured`, `tokenConfigured`, `clientIdConfigured`), Ed25519 runtime diagnostics, version, and branch name; `/stats` and the automated Discord Application profile sync (which runs only on the `release` branch) expose only anonymous aggregate counts (active servers, tracked accounts, tracked repos, active rules, and notifications sent) with no guild IDs, usernames, repository names, or secrets.
 
 ### 2. Encryption at Rest & Secret Redaction
 - **AES-256-GCM Encryption** (`src/utils/crypto.ts`, `src/env.ts`): Server-specific GitHub Personal Access Tokens (`guild_configs.github_token_enc`) and Discord webhook tokens (`guild_configs.default_webhook_token_enc`, `notification_rules.webhook_token_enc`) are encrypted in Cloudflare D1 using **Web Crypto AES-256-GCM** with a fresh 12-byte random IV per secret, keyed by `ENCRYPTION_KEY`.
@@ -32,7 +32,7 @@ Include steps to reproduce, affected files/commands, and potential impact so it 
 
 ### 3. Role-Based Access Control (RBAC) & Interactive UI Security
 - **Three-Tier Permissions** (`src/discord/permissions.ts`):
-  - **Everyone**: Read-only commands (`/settings`, `/rule list`, `/account list`, `/history`, `/status`, `/status` Refresh button, `/help`, `/changelog`, `/feedback`, `/credit`).
+  - **Everyone**: Read-only commands (`/settings`, `/rule list`, `/account list`, `/history`, `/status`, `/about`, Refresh buttons, `/help`, `/changelog`, `/feedback`, `/credit`).
   - **Bot Admins** (Discord `Administrator`, `Manage Server`, or configured `admin_role_id`): `/setup`, `/channel`, `/account add|remove`, `/rule create|edit|toggle|delete|test`, `/config poll-interval`, `/poll`, and admin interactive UI components/modals.
   - **Strict Administrators** (Discord `Administrator` permission only): `/config admin-role`, `/config github-token`, and `/config branch`.
 - **Session-Bound Interactive UI** (`src/commands/ui.ts`): Interactive `/rule create` and `/rule edit` sessions (`ui_session:<sid>` in `bot_meta`) are bound to both `guildId` and `userId` with a 30-minute expiration TTL and verified against Bot Admin permissions on every component or modal interaction.

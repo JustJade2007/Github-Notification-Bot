@@ -1,5 +1,10 @@
 import { GITHUB_TOKEN_MODAL_ID, configCommand } from './commands/config.js';
-import { STATUS_REFRESH_BUTTON_ID, handleStatusRefresh } from './commands/info.js';
+import {
+  ABOUT_REFRESH_BUTTON_ID,
+  STATUS_REFRESH_BUTTON_ID,
+  handleAboutRefresh,
+  handleStatusRefresh
+} from './commands/info.js';
 import { COMMAND_MAP } from './commands/registry.js';
 import {
   autocompleteResult,
@@ -14,6 +19,7 @@ import {
   InteractionType,
   type APIInteraction
 } from './discord/types.js';
+import { BOT_VERSION, syncDiscordProfileIfNeeded } from './discord/profile.js';
 import { checkEd25519Runtime, verifyDiscordRequest } from './discord/verify.js';
 import { initLogging, type WorkerEnv } from './env.js';
 import { GitHubClient } from './github/client.js';
@@ -32,7 +38,7 @@ export default {
     if (request.method === 'GET' && (url.pathname === '/' || url.pathname === '/health')) {
       return jsonResponse({
         status: 'ok',
-        version: '0.2.32',
+        version: BOT_VERSION,
         branch: env.DEPLOY_BRANCH ?? 'release',
         runtime: 'cloudflare-workers',
         publicKeyConfigured: Boolean(env.DISCORD_PUBLIC_KEY?.trim()),
@@ -47,7 +53,7 @@ export default {
       const stats = await db.getGlobalStats();
       return jsonResponse({
         status: 'ok',
-        version: '0.2.32',
+        version: BOT_VERSION,
         ...stats
       });
     }
@@ -145,6 +151,9 @@ export default {
         if (interaction.data?.custom_id === STATUS_REFRESH_BUTTON_ID) {
           return await handleStatusRefresh(interaction, ctx);
         }
+        if (interaction.data?.custom_id === ABOUT_REFRESH_BUTTON_ID) {
+          return await handleAboutRefresh(interaction, ctx);
+        }
         if (interaction.data?.custom_id?.startsWith('ui:')) {
           return await handleUiComponent(interaction, ctx);
         }
@@ -190,6 +199,15 @@ export default {
     const db = new BotDatabase(env.DB);
     const github = new GitHubClient();
     const poller = new GitHubPoller(db, github, env);
-    executionCtx.waitUntil(poller.runPollCycle());
+    executionCtx.waitUntil(
+      (async () => {
+        await poller.runPollCycle();
+        try {
+          await syncDiscordProfileIfNeeded(db, env);
+        } catch (error) {
+          logger.warn('Discord profile sync failed during scheduled run:', error);
+        }
+      })()
+    );
   }
 };

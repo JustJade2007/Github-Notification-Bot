@@ -2,6 +2,14 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.2.33] - 2026-12-18
+
+### Added
+- Added [`src/discord/profile.ts`](src/discord/profile.ts) to centralize `BOT_VERSION` (`0.2.33`) and build the full Discord Application profile (dynamic `<= 400`-char About Me with live stats and clickable GitHub links, 5 category tags, Terms of Service & Privacy Policy URLs, and `install_params` for the built-in **Add App** button).
+- Added [`assets/bot-banner.png`](assets/bot-banner.png) (5:2 Discord profile banner) and [`assets/app-cover.png`](assets/app-cover.png) (16:9 Discord App cover image) matching [`assets/bot-icon.png`](assets/bot-icon.png).
+- Added throttled automatic Discord Application profile syncing (`syncDiscordProfileIfNeeded`) to the `release` Worker cron (`src/worker.ts`) and full asset/metadata syncing to `npm run register-commands` (`src/scripts/registerCommands.ts`).
+- Added `/about` (`src/commands/info.ts`, `src/commands/definitions.ts`, `src/commands/registry.ts`) with live global stats, bot icon & banner, an interactive **Refresh** button, and two rows of link buttons (GitHub Repo, Add to Server, Changelog, Issues & Feedback, Creator Profile, Releases, License, and Security & Privacy).
+
 ## [0.2.32] - 2026-12-18
 
 ### Added

@@ -62,16 +62,76 @@ export async function registerGlobalCommands(
   }
 }
 
-export async function updateBotAvatar(botToken: string, dataUri: string): Promise<void> {
+export interface DiscordApplicationInfo {
+  id: string;
+  name?: string;
+  description?: string;
+  approximate_guild_count?: number;
+  approximate_user_install_count?: number;
+}
+
+export interface ApplicationProfilePatch {
+  description?: string;
+  tags?: string[];
+  terms_of_service_url?: string;
+  privacy_policy_url?: string;
+  install_params?: {
+    scopes: string[];
+    permissions: string;
+  };
+  icon?: string;
+  cover_image?: string;
+}
+
+export async function fetchCurrentApplication(
+  botToken: string
+): Promise<DiscordApplicationInfo | null> {
+  try {
+    const res = await fetch(`${DISCORD_API_BASE}/applications/@me`, {
+      headers: authHeaders(botToken)
+    });
+    if (!res.ok) {
+      return null;
+    }
+    return (await res.json()) as DiscordApplicationInfo;
+  } catch {
+    return null;
+  }
+}
+
+export async function updateBotUserProfile(
+  botToken: string,
+  payload: { avatar?: string; banner?: string }
+): Promise<void> {
   const res = await fetch(`${DISCORD_API_BASE}/users/@me`, {
     method: 'PATCH',
     headers: authHeaders(botToken),
-    body: JSON.stringify({ avatar: dataUri })
+    body: JSON.stringify(payload)
   });
 
   if (!res.ok) {
     const text = await res.text();
-    throw new Error(`Failed to update bot avatar (${res.status}): ${text}`);
+    throw new Error(`Failed to update bot user profile (${res.status}): ${text}`);
+  }
+}
+
+export async function updateBotAvatar(botToken: string, dataUri: string): Promise<void> {
+  await updateBotUserProfile(botToken, { avatar: dataUri });
+}
+
+export async function updateApplicationProfile(
+  botToken: string,
+  payload: ApplicationProfilePatch
+): Promise<void> {
+  const res = await fetch(`${DISCORD_API_BASE}/applications/@me`, {
+    method: 'PATCH',
+    headers: authHeaders(botToken),
+    body: JSON.stringify(payload)
+  });
+
+  if (!res.ok) {
+    const text = await res.text();
+    throw new Error(`Failed to update application profile (${res.status}): ${text}`);
   }
 }
 

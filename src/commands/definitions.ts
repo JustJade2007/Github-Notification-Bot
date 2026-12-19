@@ -516,6 +516,10 @@ export const COMMAND_DEFINITIONS: APICommandDefinition[] = [
     description: 'Check bot version, last poll cycle, and GitHub API rate limit'
   },
   {
+    name: 'about',
+    description: 'View the full bot profile, live global stats, banner, and GitHub links'
+  },
+  {
     name: 'help',
     description: 'View commands, event types, visible repos, templates, colors, and permissions',
     options: [

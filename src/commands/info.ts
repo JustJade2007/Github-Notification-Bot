@@ -1,6 +1,19 @@
 import type { EventType } from '../db/types.js';
-import { editInteractionResponse } from '../discord/api.js';
+import { editInteractionResponse, fetchCurrentApplication } from '../discord/api.js';
 import { PRESET_COLORS } from '../discord/embeds.js';
+import {
+  BOT_BANNER_RAW_URL,
+  BOT_ICON_RAW_URL,
+  BOT_VERSION,
+  CHANGELOG_URL,
+  CREATOR_GITHUB_URL,
+  ISSUES_URL,
+  PRIVACY_POLICY_URL,
+  RELEASES_URL,
+  REPO_URL,
+  TERMS_OF_SERVICE_URL,
+  buildInviteUrl
+} from '../discord/profile.js';
 import {
   ButtonStyle,
   ComponentType,
@@ -187,7 +200,7 @@ async function buildStatusPayload(
         color: 0x2ea44f,
         title: 'GitHub Notification Bot — Status',
         fields: [
-          { name: 'Version', value: 'v0.2.32', inline: true },
+          { name: 'Version', value: `v${BOT_VERSION}`, inline: true },
           { name: 'Server Branch', value: branchText, inline: true },
           { name: 'Runtime', value: 'Cloudflare Workers + D1', inline: true },
           { name: 'Tracked Accounts', value: `${accounts.length}`, inline: true },
@@ -229,6 +242,146 @@ export const statusCommand: CommandHandler = {
   name: 'status',
   async execute(interaction, ctx) {
     return ephemeralMessage(await buildStatusPayload(interaction, ctx));
+  }
+};
+
+export const ABOUT_REFRESH_BUTTON_ID = 'ui:about:refresh';
+
+async function buildAboutPayload(
+  _interaction: APIInteraction,
+  ctx: CommandContext
+): Promise<{ embeds: APIEmbed[]; components: unknown[] }> {
+  const [stats, app] = await Promise.all([
+    ctx.db.getGlobalStats(),
+    ctx.env.DISCORD_TOKEN?.trim()
+      ? fetchCurrentApplication(ctx.env.DISCORD_TOKEN.trim())
+      : Promise.resolve(null)
+  ]);
+
+  const activeServers = Math.max(app?.approximate_guild_count ?? 0, stats.configuredServers);
+  const inviteUrl = buildInviteUrl(ctx.env.DISCORD_CLIENT_ID);
+
+  return {
+    embeds: [
+      {
+        color: 0x5865f2,
+        title: 'GitHub Notification Bot — Profile & Live Stats',
+        url: REPO_URL,
+        description:
+          'Serverless Discord bot for real-time GitHub repository notifications — commits, releases, pull requests, issues, branches, stars/forks, and GitHub Actions workflows with custom rules, role pings, and AES-256-GCM encrypted secrets.',
+        thumbnail: { url: BOT_ICON_RAW_URL },
+        image: { url: BOT_BANNER_RAW_URL },
+        fields: [
+          { name: 'Version', value: `v${BOT_VERSION}`, inline: true },
+          { name: 'Active Servers', value: `${activeServers.toLocaleString('en-US')}`, inline: true },
+          {
+            name: 'Tracked Accounts',
+            value: `${stats.trackedAccounts.toLocaleString('en-US')}`,
+            inline: true
+          },
+          {
+            name: 'Tracked Repos',
+            value: `${stats.trackedRepos.toLocaleString('en-US')}`,
+            inline: true
+          },
+          {
+            name: 'Active Rules',
+            value: `${stats.activeRules.toLocaleString('en-US')}`,
+            inline: true
+          },
+          {
+            name: 'Notifications Sent',
+            value: `${stats.notificationsSent.toLocaleString('en-US')}`,
+            inline: true
+          },
+          { name: 'Runtime', value: 'Cloudflare Workers + D1', inline: true },
+          { name: 'Creator', value: `[@JustJade2007](${CREATOR_GITHUB_URL})`, inline: true },
+          { name: 'License', value: `[CC BY-NC 4.0](${TERMS_OF_SERVICE_URL})`, inline: true }
+        ],
+        footer: { text: 'Click Refresh for live stats • Run /help to get started' },
+        timestamp: new Date().toISOString()
+      }
+    ],
+    components: [
+      {
+        type: ComponentType.ACTION_ROW,
+        components: [
+          {
+            type: ComponentType.BUTTON,
+            style: ButtonStyle.PRIMARY,
+            custom_id: ABOUT_REFRESH_BUTTON_ID,
+            label: 'Refresh'
+          },
+          {
+            type: ComponentType.BUTTON,
+            style: ButtonStyle.LINK,
+            label: 'GitHub Repo',
+            url: REPO_URL
+          },
+          {
+            type: ComponentType.BUTTON,
+            style: ButtonStyle.LINK,
+            label: 'Add to Server',
+            url: inviteUrl
+          },
+          {
+            type: ComponentType.BUTTON,
+            style: ButtonStyle.LINK,
+            label: 'Changelog',
+            url: CHANGELOG_URL
+          },
+          {
+            type: ComponentType.BUTTON,
+            style: ButtonStyle.LINK,
+            label: 'Issues & Feedback',
+            url: ISSUES_URL
+          }
+        ]
+      },
+      {
+        type: ComponentType.ACTION_ROW,
+        components: [
+          {
+            type: ComponentType.BUTTON,
+            style: ButtonStyle.LINK,
+            label: 'Creator Profile',
+            url: CREATOR_GITHUB_URL
+          },
+          {
+            type: ComponentType.BUTTON,
+            style: ButtonStyle.LINK,
+            label: 'Releases',
+            url: RELEASES_URL
+          },
+          {
+            type: ComponentType.BUTTON,
+            style: ButtonStyle.LINK,
+            label: 'License',
+            url: TERMS_OF_SERVICE_URL
+          },
+          {
+            type: ComponentType.BUTTON,
+            style: ButtonStyle.LINK,
+            label: 'Security & Privacy',
+            url: PRIVACY_POLICY_URL
+          }
+        ]
+      }
+    ]
+  };
+}
+
+export async function handleAboutRefresh(
+  interaction: APIInteraction,
+  ctx: CommandContext
+): Promise<Response> {
+  return updateMessage(await buildAboutPayload(interaction, ctx));
+}
+
+export const aboutCommand: CommandHandler = {
+  name: 'about',
+  async execute(interaction, ctx) {
+    return ephemeralMessage(await buildAboutPayload(interaction, ctx));
   }
 };
 
@@ -322,7 +475,7 @@ export const helpCommand: CommandHandler = {
           {
             name: 'Everyone',
             value:
-              'Can run `/settings`, `/rule list`, `/account list`, `/history notifications`, `/history changes`, `/status`, `/changelog`, `/feedback`, `/credit`, and `/help`.'
+              'Can run `/settings`, `/rule list`, `/account list`, `/history notifications`, `/history changes`, `/status`, `/about`, `/changelog`, `/feedback`, `/credit`, and `/help`.'
           },
           {
             name: 'Bot Admins (Administrator, Manage Server, or Bot Admin Role)',
@@ -446,6 +599,7 @@ export const helpCommand: CommandHandler = {
             '`/rule list` — View all active & disabled rules',
             '`/history notifications | changes` — View past GitHub updates or admin edits',
             '`/status` — Check bot version, last poll cycle & GitHub API rate limit',
+            '`/about` — View the full bot profile, live global stats & GitHub links',
             '`/changelog` — View recent bot updates from `CHANGELOG.md`',
             '`/feedback` — Open the GitHub Issues page to report bugs or request features',
             '`/credit` — View bot creator, GitHub repository link, and license'
@@ -504,8 +658,6 @@ export const feedbackCommand: CommandHandler = {
   }
 };
 
-const CREATOR_GITHUB_URL = 'https://github.com/JustJade2007';
-const REPO_URL = 'https://github.com/JustJade2007/Github-Notification-Bot';
 const LICENSE_URL = 'https://creativecommons.org/licenses/by-nc/4.0/';
 
 export const creditCommand: CommandHandler = {
