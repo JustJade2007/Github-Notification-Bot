@@ -10,7 +10,7 @@ import {
 } from '../db/types.js';
 import { editInteractionResponse, ensureChannelWebhook } from '../discord/api.js';
 import { EVENT_LABELS, PRESET_COLORS, resolveColorHex } from '../discord/embeds.js';
-import { isBotAdmin } from '../discord/permissions.js';
+import { isBotAdmin, isStrictAdmin } from '../discord/permissions.js';
 import {
   ButtonStyle,
   ChannelType,
@@ -26,7 +26,7 @@ import {
   getMaxRulesPerGuild
 } from '../env.js';
 import { buildGitHubAppInstallUrl, createGitHubInstallState } from '../github/webhook.js';
-import { decryptSecret } from '../utils/crypto.js';
+import { decryptSecret, encryptSecret } from '../utils/crypto.js';
 import { logger } from '../utils/logger.js';
 import {
   deferredUpdateMessage,
@@ -40,6 +40,8 @@ import {
 
 const SESSION_TTL_MS = 30 * 60 * 1000;
 const SETUP_ADD_ACCOUNT_MODAL_ID = 'ui:setup:add_account_modal';
+const SETUP_PAT_MODAL_ID = 'ui:setup:pat_modal';
+const GITHUB_PAT_CREATE_URL = 'https://github.com/settings/personal-access-tokens/new';
 const POLL_INTERVAL_PRESETS = [
   { label: 'Every 2 minutes (120s)', value: '120' },
   { label: 'Every 5 minutes (300s)', value: '300' },
@@ -233,26 +235,31 @@ export function buildSetupPanel(
       ? accounts.map((a) => `\`${a.githubLogin}\` (${a.accountType})`).join(', ')
       : 'None yet — click **Add GitHub Account** below.';
 
+  const patValue = guildConfig.githubTokenEnc
+    ? 'Configured (encrypted • 5,000 req/hr)'
+    : 'Not set (click **Set GitHub PAT** below)';
+
+  const appValue =
+    options?.installedAccounts && options.installedAccounts.length > 0
+      ? `${options.installedAccounts.map((a) => `\`${a}\``).join(', ')} — instant push webhooks active`
+      : options?.connectGitHubUrl
+        ? 'Not connected — click **Install GitHub App** below, then **Refresh** for instant push updates.'
+        : 'Not configured on host (using scheduled polling).';
+
   const fields: APIEmbed['fields'] = [
     { name: 'Default Channel', value: channelValue, inline: true },
     { name: 'Poll Interval', value: `${guildConfig.pollIntervalSeconds}s`, inline: true },
+    { name: 'GitHub Token (PAT)', value: patValue, inline: true },
+    { name: 'GitHub App (Instant Updates)', value: appValue.slice(0, 1024), inline: false },
     { name: 'Tracked Accounts', value: accountsValue.slice(0, 1024), inline: false }
   ];
-
-  if (options?.installedAccounts && options.installedAccounts.length > 0) {
-    fields.push({
-      name: 'Instant Webhooks (GitHub App)',
-      value: options.installedAccounts.map((a) => `\`${a}\``).join(', ').slice(0, 1024),
-      inline: false
-    });
-  }
 
   const embed: APIEmbed = {
     color: 0x5865f2,
     title: 'GitHub Notification Bot — Interactive Setup',
     description: notice
-      ? `> ${notice}\n\nUse the controls below to configure your default channel, poll interval, and tracked GitHub accounts.`
-      : 'Use the controls below to configure your default channel, poll interval, and tracked GitHub accounts.',
+      ? `> ${notice}\n\nConfigure your default channel, poll interval, GitHub PAT, GitHub App instant updates, and tracked accounts below.`
+      : 'Configure your default channel, poll interval, GitHub PAT, GitHub App instant updates, and tracked accounts below.',
     fields,
     footer: { text: 'Tip: You can also pass arguments directly to /setup for one-shot setup.' }
   };
@@ -294,22 +301,51 @@ export function buildSetupPanel(
       style: ButtonStyle.SUCCESS,
       custom_id: 'ui:setup:create_rule',
       label: 'Create a Rule →'
+    },
+    {
+      type: ComponentType.BUTTON,
+      style: ButtonStyle.SECONDARY,
+      custom_id: 'ui:setup:refresh',
+      label: 'Refresh'
+    },
+    {
+      type: ComponentType.BUTTON,
+      style: ButtonStyle.SECONDARY,
+      custom_id: 'ui:setup:done',
+      label: 'Done'
     }
   ];
+
+  const row4Buttons: Array<Record<string, unknown>> = [
+    {
+      type: ComponentType.BUTTON,
+      style: ButtonStyle.PRIMARY,
+      custom_id: 'ui:setup:set_pat',
+      label: guildConfig.githubTokenEnc ? 'Update GitHub PAT' : 'Set GitHub PAT'
+    }
+  ];
+  if (guildConfig.githubTokenEnc) {
+    row4Buttons.push({
+      type: ComponentType.BUTTON,
+      style: ButtonStyle.DANGER,
+      custom_id: 'ui:setup:clear_pat',
+      label: 'Clear PAT'
+    });
+  }
+  row4Buttons.push({
+    type: ComponentType.BUTTON,
+    style: ButtonStyle.LINK,
+    label: 'Get GitHub PAT',
+    url: GITHUB_PAT_CREATE_URL
+  });
   if (options?.connectGitHubUrl) {
-    row3Buttons.push({
+    row4Buttons.push({
       type: ComponentType.BUTTON,
       style: ButtonStyle.LINK,
-      label: 'Connect GitHub (Instant)',
+      label: 'Install GitHub App',
       url: options.connectGitHubUrl
     });
   }
-  row3Buttons.push({
-    type: ComponentType.BUTTON,
-    style: ButtonStyle.SECONDARY,
-    custom_id: 'ui:setup:done',
-    label: 'Done'
-  });
 
   const components = [
     { type: ComponentType.ACTION_ROW, components: [channelSelect] },
@@ -327,6 +363,10 @@ export function buildSetupPanel(
     {
       type: ComponentType.ACTION_ROW,
       components: row3Buttons
+    },
+    {
+      type: ComponentType.ACTION_ROW,
+      components: row4Buttons
     }
   ];
 
@@ -845,6 +885,68 @@ export async function handleUiComponent(
       });
     }
 
+    if (customId === 'ui:setup:refresh') {
+      const [accounts, panelOpts] = await Promise.all([
+        ctx.db.listTrackedAccounts(guildId),
+        resolveSetupPanelOptions(ctx, guildId, actor.userId)
+      ]);
+      return updateMessage(
+        buildSetupPanel(guildConfig, accounts, 'Setup panel refreshed.', panelOpts)
+      );
+    }
+
+    if (customId === 'ui:setup:set_pat') {
+      if (!isStrictAdmin(interaction.member)) {
+        return ephemeralText(
+          'Only a Discord **Administrator** can configure the server GitHub Personal Access Token.'
+        );
+      }
+      return modalResponse(SETUP_PAT_MODAL_ID, 'Set GitHub Personal Access Token', [
+        {
+          type: ComponentType.ACTION_ROW,
+          components: [
+            {
+              type: ComponentType.TEXT_INPUT,
+              custom_id: 'github_pat',
+              label: 'GitHub PAT (encrypted at rest, never shown)',
+              style: 1,
+              placeholder: 'github_pat_... or ghp_...',
+              required: true,
+              max_length: 256
+            }
+          ]
+        }
+      ]);
+    }
+
+    if (customId === 'ui:setup:clear_pat') {
+      if (!isStrictAdmin(interaction.member)) {
+        return ephemeralText(
+          'Only a Discord **Administrator** can clear the server GitHub Personal Access Token.'
+        );
+      }
+      const updatedCfg = await ctx.db.setGuildGithubToken(guildId, null);
+      await ctx.db.recordAuditLog({
+        guildId,
+        userId: actor.userId,
+        userTag: actor.userTag,
+        action: 'GITHUB_TOKEN_CLEARED',
+        details: 'Cleared server GitHub Personal Access Token via /setup UI'
+      });
+      const [accounts, panelOpts] = await Promise.all([
+        ctx.db.listTrackedAccounts(guildId),
+        resolveSetupPanelOptions(ctx, guildId, actor.userId)
+      ]);
+      return updateMessage(
+        buildSetupPanel(
+          updatedCfg,
+          accounts,
+          'Cleared the stored GitHub Personal Access Token.',
+          panelOpts
+        )
+      );
+    }
+
     if (customId === 'ui:setup:add_account') {
       return modalResponse(SETUP_ADD_ACCOUNT_MODAL_ID, 'Add Tracked GitHub Account', [
         {
@@ -904,9 +1006,12 @@ export async function handleUiComponent(
           action: 'POLL_INTERVAL_SET',
           details: `Set poll interval to ${seconds}s via /setup UI`
         });
-        const accounts = await ctx.db.listTrackedAccounts(guildId);
+        const [accounts, panelOpts] = await Promise.all([
+          ctx.db.listTrackedAccounts(guildId),
+          resolveSetupPanelOptions(ctx, guildId, actor.userId)
+        ]);
         return updateMessage(
-          buildSetupPanel(updatedCfg, accounts, `Poll interval updated to **${seconds}s**.`)
+          buildSetupPanel(updatedCfg, accounts, `Poll interval updated to **${seconds}s**.`, panelOpts)
         );
       }
       return deferredUpdateMessage();
@@ -942,19 +1047,30 @@ export async function handleUiComponent(
               action: 'CHANNEL_SET',
               details: `Set default notification channel to <#${channelId}> via /setup UI`
             });
-            const accounts = await ctx.db.listTrackedAccounts(guildId);
+            const [accounts, panelOpts] = await Promise.all([
+              ctx.db.listTrackedAccounts(guildId),
+              resolveSetupPanelOptions(ctx, guildId, actor.userId)
+            ]);
             await editInteractionResponse(
               ctx.env.DISCORD_CLIENT_ID,
               interaction.token,
-              buildSetupPanel(updatedCfg, accounts, `Default channel set to <#${channelId}>.`)
+              buildSetupPanel(
+                updatedCfg,
+                accounts,
+                `Default channel set to <#${channelId}>.`,
+                panelOpts
+              )
             );
           } catch (error) {
             const msg = error instanceof Error ? error.message : 'Failed to configure channel.';
-            const accounts = await ctx.db.listTrackedAccounts(guildId);
+            const [accounts, panelOpts] = await Promise.all([
+              ctx.db.listTrackedAccounts(guildId),
+              resolveSetupPanelOptions(ctx, guildId, actor.userId)
+            ]);
             await editInteractionResponse(
               ctx.env.DISCORD_CLIENT_ID,
               interaction.token,
-              buildSetupPanel(guildConfig, accounts, `Error: ${msg}`)
+              buildSetupPanel(guildConfig, accounts, `Error: ${msg}`, panelOpts)
             );
           }
         })()
@@ -1512,6 +1628,44 @@ export async function handleUiModal(
   const inputs = getModalInputs(interaction);
   const actor = getActorIdentity(interaction);
 
+  if (customId === SETUP_PAT_MODAL_ID) {
+    if (!isStrictAdmin(interaction.member)) {
+      return ephemeralText(
+        'Only a Discord **Administrator** can configure the server GitHub Personal Access Token.'
+      );
+    }
+
+    const token = (inputs.get('github_pat') ?? '').trim();
+    if (token.length < 10) {
+      return ephemeralText('That does not look like a valid GitHub Personal Access Token.');
+    }
+
+    const encryptionKey = await getEncryptionKey(ctx.env);
+    const encrypted = await encryptSecret(token, encryptionKey);
+    const updatedCfg = await ctx.db.setGuildGithubToken(guildId, encrypted);
+
+    await ctx.db.recordAuditLog({
+      guildId,
+      userId: actor.userId,
+      userTag: actor.userTag,
+      action: 'GITHUB_TOKEN_UPDATED',
+      details: 'Updated server GitHub Personal Access Token (encrypted) via /setup UI'
+    });
+
+    const [accounts, panelOpts] = await Promise.all([
+      ctx.db.listTrackedAccounts(guildId),
+      resolveSetupPanelOptions(ctx, guildId, actor.userId)
+    ]);
+    return updateMessage(
+      buildSetupPanel(
+        updatedCfg,
+        accounts,
+        'GitHub Personal Access Token saved (encrypted at rest).',
+        panelOpts
+      )
+    );
+  }
+
   if (customId === SETUP_ADD_ACCOUNT_MODAL_ID) {
     const login = (inputs.get('github_login') ?? '').trim();
     if (!login) {
@@ -1520,6 +1674,7 @@ export async function handleUiModal(
 
     ctx.executionCtx.waitUntil(
       (async () => {
+        const panelOpts = await resolveSetupPanelOptions(ctx, guildId, actor.userId);
         try {
           const existing = await ctx.db.getTrackedAccountByLogin(guildId, login);
           if (existing) {
@@ -1527,7 +1682,12 @@ export async function handleUiModal(
             await editInteractionResponse(
               ctx.env.DISCORD_CLIENT_ID,
               interaction.token,
-              buildSetupPanel(guildConfig, accounts, `\`${existing.githubLogin}\` is already tracked.`)
+              buildSetupPanel(
+                guildConfig,
+                accounts,
+                `\`${existing.githubLogin}\` is already tracked.`,
+                panelOpts
+              )
             );
             return;
           }
@@ -1541,7 +1701,8 @@ export async function handleUiModal(
               buildSetupPanel(
                 guildConfig,
                 currentAccounts,
-                `Reached the maximum of ${maxAccounts} tracked GitHub accounts. Remove one with /account remove first.`
+                `Reached the maximum of ${maxAccounts} tracked GitHub accounts. Remove one with /account remove first.`,
+                panelOpts
               )
             );
             return;
@@ -1564,7 +1725,8 @@ export async function handleUiModal(
             buildSetupPanel(
               guildConfig,
               accounts,
-              `Added GitHub ${validated.accountType} \`${validated.login}\`.`
+              `Added GitHub ${validated.accountType} \`${validated.login}\`.`,
+              panelOpts
             )
           );
         } catch (error) {
@@ -1573,7 +1735,7 @@ export async function handleUiModal(
           await editInteractionResponse(
             ctx.env.DISCORD_CLIENT_ID,
             interaction.token,
-            buildSetupPanel(guildConfig, accounts, `Error: ${msg}`)
+            buildSetupPanel(guildConfig, accounts, `Error: ${msg}`, panelOpts)
           );
         }
       })()
