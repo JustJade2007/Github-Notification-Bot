@@ -167,10 +167,18 @@ export class GitHubPoller {
       const accounts = await this.db.listTrackedAccounts();
       const defaultPollInterval = getDefaultPollInterval(this.env);
       const now = Date.now();
+      const runningBranch = (this.env.DEPLOY_BRANCH ?? 'release').trim().toLowerCase();
 
       for (const account of accounts) {
         const guildConfig = await this.db.getGuildConfig(account.guildId);
         if (!guildConfig) continue;
+
+        if (!force) {
+          const guildBranch = (guildConfig.deployBranch ?? 'release').trim().toLowerCase();
+          if (guildBranch !== runningBranch) {
+            continue;
+          }
+        }
 
         const intervalMs = (guildConfig.pollIntervalSeconds || defaultPollInterval) * 1000;
         const lastPolledMs = account.lastPolledAt ? Date.parse(account.lastPolledAt) : 0;
