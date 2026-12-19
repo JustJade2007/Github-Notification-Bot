@@ -9,6 +9,7 @@ import { findGuildBotInviterId } from './welcome.js';
 
 const DISCORD_API_BASE = 'https://discord.com/api/v10';
 export const DEFAULT_ERROR_DM_COOLDOWN_MS = 30 * 60 * 1000;
+export const SETUP_ALERT_COOLDOWN_MS = 6 * 60 * 60 * 1000;
 
 export async function recordLastGuildAdmin(
   db: BotDatabase,
@@ -45,6 +46,10 @@ export interface NotifyGuildAdminErrorInput {
   dedupeKey?: string;
   cooldownMs?: number;
   nowMs?: number;
+  title?: string;
+  description?: string;
+  nextSteps?: string[];
+  color?: number;
 }
 
 /**
@@ -81,6 +86,19 @@ export async function notifyGuildAdminOfError(
 
     const safeContext = redactSecrets(input.context).slice(0, 256);
     const safeError = redactSecrets(input.errorMessage).slice(0, 1000);
+    const title = (input.title ?? 'GitHub Notification Bot — Error Alert').slice(0, 256);
+    const description = (
+      input.description ??
+      'An error occurred while running an action or delivering a notification in your server.'
+    ).slice(0, 2000);
+    const nextSteps =
+      input.nextSteps && input.nextSteps.length > 0
+        ? input.nextSteps
+        : [
+            '• Check channel & webhook permissions with `/settings` or `/channel set`',
+            '• Check GitHub token & rate limit with `/status` or `/config github-token`',
+            '• If the issue persists, please report it using the button below'
+          ];
 
     const headers = {
       Authorization: `Bot ${normalizeBotToken(botToken)}`,
@@ -106,11 +124,10 @@ export async function notifyGuildAdminOfError(
       body: JSON.stringify({
         embeds: [
           {
-            color: 0xe74c3c,
-            title: 'GitHub Notification Bot — Error Alert',
+            color: input.color ?? 0xe74c3c,
+            title,
             thumbnail: { url: BOT_ICON_RAW_URL },
-            description:
-              'An error occurred while running an action or delivering a notification in your server.',
+            description,
             fields: [
               { name: 'Action / Context', value: safeContext || 'Unknown action', inline: false },
               {
@@ -120,11 +137,7 @@ export async function notifyGuildAdminOfError(
               },
               {
                 name: 'Suggested Next Steps',
-                value: [
-                  '• Check channel & webhook permissions with `/settings` or `/channel set`',
-                  '• Check GitHub token & rate limit with `/status` or `/config github-token`',
-                  '• If the issue persists, please report it using the button below'
-                ].join('\n'),
+                value: nextSteps.join('\n').slice(0, 1024),
                 inline: false
               }
             ],
@@ -159,4 +172,23 @@ export async function notifyGuildAdminOfError(
     logger.warn(`Error-alert DM failed for guild ${input.guildId}:`, error);
     return false;
   }
+}
+
+/**
+ * Sends a throttled setup-warning DM (amber, 6h default cooldown) to the server's
+ * admin when required configuration (channel, GitHub PAT, or active rules) is missing.
+ */
+export async function notifyGuildAdminOfMissingSetup(
+  db: BotDatabase,
+  env: Pick<WorkerEnv, 'DISCORD_TOKEN' | 'DISCORD_CLIENT_ID'>,
+  input: Omit<NotifyGuildAdminErrorInput, 'color' | 'title' | 'description'>
+): Promise<boolean> {
+  return notifyGuildAdminOfError(db, env, {
+    ...input,
+    color: 0xf39c12,
+    title: 'GitHub Notification Bot — Setup Alert',
+    description:
+      'Your server is missing part of its configuration, which is preventing GitHub notifications from being fetched or delivered.',
+    cooldownMs: input.cooldownMs ?? SETUP_ALERT_COOLDOWN_MS
+  });
 }

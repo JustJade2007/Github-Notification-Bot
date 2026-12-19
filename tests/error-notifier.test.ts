@@ -5,10 +5,14 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { BotDatabase } from '../src/db/database.js';
 import {
   DEFAULT_ERROR_DM_COOLDOWN_MS,
+  SETUP_ALERT_COOLDOWN_MS,
   notifyGuildAdminOfError,
+  notifyGuildAdminOfMissingSetup,
   recordLastGuildAdmin
 } from '../src/discord/errorNotifier.js';
 import type { WorkerEnv } from '../src/env.js';
+import { GitHubClient } from '../src/github/client.js';
+import { GitHubPoller } from '../src/github/poller.js';
 
 function createMockD1(sqlite: Database.Database): D1Database {
   const migrationsDir = path.resolve(process.cwd(), 'migrations');
@@ -212,5 +216,111 @@ describe('Admin Error Tracking & DM Notifier', () => {
 
     expect(sent).toBe(true);
     expect(recipients).toEqual(['inviter-55']);
+  });
+
+  it('sends amber Setup Alert DMs with custom nextSteps and enforces 6h cooldown', async () => {
+    const sqlite = new Database(':memory:');
+    openDbs.push(sqlite);
+    const d1 = createMockD1(sqlite);
+    const db = new BotDatabase(d1);
+    const env = makeEnv(d1);
+
+    await recordLastGuildAdmin(db, 'guild-setup-dm', 'admin-99');
+
+    const sentPayloads: Array<{ embeds: Array<{ color: number; title: string; fields: Array<{ name: string; value: string }> }> }> = [];
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
+      const url = typeof input === 'string' ? input : input.toString();
+      if (url.endsWith('/users/@me/channels')) {
+        return new Response(JSON.stringify({ id: 'dm-setup' }), { status: 200 });
+      }
+      if (url.endsWith('/channels/dm-setup/messages')) {
+        sentPayloads.push(JSON.parse(String(init?.body ?? '{}')));
+        return new Response(JSON.stringify({ id: 'msg-setup' }), { status: 200 });
+      }
+      return new Response('Not found', { status: 404 });
+    });
+
+    const t0 = 1_700_000_000_000;
+    const sent = await notifyGuildAdminOfMissingSetup(db, env, {
+      guildId: 'guild-setup-dm',
+      context: 'Missing GitHub Personal Access Token (PAT)',
+      errorMessage: '60 req/hr limit exceeded',
+      dedupeKey: 'setup:missing_pat',
+      nextSteps: ['• Run `/setup` and click **Set GitHub PAT**'],
+      nowMs: t0
+    });
+
+    expect(sent).toBe(true);
+    expect(sentPayloads[0]?.embeds[0]?.color).toBe(0xf39c12);
+    expect(sentPayloads[0]?.embeds[0]?.title).toBe('GitHub Notification Bot — Setup Alert');
+    expect(
+      sentPayloads[0]?.embeds[0]?.fields.find((f) => f.name === 'Suggested Next Steps')?.value
+    ).toContain('Set GitHub PAT');
+
+    // Suppressed within 6h cooldown
+    expect(
+      await notifyGuildAdminOfMissingSetup(db, env, {
+        guildId: 'guild-setup-dm',
+        context: 'Missing GitHub Personal Access Token (PAT)',
+        errorMessage: '60 req/hr limit exceeded',
+        dedupeKey: 'setup:missing_pat',
+        nowMs: t0 + 60 * 60 * 1000
+      })
+    ).toBe(false);
+
+    // Allowed after 6h cooldown
+    expect(
+      await notifyGuildAdminOfMissingSetup(db, env, {
+        guildId: 'guild-setup-dm',
+        context: 'Missing GitHub Personal Access Token (PAT)',
+        errorMessage: '60 req/hr limit exceeded',
+        dedupeKey: 'setup:missing_pat',
+        nowMs: t0 + SETUP_ALERT_COOLDOWN_MS + 1000
+      })
+    ).toBe(true);
+  });
+
+  it('alerts admin via DM during poll when default channel or GitHub PAT is missing', async () => {
+    const sqlite = new Database(':memory:');
+    openDbs.push(sqlite);
+    const d1 = createMockD1(sqlite);
+    const db = new BotDatabase(d1);
+    const env = makeEnv(d1);
+
+    await db.ensureGuildConfig('guild-missing', 120);
+    const accounts = await db.listTrackedAccounts('guild-missing');
+    await db.updateAccountPollState(accounts[0]!.id, { baselineInitialized: true });
+    await recordLastGuildAdmin(db, 'guild-missing', 'admin-missing-1');
+
+    const dmMessages: string[] = [];
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
+      const url = typeof input === 'string' ? input : input.toString();
+      if (url.endsWith('/users/@me/channels')) {
+        return new Response(JSON.stringify({ id: 'dm-poll' }), { status: 200 });
+      }
+      if (url.endsWith('/channels/dm-poll/messages')) {
+        dmMessages.push(String(init?.body ?? ''));
+        return new Response(JSON.stringify({ id: 'msg-poll' }), { status: 200 });
+      }
+      if (url.includes('/events/public')) {
+        return new Response(JSON.stringify([]), {
+          status: 200,
+          headers: { 'x-ratelimit-limit': '60', 'x-ratelimit-remaining': '59' }
+        });
+      }
+      // Supplemental repo/commit poll hits 403 rate limit without PAT
+      return new Response(JSON.stringify({ message: 'API rate limit exceeded' }), {
+        status: 403,
+        headers: { 'x-ratelimit-limit': '60', 'x-ratelimit-remaining': '0' }
+      });
+    });
+
+    const poller = new GitHubPoller(db, new GitHubClient(), env);
+    await poller.runPollCycle({ force: true, guildId: 'guild-missing' });
+
+    const combined = dmMessages.join('\n');
+    expect(combined).toContain('Missing Notification Channel');
+    expect(combined).toContain('Missing GitHub Personal Access Token (PAT)');
+    expect(combined).toContain('Set GitHub PAT');
   });
 });
