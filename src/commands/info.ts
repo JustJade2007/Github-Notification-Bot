@@ -330,6 +330,11 @@ async function buildAboutPayload(
             value: `${stats.notificationsSent.toLocaleString('en-US')}`,
             inline: true
           },
+          {
+            name: 'Messages (24h)',
+            value: `${stats.notificationsLast24h.toLocaleString('en-US')}`,
+            inline: true
+          },
           { name: 'Runtime', value: 'Cloudflare Workers + D1', inline: true },
           { name: 'Creator', value: `[@JustJade2007](${CREATOR_GITHUB_URL})`, inline: true },
           { name: 'License', value: `[CC BY-NC 4.0](${TERMS_OF_SERVICE_URL})`, inline: true }

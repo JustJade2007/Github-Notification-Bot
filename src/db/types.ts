@@ -160,6 +160,7 @@ export interface GlobalStats {
   trackedRepos: number;
   activeRules: number;
   notificationsSent: number;
+  notificationsLast24h: number;
 }
 
 export interface PendingNotificationEntry {

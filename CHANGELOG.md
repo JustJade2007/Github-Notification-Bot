@@ -2,6 +2,15 @@
 
 All notable changes to this project will be documented in this file.
 
+## [1.0.1] - 2026-12-19
+
+### Added
+- **Public Website Stats API (`GET /stats` and `GET /api/stats`)** (`src/worker.ts`, `src/db/database.ts`, `src/discord/profile.ts`):
+  - Added `servers` (maximum of cached Discord `approximate_guild_count` and `configuredServers`), `messagesLast24h` / `notificationsLast24h` (rolling 24-hour count from `notification_history`), and `updatedAt` to the stats JSON response.
+  - Added `Access-Control-Allow-Origin: *`, `OPTIONS` preflight (`204`), and `Cache-Control: public, max-age=60` headers for direct browser embedding on external websites.
+  - Added 5-minute D1 caching (`getCachedDiscordGuildCount`) for Discord's `/applications/@me` guild count and `migrations/0009_notification_history_sent_at_idx.sql` (`idx_history_sent_at`) for fast 24-hour queries.
+  - Added **Messages (24h)** to `/about` (`src/commands/info.ts`).
+
 ## [1.0.0] - 2026-12-19
 
 Major milestone release summarizing all features, reliability improvements, and security hardening since `v0.2.28`.
