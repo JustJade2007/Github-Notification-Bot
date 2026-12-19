@@ -1,6 +1,6 @@
 import fs from 'node:fs';
 
-let packageVersion = '0.2.36';
+let packageVersion = '1.0.0';
 try {
   const pkg = JSON.parse(
     fs.readFileSync(new URL('../package.json', import.meta.url), 'utf8')

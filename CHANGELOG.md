@@ -2,6 +2,28 @@
 
 All notable changes to this project will be documented in this file.
 
+## [1.0.0] - 2026-12-19
+
+Major milestone release summarizing all features, reliability improvements, and security hardening since `v0.2.28`.
+
+### Summary of Changes Since `0.2.28`
+- **GitHub App & Instant Push Webhooks**:
+  - Added `POST /github/webhook` (Web Crypto HMAC-SHA256 verified) and `GET /github/callback` (HMAC-signed 15-minute `state` tokens), plus D1 `github_app_installations` mapping (`migrations/0008_github_app_installations.sql`).
+  - Added the **Connect GitHub (Instant)** flow in `/setup` and cross-source `seen_items` deduplication between instant webhooks and polling.
+- **Multi-Tenant Safety & Cloudflare Free-Tier Optimizations**:
+  - Scoped `/poll` to the invoking server with a 3-minute per-guild cooldown and enforced per-server quotas (`MAX_ACCOUNTS_PER_GUILD`, `MAX_RULES_PER_GUILD`).
+  - Added `SubrequestBudget` with `DISPATCH_RESERVE` (6), oldest-first round-robin account polling, and per-cycle GitHub GET deduplication (`beginCycle`/`endCycle`) so supplemental polls never starve rule matching or Discord dispatch.
+  - Added cached Discord webhook delivery with automatic `404` self-healing, inline `429`/`5xx` retries, and D1 `pending_notifications` queue (`migrations/0007_pending_notifications.sql`).
+- **Polling Reliability & Multi-Branch Scoping**:
+  - Scoped automatic cron polling to each Worker's `DEPLOY_BRANCH` and enabled cron triggers on beta branch Workers.
+  - Added `account_scope` (`repos` vs `activity`), direct repo events/releases/commits polling, branch-scoped commit deduplication (`commit:<repo>:<branch>:<sha>`), 1-hour stale event cutoffs, live `/rate_limit` checks in `/status`, and `github-actions[bot]` repo-owner attribution.
+- **Discord Application Profile, Presence & Onboarding**:
+  - Added `/about`, `GET /stats`, automated Discord Application profile syncing (`src/discord/profile.ts`) with custom icon/banner/cover assets, and `scripts/presence.mjs` Gateway companion.
+  - Added one-time Welcome DMs (`src/discord/welcome.ts`) and throttled, secret-redacted Admin Error DM alerts (`src/discord/errorNotifier.ts`).
+- **Security, Legal & CI/CD**:
+  - Enforced 5-minute Ed25519 replay protection, linear-time glob matching, strict `ENCRYPTION_KEY` in production, RBAC hardening on `/history changes`, `/help`, and `/status`, and CodeQL SSRF/timer fixes in `scripts/presence.mjs`.
+  - Added `TERMS_OF_SERVICE.md` and `PRIVACY_POLICY.md` (and linked them in `src/discord/profile.ts`), upgraded GitHub Actions to Node 24 (`v5`), and added `.github/workflows/sync-beta.yml`.
+
 ## [0.2.41] - 2026-12-19
 
 ### Fixed

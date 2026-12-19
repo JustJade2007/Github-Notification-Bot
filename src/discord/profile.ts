@@ -7,7 +7,7 @@ import {
   type ApplicationProfilePatch
 } from './api.js';
 
-export const BOT_VERSION = '0.2.41';
+export const BOT_VERSION = '1.0.0';
 
 export const CREATOR_GITHUB_URL = 'https://github.com/JustJade2007';
 export const REPO_URL = 'https://github.com/JustJade2007/Github-Notification-Bot';
@@ -16,9 +16,9 @@ export const ISSUES_URL = 'https://github.com/JustJade2007/Github-Notification-B
 export const CHANGELOG_URL =
   'https://github.com/JustJade2007/Github-Notification-Bot/blob/release/CHANGELOG.md';
 export const TERMS_OF_SERVICE_URL =
-  'https://github.com/JustJade2007/Github-Notification-Bot/blob/release/LICENSE';
+  'https://github.com/JustJade2007/Github-Notification-Bot/blob/release/TERMS_OF_SERVICE.md';
 export const PRIVACY_POLICY_URL =
-  'https://github.com/JustJade2007/Github-Notification-Bot/blob/release/SECURITY.md';
+  'https://github.com/JustJade2007/Github-Notification-Bot/blob/release/PRIVACY_POLICY.md';
 
 export const BOT_ICON_RAW_URL =
   'https://raw.githubusercontent.com/JustJade2007/Github-Notification-Bot/release/assets/bot-icon.png';
