@@ -78,8 +78,8 @@ function getCurrentStatus() {
 function buildActivities() {
   if (stats.updating) {
     const label = stats.updatingToVersion
-      ? `Updating to v${stats.updatingToVersion}`
-      : 'Updating...';
+      ? `Maintenance • Updating to v${stats.updatingToVersion}`
+      : 'Under Maintenance';
     return [{ name: label, type: 4, state: label }];
   }
 

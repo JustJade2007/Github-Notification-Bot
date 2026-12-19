@@ -13,6 +13,7 @@ import {
   DISCORD_GUILD_COUNT_CACHE_MS,
   getCachedDiscordGuildCount
 } from '../src/discord/profile.js';
+import { InteractionResponseType, InteractionType } from '../src/discord/types.js';
 import type { WorkerEnv } from '../src/env.js';
 import worker from '../src/worker.js';
 
@@ -304,5 +305,76 @@ describe('Public website stats API (/stats and /api/stats)', () => {
     const expiredBody = (await expiredRes.json()) as Record<string, unknown>;
     expect(expiredBody.updating).toBe(false);
     expect(expiredBody.updatingToVersion).toBeNull();
+  });
+
+  it('responds with Under Maintenance (try again in 5 minutes) to commands during maintenance while allowing PING', async () => {
+    const sqlite = new Database(':memory:');
+    openDbs.push(sqlite);
+    const d1 = createMockD1(sqlite);
+    const db = new BotDatabase(d1);
+
+    const keyPair = (await crypto.subtle.generateKey('Ed25519', true, ['sign', 'verify'])) as CryptoKeyPair;
+    const pubRaw = new Uint8Array(await crypto.subtle.exportKey('raw', keyPair.publicKey));
+    const pubHex = Array.from(pubRaw)
+      .map((b) => b.toString(16).padStart(2, '0'))
+      .join('');
+
+    const env: WorkerEnv = {
+      ...createEnv(d1),
+      DISCORD_PUBLIC_KEY: pubHex,
+      DEPLOY_BRANCH: 'release'
+    };
+
+    await db.setMeta(DEPLOY_UPDATING_VERSION_KEY, '1.0.6');
+    await db.setMeta(DEPLOY_UPDATING_SINCE_KEY, new Date().toISOString());
+
+    const signInteraction = async (payload: unknown): Promise<Request> => {
+      const timestamp = String(Math.floor(Date.now() / 1000));
+      const body = JSON.stringify(payload);
+      const message = new TextEncoder().encode(timestamp + body);
+      const sig = new Uint8Array(await crypto.subtle.sign('Ed25519', keyPair.privateKey, message));
+      const sigHex = Array.from(sig)
+        .map((b) => b.toString(16).padStart(2, '0'))
+        .join('');
+      return new Request('https://example.com/interactions', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'X-Signature-Ed25519': sigHex,
+          'X-Signature-Timestamp': timestamp
+        },
+        body
+      });
+    };
+
+    const pingRes = await worker.fetch(
+      await signInteraction({ id: '1', application_id: '2', type: InteractionType.PING, token: 't' }),
+      env,
+      dummyCtx
+    );
+    expect(pingRes.status).toBe(200);
+    expect(await pingRes.json()).toEqual({ type: InteractionResponseType.PONG });
+
+    const cmdRes = await worker.fetch(
+      await signInteraction({
+        id: '2',
+        application_id: '2',
+        type: InteractionType.APPLICATION_COMMAND,
+        token: 't',
+        guild_id: 'guild-1',
+        data: { name: 'status' }
+      }),
+      env,
+      dummyCtx
+    );
+    expect(cmdRes.status).toBe(200);
+    const cmdBody = (await cmdRes.json()) as {
+      type: number;
+      data: { embeds: Array<{ title: string; description: string }> };
+    };
+    expect(cmdBody.type).toBe(InteractionResponseType.CHANNEL_MESSAGE_WITH_SOURCE);
+    expect(cmdBody.data.embeds[0]?.title).toContain('Under Maintenance');
+    expect(cmdBody.data.embeds[0]?.description).toContain('v1.0.6');
+    expect(cmdBody.data.embeds[0]?.description).toContain('5 minutes');
   });
 });

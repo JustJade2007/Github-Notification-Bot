@@ -2,6 +2,13 @@
 
 All notable changes to this project will be documented in this file.
 
+## [1.0.6] - 2026-12-19
+
+### Added
+- **Full Maintenance Mode During Release Builds & Deploys** (`src/worker.ts`, `scripts/presence.mjs`, `.github/workflows/ci-deploy.yml`):
+  - Gated the `ci` build/test job behind `mark-release-updating` (with a 20s wait after setting the D1 flag) so Discord presence switches to **Do Not Disturb** (`Maintenance • Updating to v<version>`) before building starts.
+  - Intercepted all non-PING Discord interactions on `release` during maintenance with an ephemeral **Under Maintenance** embed asking users to try again in about **5 minutes**.
+
 ## [1.0.5] - 2026-12-19
 
 ### Added
