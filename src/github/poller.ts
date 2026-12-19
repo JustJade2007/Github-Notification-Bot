@@ -15,6 +15,7 @@ import {
 } from '../discord/api.js';
 import { dispatchRuleBatch } from '../discord/dispatch.js';
 import { extractFirstImageUrl } from '../discord/embeds.js';
+import { notifyGuildAdminOfError } from '../discord/errorNotifier.js';
 import {
   getDefaultPollInterval,
   getEncryptionKey,
@@ -325,8 +326,14 @@ export class GitHubPoller {
           error.status < 500 &&
           error.status !== 429
         ) {
-          // Permanent 4xx (e.g. 404 Unknown Webhook) — drop from queue
+          // Permanent 4xx (e.g. 404 Unknown Webhook) — drop from queue and alert admin
           await this.db.deletePendingNotification(item.id);
+          await notifyGuildAdminOfError(this.db, this.env, {
+            guildId: item.guildId,
+            context: 'Queued notification delivery failed',
+            errorMessage: redactSecrets(error.message),
+            dedupeKey: `pending:${item.ruleId ?? item.channelId}`
+          });
           continue;
         }
 
@@ -335,6 +342,12 @@ export class GitHubPoller {
         if (nextAttempts >= MAX_PENDING_ATTEMPTS) {
           await this.db.deletePendingNotification(item.id);
           errors.push(`Pending notification #${item.id} discarded after ${nextAttempts} attempts.`);
+          await notifyGuildAdminOfError(this.db, this.env, {
+            guildId: item.guildId,
+            context: 'Queued notification delivery failed',
+            errorMessage: `Discarded after ${nextAttempts} attempts: ${msg}`,
+            dedupeKey: `pending:${item.ruleId ?? item.channelId}`
+          });
         } else {
           const delayMs = Math.pow(2, nextAttempts - 1) * 2 * 60_000;
           const nextRetryAt = new Date(Date.now() + delayMs).toISOString();
@@ -1109,6 +1122,12 @@ export class GitHubPoller {
       logger.warn(`Failed polling ${account.githubLogin} for guild ${account.guildId}:`, error);
       await this.db.updateAccountPollState(account.id, {
         lastPolledAt: new Date().toISOString()
+      });
+      await notifyGuildAdminOfError(this.db, this.env, {
+        guildId: account.guildId,
+        context: `GitHub polling for "${account.githubLogin}"`,
+        errorMessage: msg,
+        dedupeKey: `poll:${account.githubLogin.toLowerCase()}`
       });
       return {
         sent: sentCount,

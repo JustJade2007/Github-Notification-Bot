@@ -14,6 +14,7 @@ import {
   type WebhookNotificationPayload
 } from './api.js';
 import { buildUpdateEmbeds, renderMessageContent, shouldPingRoles } from './embeds.js';
+import { notifyGuildAdminOfError } from './errorNotifier.js';
 
 const MAX_EMBEDS_PER_MESSAGE = 10;
 
@@ -99,6 +100,12 @@ export async function dispatchRuleBatch(params: DispatchRuleBatchParams): Promis
     const msg = `Rule "${rule.name}": no channel configured.`;
     errors.push(msg);
     logger.warn(`Skipping notification for ${msg}`);
+    await notifyGuildAdminOfError(db, env, {
+      guildId: rule.guildId,
+      context: `Rule "${rule.name}" notification delivery`,
+      errorMessage: msg,
+      dedupeKey: `rule:${rule.id}`
+    });
     return 0;
   }
 
@@ -232,6 +239,12 @@ export async function dispatchRuleBatch(params: DispatchRuleBatchParams): Promis
       `Failed dispatching notification for rule "${rule.name}" in guild ${rule.guildId}:`,
       error
     );
+    await notifyGuildAdminOfError(db, env, {
+      guildId: rule.guildId,
+      context: `Rule "${rule.name}" notification delivery`,
+      errorMessage: msg,
+      dedupeKey: `rule:${rule.id}`
+    });
     return 0;
   }
 }

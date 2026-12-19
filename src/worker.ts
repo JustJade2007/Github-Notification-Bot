@@ -15,6 +15,8 @@ import {
 import { handleUiComponent, handleUiModal } from './commands/ui.js';
 import { BotDatabase } from './db/database.js';
 import { appendBetaWipToPayload, setActiveDeployBranch } from './discord/api.js';
+import { notifyGuildAdminOfError, recordLastGuildAdmin } from './discord/errorNotifier.js';
+import { isBotAdmin } from './discord/permissions.js';
 import {
   InteractionResponseType,
   InteractionType,
@@ -205,6 +207,12 @@ export default {
             interaction.member?.user?.id
           ).catch(() => undefined)
         );
+      } else if (interaction.member?.user?.id && isBotAdmin(interaction.member, guildCfg)) {
+        executionCtx.waitUntil(
+          recordLastGuildAdmin(db, interaction.guild_id, interaction.member.user.id).catch(
+            () => undefined
+          )
+        );
       }
       if (guildCfg && guildCfg.deployBranch && guildCfg.deployBranch !== 'release') {
         const target = await db.getDeployedBranch(guildCfg.deployBranch);
@@ -298,6 +306,19 @@ export default {
       } catch (error) {
         const msg = error instanceof Error ? error.message : 'An unexpected error occurred.';
         logger.error('Interaction handler error:', error);
+        if (interaction.guild_id) {
+          const cmdLabel = interaction.data?.name
+            ? `Command /${interaction.data.name}`
+            : 'Discord interaction';
+          executionCtx.waitUntil(
+            notifyGuildAdminOfError(db, env, {
+              guildId: interaction.guild_id,
+              context: cmdLabel,
+              errorMessage: msg,
+              dedupeKey: `cmd:${interaction.data?.name ?? 'interaction'}`
+            }).catch(() => undefined)
+          );
+        }
         return ephemeralText(`Error: ${msg}`);
       }
     };

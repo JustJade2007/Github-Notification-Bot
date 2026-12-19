@@ -2,6 +2,13 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.2.37] - 2026-12-19
+
+### Added
+- **Admin Error Tracking & DM Alerts** (`src/discord/errorNotifier.ts`, `src/worker.ts`, `src/discord/dispatch.ts`, `src/github/poller.ts`):
+  - Tracks the most recent interacting Bot Admin per server (`last_admin_user_id:<guildId>`) and falls back to the inviting admin (`BOT_ADD` audit log) or server owner.
+  - Sends a secret-redacted DM alert embed with error context and next steps when a command, rule notification dispatch, queued retry, or account poll fails, throttled by a 30-minute per-guild/context cooldown.
+
 ## [0.2.36] - 2026-12-19
 
 ### Added
