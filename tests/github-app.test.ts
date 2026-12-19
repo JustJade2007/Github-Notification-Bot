@@ -333,8 +333,8 @@ describe('Phase 2 GitHub App Integration', () => {
       };
     };
 
-    const row3 = body.data.components[2]!.components;
-    const connectBtn = row3.find((b) => b.label === 'Connect GitHub (Instant)');
+    const row4 = body.data.components[3]!.components;
+    const connectBtn = row4.find((b) => b.label === 'Install GitHub App');
     expect(connectBtn).toBeDefined();
     expect(connectBtn?.style).toBe(ButtonStyle.LINK);
     expect(connectBtn?.url).toContain('https://github.com/apps/my-gh-bot/installations/new?state=');

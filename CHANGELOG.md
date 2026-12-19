@@ -2,6 +2,21 @@
 
 All notable changes to this project will be documented in this file.
 
+## [1.0.4] - 2026-12-19
+
+### Added
+- **GitHub PAT & GitHub App Controls in `/setup`** (`src/commands/ui.ts`):
+  - Added **Set / Update GitHub PAT**, **Clear PAT**, **Get GitHub PAT** (direct link to create a fine-grained PAT on GitHub), **Install GitHub App** (when `GITHUB_APP_SLUG` is configured), and **Refresh** buttons to the `/setup` interactive panel, along with live `GitHub Token (PAT)` and `GitHub App (Instant Updates)` status fields.
+  - Added the `ui:setup:pat_modal` flow (restricted to Discord Administrators, encrypted at rest with AES-256-GCM) and preserved `panelOpts` across all `/setup` component and modal updates.
+
+## [1.0.3] - 2026-12-19
+
+### Added
+- **Release Update Presence (`Do Not Disturb`)** (`src/db/database.ts`, `src/worker.ts`, `scripts/presence.mjs`, `.github/workflows/ci-deploy.yml`):
+  - Marked `deploy_updating_version` and `deploy_updating_since` in D1 `bot_meta` during `release` CI builds and deployments (with automatic cleanup on deploy completion, CI failure, and a 15-minute safety TTL).
+  - Exposed `updating` and `updatingToVersion` on `GET /stats` and `GET /api/stats` (with `Cache-Control: no-store` while updating).
+  - Updated `scripts/presence.mjs` (15s default stats refresh) to switch the bot's Discord Gateway status to `dnd` (Do Not Disturb) with custom activity `Updating to v<version>` while a release update is in progress.
+
 ## [1.0.2] - 2026-12-19
 
 ### Fixed

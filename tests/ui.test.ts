@@ -9,9 +9,11 @@ import type { CommandContext } from '../src/commands/types.js';
 import {
   buildRuleBuilderMessage,
   buildSetupPanel,
+  handleUiComponent,
   type RuleBuilderSession
 } from '../src/commands/ui.js';
 import { ALL_EVENT_TYPES, type GuildConfig, type TrackedAccount } from '../src/db/types.js';
+import { InteractionResponseType } from '../src/discord/types.js';
 
 interface ActionRowLike {
   type: number;
@@ -19,6 +21,7 @@ interface ActionRowLike {
     type: number;
     custom_id?: string;
     label?: string;
+    url?: string;
     disabled?: boolean;
     options?: Array<{ label: string; value: string; default?: boolean }>;
   }>;
@@ -81,19 +84,108 @@ function makeSession(overrides: Partial<RuleBuilderSession> = {}): RuleBuilderSe
 }
 
 describe('interactive Discord UI builders', () => {
-  it('renders /setup panel within Discord limits', () => {
-    const panel = buildSetupPanel(sampleGuildConfig, sampleAccounts);
+  it('renders /setup panel within Discord limits with PAT and GitHub App controls', () => {
+    const panel = buildSetupPanel(sampleGuildConfig, sampleAccounts, undefined, {
+      connectGitHubUrl: 'https://github.com/apps/my-bot/installations/new?state=abc'
+    });
     const rows = panel.components as ActionRowLike[];
 
     expect(rows.length).toBeLessThanOrEqual(5);
-    expect(rows).toHaveLength(3);
+    expect(rows).toHaveLength(4);
     expect(rows[0]?.components[0]?.custom_id).toBe('ui:setup:channel');
     expect(rows[1]?.components[0]?.custom_id).toBe('ui:setup:interval');
     expect(rows[2]?.components.map((c) => c.custom_id)).toEqual([
       'ui:setup:add_account',
       'ui:setup:create_rule',
+      'ui:setup:refresh',
       'ui:setup:done'
     ]);
+    expect(rows[3]?.components.map((c) => c.custom_id ?? c.label)).toEqual([
+      'ui:setup:set_pat',
+      'Get GitHub PAT',
+      'Install GitHub App'
+    ]);
+    expect(rows[3]?.components[1]?.url).toBe(
+      'https://github.com/settings/personal-access-tokens/new'
+    );
+    expect(rows[3]?.components[2]?.url).toBe(
+      'https://github.com/apps/my-bot/installations/new?state=abc'
+    );
+
+    const fields = panel.embeds[0]?.fields ?? [];
+    expect(fields.find((f) => f.name === 'GitHub Token (PAT)')?.value).toContain('Not set');
+    expect(fields.find((f) => f.name === 'GitHub App (Instant Updates)')?.value).toContain(
+      'Install GitHub App'
+    );
+
+    const withPat = buildSetupPanel(
+      { ...sampleGuildConfig, githubTokenEnc: 'encrypted-pat' },
+      sampleAccounts,
+      undefined,
+      { installedAccounts: ['JustJade2007'] }
+    );
+    const withPatRows = withPat.components as ActionRowLike[];
+    expect(withPatRows[3]?.components.map((c) => c.custom_id ?? c.label)).toEqual([
+      'ui:setup:set_pat',
+      'ui:setup:clear_pat',
+      'Get GitHub PAT'
+    ]);
+    expect(withPatRows[3]?.components[0]?.label).toBe('Update GitHub PAT');
+    expect(
+      withPat.embeds[0]?.fields?.find((f) => f.name === 'GitHub Token (PAT)')?.value
+    ).toContain('Configured');
+    expect(
+      withPat.embeds[0]?.fields?.find((f) => f.name === 'GitHub App (Instant Updates)')?.value
+    ).toContain('`JustJade2007`');
+  });
+
+  it('restricts /setup PAT modal to Discord Administrators and opens modal for admins', async () => {
+    const mockCtx = {
+      db: {
+        ensureGuildConfig: async () => sampleGuildConfig
+      },
+      env: {}
+    } as unknown as CommandContext;
+
+    // Manage Server (0x20) without Administrator (0x8) should be rejected
+    const nonAdminRes = await handleUiComponent(
+      {
+        id: '1',
+        application_id: '2',
+        type: 3,
+        token: 'tok',
+        guild_id: '100',
+        member: { permissions: '32', user: { id: '500', username: 'mod' } },
+        data: { custom_id: 'ui:setup:set_pat' }
+      },
+      mockCtx
+    );
+    const nonAdminBody = (await nonAdminRes.json()) as {
+      type: number;
+      data: { content: string };
+    };
+    expect(nonAdminBody.type).toBe(InteractionResponseType.CHANNEL_MESSAGE_WITH_SOURCE);
+    expect(nonAdminBody.data.content).toContain('Administrator');
+
+    // Administrator (0x8) should open the PAT modal
+    const adminRes = await handleUiComponent(
+      {
+        id: '2',
+        application_id: '2',
+        type: 3,
+        token: 'tok',
+        guild_id: '100',
+        member: { permissions: '8', user: { id: '500', username: 'admin' } },
+        data: { custom_id: 'ui:setup:set_pat' }
+      },
+      mockCtx
+    );
+    const adminBody = (await adminRes.json()) as {
+      type: number;
+      data: { custom_id: string; title: string };
+    };
+    expect(adminBody.type).toBe(InteractionResponseType.MODAL);
+    expect(adminBody.data.custom_id).toBe('ui:setup:pat_modal');
   });
 
   it('renders Basics & Events tab with all 17 events and disables Save until required fields are filled', () => {

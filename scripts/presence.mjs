@@ -34,8 +34,8 @@ const fallbackActivityType = Number.isNaN(parsedType) ? 3 : parsedType;
 const parsedRotateSec = Number.parseInt(process.env.ACTIVITY_ROTATE_SECONDS ?? '20', 10);
 const rotateMs = Math.max(10, Number.isNaN(parsedRotateSec) ? 20 : parsedRotateSec) * 1000;
 
-const parsedRefreshSec = Number.parseInt(process.env.STATS_REFRESH_SECONDS ?? '120', 10);
-const statsRefreshMs = Math.max(30, Number.isNaN(parsedRefreshSec) ? 120 : parsedRefreshSec) * 1000;
+const parsedRefreshSec = Number.parseInt(process.env.STATS_REFRESH_SECONDS ?? '15', 10);
+const statsRefreshMs = Math.max(10, Number.isNaN(parsedRefreshSec) ? 15 : parsedRefreshSec) * 1000;
 
 const stats = {
   version: packageVersion,
@@ -44,7 +44,9 @@ const stats = {
   trackedAccounts: 0,
   trackedRepos: 0,
   activeRules: 0,
-  notificationsSent: 0
+  notificationsSent: 0,
+  updating: false,
+  updatingToVersion: null
 };
 
 let ws = null;
@@ -69,7 +71,18 @@ function plural(n, singular, pluralForm = `${singular}s`) {
   return `${n.toLocaleString('en-US')} ${n === 1 ? singular : pluralForm}`;
 }
 
+function getCurrentStatus() {
+  return stats.updating ? 'dnd' : status;
+}
+
 function buildActivities() {
+  if (stats.updating) {
+    const label = stats.updatingToVersion
+      ? `Updating to v${stats.updatingToVersion}`
+      : 'Updating...';
+    return [{ name: label, type: 4, state: label }];
+  }
+
   const list = [];
   const serverCount = Math.max(stats.discordGuilds, stats.configuredServers);
   const ver = stats.version || packageVersion;
@@ -156,6 +169,20 @@ async function refreshStats() {
       if (typeof data?.notificationsSent === 'number') {
         stats.notificationsSent = data.notificationsSent;
       }
+      const wasUpdating = stats.updating;
+      const prevTarget = stats.updatingToVersion;
+      stats.updating = Boolean(data?.updating);
+      stats.updatingToVersion =
+        typeof data?.updatingToVersion === 'string' && data.updatingToVersion.trim()
+          ? data.updatingToVersion.trim()
+          : null;
+      if (
+        ws &&
+        ws.readyState === WebSocket.OPEN &&
+        (wasUpdating !== stats.updating || prevTarget !== stats.updatingToVersion)
+      ) {
+        sendPresenceUpdate();
+      }
       warnedStatsUnavailable = false;
     } else if (!warnedStatsUnavailable) {
       warnedStatsUnavailable = true;
@@ -201,7 +228,7 @@ function sendPresenceUpdate() {
     d: {
       since: null,
       activities: activity ? [activity] : [],
-      status,
+      status: getCurrentStatus(),
       afk: false
     }
   });
@@ -256,7 +283,7 @@ function sendIdentify() {
       presence: {
         since: null,
         activities: activity ? [activity] : [],
-        status,
+        status: getCurrentStatus(),
         afk: false
       }
     }
