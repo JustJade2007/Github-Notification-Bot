@@ -190,6 +190,7 @@ export class GitHubPoller {
     try {
       const encryptionKey = await getEncryptionKey(this.env);
       const now = Date.now();
+      const runningBranch = (this.env.DEPLOY_BRANCH ?? 'release').trim().toLowerCase();
 
       if (!guildId && isReleaseWorker) {
         const drained = await this.drainPendingNotifications(encryptionKey, budget, errors);
