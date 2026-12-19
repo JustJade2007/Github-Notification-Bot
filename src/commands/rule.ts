@@ -17,7 +17,7 @@ import {
   resolveColorHex
 } from '../discord/embeds.js';
 import { isBotAdmin } from '../discord/permissions.js';
-import { getDefaultPollInterval, getEncryptionKey } from '../env.js';
+import { getDefaultPollInterval, getEncryptionKey, getMaxRulesPerGuild } from '../env.js';
 import { matchRules } from '../rules/matcher.js';
 import { buildSimulatedUpdate, explainRuleMismatch } from '../rules/simulator.js';
 import { decryptSecret } from '../utils/crypto.js';
@@ -330,6 +330,15 @@ export const ruleCommand: CommandHandler = {
             if (await ctx.db.getRuleByName(guildId, name)) {
               await editInteractionResponse(ctx.env.DISCORD_CLIENT_ID, interaction.token, {
                 content: `A rule named \`${name}\` already exists.`
+              });
+              return;
+            }
+
+            const maxRules = getMaxRulesPerGuild(ctx.env);
+            const currentRules = await ctx.db.listRulesForGuild(guildId);
+            if (currentRules.length >= maxRules) {
+              await editInteractionResponse(ctx.env.DISCORD_CLIENT_ID, interaction.token, {
+                content: `This server has reached the maximum of **${maxRules}** notification rules. Delete an unused rule with \`/rule delete\` first.`
               });
               return;
             }

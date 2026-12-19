@@ -227,4 +227,63 @@ describe('BotDatabase (D1)', () => {
     await db.setGuildDeployBranch('guild-branch-1', 'beta-test');
     expect(await db.getRuleByName('guild-branch-1', 'Bot Release Updates')).toBeNull();
   });
+
+  it('aggregates global stats for configured servers, accounts, repos, rules, and notifications', async () => {
+    const db = createDb();
+    await db.ensureGuildConfig('guild-stats-1', 120);
+    await db.ensureGuildConfig('guild-stats-2', 120);
+
+    const acc1 = await db.addTrackedAccount('guild-stats-1', 'Octocat', 'user');
+    const acc2 = await db.addTrackedAccount('guild-stats-2', 'octocat', 'user');
+    await db.addTrackedAccount('guild-stats-2', 'github', 'org');
+
+    await db.createRule({
+      guildId: 'guild-stats-1',
+      accountId: acc1.id,
+      name: 'include-repos',
+      repoMode: 'include',
+      repoList: ['hello-world', 'octocat/Spoon-Knife', '*'],
+      events: ['commits']
+    });
+    const disabledRule = await db.createRule({
+      guildId: 'guild-stats-2',
+      accountId: acc2.id,
+      name: 'disabled-include',
+      repoMode: 'include',
+      repoList: ['ignored-repo'],
+      events: ['commits']
+    });
+    await db.updateRule(disabledRule.id, { enabled: false });
+
+    await db.recordNotification({
+      guildId: 'guild-stats-1',
+      ruleId: null,
+      accountLogin: 'Octocat',
+      repoName: 'octocat/hello-world',
+      eventType: 'commits',
+      summary: 'Test commit',
+      url: 'https://github.com/octocat/hello-world',
+      channelId: 'chan-1'
+    });
+    await db.recordNotification({
+      guildId: 'guild-stats-2',
+      ruleId: null,
+      accountLogin: 'github',
+      repoName: 'github/docs',
+      eventType: 'releases',
+      summary: 'Release v1',
+      url: 'https://github.com/github/docs',
+      channelId: 'chan-2'
+    });
+
+    const stats = await db.getGlobalStats();
+    expect(stats.configuredServers).toBe(2);
+    // JustJade2007 (seeded per guild) + Octocat/octocat (case-insensitive) + github = 3
+    expect(stats.trackedAccounts).toBe(3);
+    // JustJade2007/Github-Notification-Bot + octocat/hello-world + octocat/spoon-knife + github/docs = 4
+    expect(stats.trackedRepos).toBe(4);
+    // 2 seeded default rules + 1 enabled rule = 3 (disabled rule excluded)
+    expect(stats.activeRules).toBe(3);
+    expect(stats.notificationsSent).toBe(2);
+  });
 });

@@ -1,11 +1,13 @@
 import { accountCommand } from './account.js';
 import { configCommand } from './config.js';
 import {
+  aboutCommand,
   changelogCommand,
   creditCommand,
   feedbackCommand,
   helpCommand,
   historyCommand,
+  reportCommand,
   settingsCommand,
   statusCommand
 } from './info.js';
@@ -23,8 +25,10 @@ export const ALL_COMMAND_HANDLERS: CommandHandler[] = [
   settingsCommand,
   historyCommand,
   statusCommand,
+  aboutCommand,
   helpCommand,
   feedbackCommand,
+  reportCommand,
   creditCommand,
   changelogCommand
 ];

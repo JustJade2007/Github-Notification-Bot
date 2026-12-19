@@ -8,6 +8,10 @@ data/
 .env
 .env.*
 !.env.example
+.keys/
+*.key
+*.pub
+*.pem
 *.log
 coverage/
 .gemini/

@@ -516,6 +516,10 @@ export const COMMAND_DEFINITIONS: APICommandDefinition[] = [
     description: 'Check bot version, last poll cycle, and GitHub API rate limit'
   },
   {
+    name: 'about',
+    description: 'View the full bot profile, live global stats, banner, and GitHub links'
+  },
+  {
     name: 'help',
     description: 'View commands, event types, visible repos, templates, colors, and permissions',
     options: [
@@ -543,6 +547,17 @@ export const COMMAND_DEFINITIONS: APICommandDefinition[] = [
     description: 'Submit a bug report, feature request, or feedback on GitHub'
   },
   {
+    name: 'report',
+    description: 'Report a bug or issue with the bot on GitHub',
+    options: [
+      {
+        type: Opt.SUB_COMMAND,
+        name: 'issue',
+        description: 'Open the GitHub Issues page to report a bug'
+      }
+    ]
+  },
+  {
     name: 'credit',
     description: 'View bot creator credits, GitHub repository link, and license'
   },
@@ -553,7 +568,7 @@ export const COMMAND_DEFINITIONS: APICommandDefinition[] = [
       {
         type: Opt.STRING,
         name: 'version',
-        description: 'Specific version to view (e.g. 0.2.31), or omit for latest'
+        description: 'Specific version to view (e.g. 0.2.32), or omit for latest'
       }
     ]
   }

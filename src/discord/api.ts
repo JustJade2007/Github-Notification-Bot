@@ -38,9 +38,13 @@ interface DiscordChannelRecord {
   guild_id?: string;
 }
 
+export function normalizeBotToken(botToken: string): string {
+  return botToken.trim().replace(/^Bot\s+/i, '');
+}
+
 function authHeaders(botToken: string): Record<string, string> {
   return {
-    Authorization: `Bot ${botToken}`,
+    Authorization: `Bot ${normalizeBotToken(botToken)}`,
     'Content-Type': 'application/json'
   };
 }
@@ -62,16 +66,105 @@ export async function registerGlobalCommands(
   }
 }
 
-export async function updateBotAvatar(botToken: string, dataUri: string): Promise<void> {
+export interface DiscordApplicationInfo {
+  id: string;
+  name?: string;
+  description?: string;
+  approximate_guild_count?: number;
+  approximate_user_install_count?: number;
+}
+
+export interface ApplicationProfilePatch {
+  description?: string;
+  tags?: string[];
+  terms_of_service_url?: string;
+  privacy_policy_url?: string;
+  install_params?: {
+    scopes: string[];
+    permissions: string;
+  };
+  icon?: string;
+  cover_image?: string;
+}
+
+export async function fetchCurrentApplication(
+  botToken: string
+): Promise<DiscordApplicationInfo | null> {
+  try {
+    const res = await fetch(`${DISCORD_API_BASE}/applications/@me`, {
+      headers: authHeaders(botToken)
+    });
+    if (!res.ok) {
+      return null;
+    }
+    return (await res.json()) as DiscordApplicationInfo;
+  } catch {
+    return null;
+  }
+}
+
+export async function updateBotUserProfile(
+  botToken: string,
+  payload: { avatar?: string; banner?: string }
+): Promise<void> {
   const res = await fetch(`${DISCORD_API_BASE}/users/@me`, {
     method: 'PATCH',
     headers: authHeaders(botToken),
-    body: JSON.stringify({ avatar: dataUri })
+    body: JSON.stringify(payload)
   });
 
   if (!res.ok) {
     const text = await res.text();
-    throw new Error(`Failed to update bot avatar (${res.status}): ${text}`);
+    throw new Error(`Failed to update bot user profile (${res.status}): ${text}`);
+  }
+}
+
+export async function updateBotAvatar(botToken: string, dataUri: string): Promise<void> {
+  await updateBotUserProfile(botToken, { avatar: dataUri });
+}
+
+export async function updateApplicationProfile(
+  botToken: string,
+  payload: ApplicationProfilePatch
+): Promise<void> {
+  const res = await fetch(`${DISCORD_API_BASE}/applications/@me`, {
+    method: 'PATCH',
+    headers: authHeaders(botToken),
+    body: JSON.stringify(payload)
+  });
+
+  if (!res.ok) {
+    const text = await res.text();
+    throw new Error(`Failed to update application profile (${res.status}): ${text}`);
+  }
+}
+
+let activeDeployBranch: string | null = null;
+
+export function setActiveDeployBranch(branch?: string | null): void {
+  activeDeployBranch = branch?.trim() || null;
+}
+
+export function formatBetaWipNotice(branch?: string | null): string | null {
+  const b = branch?.trim();
+  if (!b || b === 'release') return null;
+  return `*P.S. This server is on the \`${b}\` branch — features here are a work in progress (WIP).*`;
+}
+
+export function appendBetaWipToPayload(
+  payload: { content?: string; embeds?: APIEmbed[] },
+  branch: string | null | undefined = activeDeployBranch
+): void {
+  const notice = formatBetaWipNotice(branch);
+  if (!notice) return;
+  const current = payload.content ?? '';
+  if (current.includes('work in progress (WIP)')) return;
+  const next = current ? `${current}\n\n${notice}` : notice;
+  if (next.length <= 2000) {
+    payload.content = next;
+  } else {
+    const maxPrefix = Math.max(0, 2000 - notice.length - 5);
+    payload.content = `${current.slice(0, maxPrefix)}…\n\n${notice}`;
   }
 }
 
@@ -80,12 +173,15 @@ export async function editInteractionResponse(
   interactionToken: string,
   payload: { content?: string; embeds?: APIEmbed[]; components?: unknown[] }
 ): Promise<void> {
+  const bodyPayload = { ...payload };
+  appendBetaWipToPayload(bodyPayload);
+
   const res = await fetch(
     `${DISCORD_API_BASE}/webhooks/${clientId}/${interactionToken}/messages/@original`,
     {
       method: 'PATCH',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(payload)
+      body: JSON.stringify(bodyPayload)
     }
   );
 
@@ -100,6 +196,54 @@ export interface EnsuredWebhook {
   webhookTokenEnc: string;
 }
 
+export class DiscordWebhookError extends Error {
+  constructor(
+    message: string,
+    readonly status: number,
+    readonly retryAfterMs?: number
+  ) {
+    super(message);
+    this.name = 'DiscordWebhookError';
+  }
+}
+
+export interface WebhookNotificationPayload {
+  content?: string;
+  embeds: APIEmbed[];
+  username?: string;
+  roleIds?: string[];
+}
+
+export interface SendWebhookOptions {
+  maxRetries?: number;
+  onSubrequest?: () => void;
+  sleep?: (ms: number) => Promise<void>;
+}
+
+const DEFAULT_SLEEP = (ms: number): Promise<void> =>
+  new Promise((resolve) => setTimeout(resolve, ms));
+
+const MAX_INLINE_RETRY_WAIT_MS = 3000;
+
+function parseRetryAfterMs(res: Response, bodyText: string): number | undefined {
+  const header = res.headers.get('retry-after');
+  if (header) {
+    const num = Number(header);
+    if (!Number.isNaN(num) && num >= 0) {
+      return Math.ceil(num * 1000);
+    }
+  }
+  try {
+    const parsed = JSON.parse(bodyText) as { retry_after?: number };
+    if (typeof parsed.retry_after === 'number' && parsed.retry_after >= 0) {
+      return Math.ceil(parsed.retry_after * 1000);
+    }
+  } catch {
+    // ignore non-JSON body
+  }
+  return undefined;
+}
+
 /**
  * Validates that the target channel is a GuildText channel in the given guild,
  * then reuses an existing bot-owned webhook or creates a new one with the bot icon.
@@ -112,11 +256,18 @@ export async function ensureChannelWebhook(
   encryptionKey: CryptoKey,
   existingWebhookId?: string | null,
   existingWebhookTokenEnc?: string | null,
-  webhookName = 'GitHub Updates'
+  webhookName = 'GitHub Updates',
+  onSubrequest?: () => void
 ): Promise<EnsuredWebhook> {
+  onSubrequest?.();
   const channelRes = await fetch(`${DISCORD_API_BASE}/channels/${channelId}`, {
     headers: authHeaders(botToken)
   });
+  if (channelRes.status === 401) {
+    throw new Error(
+      `Discord rejected DISCORD_TOKEN (401 Unauthorized) while accessing channel ${channelId}. Verify the DISCORD_TOKEN secret in GitHub Actions / Cloudflare Workers.`
+    );
+  }
   if (!channelRes.ok) {
     throw new Error(`Channel ${channelId} could not be accessed (${channelRes.status}).`);
   }
@@ -126,6 +277,7 @@ export async function ensureChannelWebhook(
     throw new Error(`Channel ${channelId} is not a valid text channel in this server.`);
   }
 
+  onSubrequest?.();
   const listRes = await fetch(`${DISCORD_API_BASE}/channels/${channelId}/webhooks`, {
     headers: authHeaders(botToken)
   });
@@ -158,6 +310,7 @@ export async function ensureChannelWebhook(
     };
   }
 
+  onSubrequest?.();
   const createRes = await fetch(`${DISCORD_API_BASE}/channels/${channelId}/webhooks`, {
     method: 'POST',
     headers: {
@@ -194,28 +347,48 @@ export async function ensureChannelWebhook(
 export async function sendWebhookNotification(
   webhookId: string,
   webhookToken: string,
-  payload: {
-    content?: string;
-    embeds: APIEmbed[];
-    username?: string;
-    roleIds?: string[];
-  }
+  payload: WebhookNotificationPayload,
+  options?: SendWebhookOptions
 ): Promise<void> {
-  const res = await fetch(`${DISCORD_API_BASE}/webhooks/${webhookId}/${webhookToken}`, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({
-      content: payload.content,
-      embeds: payload.embeds,
-      username: sanitizeWebhookName(payload.username),
-      allowed_mentions: {
-        roles: payload.roleIds ?? []
-      }
-    })
+  const maxRetries = options?.maxRetries ?? 2;
+  const sleep = options?.sleep ?? DEFAULT_SLEEP;
+  const body = JSON.stringify({
+    content: payload.content,
+    embeds: payload.embeds,
+    username: sanitizeWebhookName(payload.username),
+    allowed_mentions: {
+      roles: payload.roleIds ?? []
+    }
   });
 
-  if (!res.ok) {
+  for (let attempt = 0; attempt <= maxRetries; attempt++) {
+    options?.onSubrequest?.();
+    const res = await fetch(`${DISCORD_API_BASE}/webhooks/${webhookId}/${webhookToken}`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body
+    });
+
+    if (res.ok) {
+      return;
+    }
+
     const text = await res.text();
-    throw new Error(`Webhook send failed (${res.status}): ${text}`);
+    const retryAfterMs = res.status === 429 ? parseRetryAfterMs(res, text) : undefined;
+    const isTransient = res.status === 429 || res.status >= 500;
+
+    if (!isTransient || attempt === maxRetries) {
+      throw new DiscordWebhookError(
+        `Webhook send failed (${res.status}): ${text}`,
+        res.status,
+        retryAfterMs
+      );
+    }
+
+    const backoffMs =
+      res.status === 429 && retryAfterMs !== undefined
+        ? Math.min(MAX_INLINE_RETRY_WAIT_MS, Math.max(100, retryAfterMs))
+        : Math.min(MAX_INLINE_RETRY_WAIT_MS, 400 * Math.pow(2.5, attempt));
+    await sleep(backoffMs);
   }
 }

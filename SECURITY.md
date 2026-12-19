@@ -21,8 +21,9 @@ Include steps to reproduce, affected files/commands, and potential impact so it 
 ## Security Architecture & Controls
 
 ### 1. Request Verification & Safe Diagnostics
-- **Ed25519 Signature Verification** (`src/discord/verify.ts`, `src/worker.ts`): Every incoming Discord HTTP Interaction (`POST`) is verified via Web Crypto (`Ed25519` / `NODE-ED25519`) against `DISCORD_PUBLIC_KEY` using `X-Signature-Ed25519` and `X-Signature-Timestamp`. Missing, malformed, or invalid signatures are rejected with `401`.
-- **Non-Sensitive Health Endpoint** (`GET /` and `GET /health` in `src/worker.ts`): Exposes only boolean configuration readiness flags (`publicKeyConfigured`, `tokenConfigured`, `clientIdConfigured`), Ed25519 runtime diagnostics, version, and branch name—never secret values.
+- **Ed25519 Signature Verification & Replay Protection** (`src/discord/verify.ts`, `src/worker.ts`): Every incoming Discord HTTP Interaction (`POST`) is verified via Web Crypto (`Ed25519` / `NODE-ED25519`) against `DISCORD_PUBLIC_KEY` using `X-Signature-Ed25519` and `X-Signature-Timestamp`, enforcing 5-minute timestamp freshness to prevent replay attacks. Missing, malformed, stale, or invalid signatures are rejected with `401`.
+- **GitHub Webhook HMAC-SHA256 & Signed Install State** (`src/github/webhook.ts`, `src/worker.ts`): Incoming `POST /github/webhook` requests are verified with Web Crypto HMAC-SHA256 (`X-Hub-Signature-256`) using constant-time comparison against `GITHUB_APP_WEBHOOK_SECRET`. The `/github/callback` install flow uses HMAC-signed, 15-minute expiring `state` tokens bound to `guild_id` and `user_id`.
+- **Non-Sensitive Health, Stats & Profile Sync** (`GET /`, `GET /health`, `GET /stats` in `src/worker.ts`, and `syncDiscordProfileIfNeeded` in `src/discord/profile.ts`): `/health` exposes only boolean configuration readiness flags (`publicKeyConfigured`, `tokenConfigured`, `clientIdConfigured`), Ed25519 runtime diagnostics, version, and branch name; `/stats` and the automated Discord Application profile sync (which runs only on the `release` branch) expose only anonymous aggregate counts (active servers, tracked accounts, tracked repos, active rules, and notifications sent) with no guild IDs, usernames, repository names, or secrets.
 
 ### 2. Encryption at Rest & Secret Redaction
 - **AES-256-GCM Encryption** (`src/utils/crypto.ts`, `src/env.ts`): Server-specific GitHub Personal Access Tokens (`guild_configs.github_token_enc`) and Discord webhook tokens (`guild_configs.default_webhook_token_enc`, `notification_rules.webhook_token_enc`) are encrypted in Cloudflare D1 using **Web Crypto AES-256-GCM** with a fresh 12-byte random IV per secret, keyed by `ENCRYPTION_KEY`.
@@ -32,7 +33,7 @@ Include steps to reproduce, affected files/commands, and potential impact so it 
 
 ### 3. Role-Based Access Control (RBAC) & Interactive UI Security
 - **Three-Tier Permissions** (`src/discord/permissions.ts`):
-  - **Everyone**: Read-only commands (`/settings`, `/rule list`, `/account list`, `/history`, `/status`, `/status` Refresh button, `/help`, `/changelog`, `/feedback`, `/credit`).
+  - **Everyone**: Read-only commands (`/settings`, `/rule list`, `/account list`, `/history`, `/status`, `/about`, Refresh buttons, `/help`, `/changelog`, `/feedback`, `/credit`).
   - **Bot Admins** (Discord `Administrator`, `Manage Server`, or configured `admin_role_id`): `/setup`, `/channel`, `/account add|remove`, `/rule create|edit|toggle|delete|test`, `/config poll-interval`, `/poll`, and admin interactive UI components/modals.
   - **Strict Administrators** (Discord `Administrator` permission only): `/config admin-role`, `/config github-token`, and `/config branch`.
 - **Session-Bound Interactive UI** (`src/commands/ui.ts`): Interactive `/rule create` and `/rule edit` sessions (`ui_session:<sid>` in `bot_meta`) are bound to both `guildId` and `userId` with a 30-minute expiration TTL and verified against Bot Admin permissions on every component or modal interaction.
@@ -62,4 +63,8 @@ Include steps to reproduce, affected files/commands, and potential impact so it 
 
 - Always configure a strong 64-character hex `ENCRYPTION_KEY` in Cloudflare Worker secrets / GitHub Actions secrets (`node -e "console.log(require('crypto').randomBytes(32).toString('hex'))"`).
 - Use a fine-grained, least-privilege `GH_PAT` (read-only repo/events access for polling, or **Variables: Read and write** only if needed for workflow automation).
-- Never commit `.env`, `.dev.vars`, `.wrangler/`, or `*.sqlite` files (all excluded in `.gitignore`).
+- **Multi-Tenant Isolation & Quotas**: `/poll` is strictly scoped to the invoking server's tracked accounts with a 3-minute per-guild cooldown, and per-guild quotas (`MAX_ACCOUNTS_PER_GUILD` / `MAX_RULES_PER_GUILD`) prevent one server from starving shared Cloudflare Workers Free resources.
+- **Public-Only Shared Host Token**: If you configure a host-level `GH_PAT` / `GITHUB_TOKEN` for public multi-server hosting, use a fine-grained **public-only** token with zero private repository access so servers without their own PAT can never read host-owned private repositories.
+- **Admin Error DM Alerts**: `notifyGuildAdminOfError()` (`src/discord/errorNotifier.ts`) runs `redactSecrets()` on all error context and messages before DMing the last interacting Bot Admin (or inviting admin / server owner) and enforces a 30-minute cooldown per server/context.
+- **Welcome DM Lookup**: `sendWelcomeDmIfNeeded()` (`src/discord/welcome.ts`) only reads the `BOT_ADD` (`action_type=28`) audit log entry or `owner_id` once per server to send setup instructions and never logs or persists user DM contents.
+- Never commit `.env`, `.dev.vars`, `.wrangler/`, `.keys/`, `*.key`, or `*.sqlite` files (all excluded in `.gitignore`).

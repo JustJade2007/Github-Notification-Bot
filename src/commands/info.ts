@@ -1,6 +1,20 @@
 import type { EventType } from '../db/types.js';
-import { editInteractionResponse } from '../discord/api.js';
+import { editInteractionResponse, fetchCurrentApplication } from '../discord/api.js';
 import { PRESET_COLORS } from '../discord/embeds.js';
+import { isBotAdmin } from '../discord/permissions.js';
+import {
+  BOT_BANNER_RAW_URL,
+  BOT_ICON_RAW_URL,
+  BOT_VERSION,
+  CHANGELOG_URL,
+  CREATOR_GITHUB_URL,
+  ISSUES_URL,
+  PRIVACY_POLICY_URL,
+  RELEASES_URL,
+  REPO_URL,
+  TERMS_OF_SERVICE_URL,
+  buildInviteUrl
+} from '../discord/profile.js';
 import {
   ButtonStyle,
   ComponentType,
@@ -127,6 +141,13 @@ export const historyCommand: CommandHandler = {
     }
 
     if (subcommand === 'changes') {
+      const guildConfig = await ctx.db.ensureGuildConfig(guildId, getDefaultPollInterval(ctx.env));
+      if (!isBotAdmin(interaction.member, guildConfig)) {
+        return ephemeralText(
+          'You need Administrator, Manage Server, or the Bot Admin role to view configuration change history.'
+        );
+      }
+
       const result = await ctx.db.listAuditLogs(guildId, { page, pageSize: 8 });
       if (result.items.length === 0) {
         return ephemeralText('No configuration changes recorded yet.');
@@ -159,21 +180,45 @@ async function buildStatusPayload(
 ): Promise<{ embeds: APIEmbed[]; components: unknown[] }> {
   const lastCycle = await ctx.db.getMeta('last_poll_cycle_at');
   const lastStatus = await ctx.db.getMeta('last_poll_status');
-  const rateRaw = await ctx.db.getMeta('github_rate_limit');
-  let rateText = 'Not yet polled';
-  if (rateRaw) {
-    try {
-      const parsed = JSON.parse(rateRaw) as { remaining: number; limit: number };
-      rateText = `${parsed.remaining} / ${parsed.limit}`;
-    } catch {
-      rateText = 'Unknown';
-    }
-  }
 
-  const accounts = await ctx.db.listTrackedAccounts(interaction.guild_id ?? undefined);
+  const accounts = interaction.guild_id
+    ? await ctx.db.listTrackedAccounts(interaction.guild_id)
+    : null;
   const guildConfig = interaction.guild_id
     ? await ctx.db.getGuildConfig(interaction.guild_id)
     : null;
+
+  let token: string | undefined;
+  let tokenSource = 'Public / No PAT';
+  if (guildConfig?.githubTokenEnc) {
+    try {
+      const key = await getEncryptionKey(ctx.env);
+      token = await decryptSecret(guildConfig.githubTokenEnc, key);
+      tokenSource = 'Server PAT';
+    } catch {
+      tokenSource = 'Server PAT (decrypt error)';
+    }
+  } else if (ctx.env.GITHUB_TOKEN?.trim()) {
+    token = ctx.env.GITHUB_TOKEN.trim();
+    tokenSource = 'Host PAT';
+  }
+
+  let rateText = 'Not yet polled';
+  const liveRate = ctx.github?.fetchRateLimit ? await ctx.github.fetchRateLimit(token) : null;
+  if (liveRate) {
+    rateText = `${liveRate.remaining.toLocaleString('en-US')} / ${liveRate.limit.toLocaleString('en-US')} (${tokenSource})`;
+  } else {
+    const rateRaw = await ctx.db.getMeta('github_rate_limit');
+    if (rateRaw) {
+      try {
+        const parsed = JSON.parse(rateRaw) as { remaining: number; limit: number };
+        rateText = `${parsed.remaining.toLocaleString('en-US')} / ${parsed.limit.toLocaleString('en-US')}`;
+      } catch {
+        rateText = 'Unknown';
+      }
+    }
+  }
+
   const serverBranch = guildConfig?.deployBranch ?? 'release';
   const runningBranch = ctx.env.DEPLOY_BRANCH ?? 'release';
   const branchText =
@@ -187,10 +232,14 @@ async function buildStatusPayload(
         color: 0x2ea44f,
         title: 'GitHub Notification Bot — Status',
         fields: [
-          { name: 'Version', value: 'v0.2.31', inline: true },
+          { name: 'Version', value: `v${BOT_VERSION}`, inline: true },
           { name: 'Server Branch', value: branchText, inline: true },
           { name: 'Runtime', value: 'Cloudflare Workers + D1', inline: true },
-          { name: 'Tracked Accounts', value: `${accounts.length}`, inline: true },
+          {
+            name: 'Tracked Accounts',
+            value: accounts !== null ? `${accounts.length}` : 'N/A (run in a server)',
+            inline: true
+          },
           {
             name: 'Last Poll Cycle',
             value: lastCycle ? `<t:${Math.floor(Date.parse(lastCycle) / 1000)}:R>` : 'Pending',
@@ -229,6 +278,146 @@ export const statusCommand: CommandHandler = {
   name: 'status',
   async execute(interaction, ctx) {
     return ephemeralMessage(await buildStatusPayload(interaction, ctx));
+  }
+};
+
+export const ABOUT_REFRESH_BUTTON_ID = 'ui:about:refresh';
+
+async function buildAboutPayload(
+  _interaction: APIInteraction,
+  ctx: CommandContext
+): Promise<{ embeds: APIEmbed[]; components: unknown[] }> {
+  const [stats, app] = await Promise.all([
+    ctx.db.getGlobalStats(),
+    ctx.env.DISCORD_TOKEN?.trim()
+      ? fetchCurrentApplication(ctx.env.DISCORD_TOKEN.trim())
+      : Promise.resolve(null)
+  ]);
+
+  const activeServers = Math.max(app?.approximate_guild_count ?? 0, stats.configuredServers);
+  const inviteUrl = buildInviteUrl(ctx.env.DISCORD_CLIENT_ID);
+
+  return {
+    embeds: [
+      {
+        color: 0x5865f2,
+        title: 'GitHub Notification Bot — Profile & Live Stats',
+        url: REPO_URL,
+        description:
+          'Serverless Discord bot for real-time GitHub repository notifications — commits, releases, pull requests, issues, branches, stars/forks, and GitHub Actions workflows with custom rules, role pings, and AES-256-GCM encrypted secrets.',
+        thumbnail: { url: BOT_ICON_RAW_URL },
+        image: { url: BOT_BANNER_RAW_URL },
+        fields: [
+          { name: 'Version', value: `v${BOT_VERSION}`, inline: true },
+          { name: 'Active Servers', value: `${activeServers.toLocaleString('en-US')}`, inline: true },
+          {
+            name: 'Tracked Accounts',
+            value: `${stats.trackedAccounts.toLocaleString('en-US')}`,
+            inline: true
+          },
+          {
+            name: 'Tracked Repos',
+            value: `${stats.trackedRepos.toLocaleString('en-US')}`,
+            inline: true
+          },
+          {
+            name: 'Active Rules',
+            value: `${stats.activeRules.toLocaleString('en-US')}`,
+            inline: true
+          },
+          {
+            name: 'Notifications Sent',
+            value: `${stats.notificationsSent.toLocaleString('en-US')}`,
+            inline: true
+          },
+          { name: 'Runtime', value: 'Cloudflare Workers + D1', inline: true },
+          { name: 'Creator', value: `[@JustJade2007](${CREATOR_GITHUB_URL})`, inline: true },
+          { name: 'License', value: `[CC BY-NC 4.0](${TERMS_OF_SERVICE_URL})`, inline: true }
+        ],
+        footer: { text: 'Click Refresh for live stats • Run /help to get started' },
+        timestamp: new Date().toISOString()
+      }
+    ],
+    components: [
+      {
+        type: ComponentType.ACTION_ROW,
+        components: [
+          {
+            type: ComponentType.BUTTON,
+            style: ButtonStyle.PRIMARY,
+            custom_id: ABOUT_REFRESH_BUTTON_ID,
+            label: 'Refresh'
+          },
+          {
+            type: ComponentType.BUTTON,
+            style: ButtonStyle.LINK,
+            label: 'GitHub Repo',
+            url: REPO_URL
+          },
+          {
+            type: ComponentType.BUTTON,
+            style: ButtonStyle.LINK,
+            label: 'Add to Server',
+            url: inviteUrl
+          },
+          {
+            type: ComponentType.BUTTON,
+            style: ButtonStyle.LINK,
+            label: 'Changelog',
+            url: CHANGELOG_URL
+          },
+          {
+            type: ComponentType.BUTTON,
+            style: ButtonStyle.LINK,
+            label: 'Issues & Feedback',
+            url: ISSUES_URL
+          }
+        ]
+      },
+      {
+        type: ComponentType.ACTION_ROW,
+        components: [
+          {
+            type: ComponentType.BUTTON,
+            style: ButtonStyle.LINK,
+            label: 'Creator Profile',
+            url: CREATOR_GITHUB_URL
+          },
+          {
+            type: ComponentType.BUTTON,
+            style: ButtonStyle.LINK,
+            label: 'Releases',
+            url: RELEASES_URL
+          },
+          {
+            type: ComponentType.BUTTON,
+            style: ButtonStyle.LINK,
+            label: 'License',
+            url: TERMS_OF_SERVICE_URL
+          },
+          {
+            type: ComponentType.BUTTON,
+            style: ButtonStyle.LINK,
+            label: 'Security & Privacy',
+            url: PRIVACY_POLICY_URL
+          }
+        ]
+      }
+    ]
+  };
+}
+
+export async function handleAboutRefresh(
+  interaction: APIInteraction,
+  ctx: CommandContext
+): Promise<Response> {
+  return updateMessage(await buildAboutPayload(interaction, ctx));
+}
+
+export const aboutCommand: CommandHandler = {
+  name: 'about',
+  async execute(interaction, ctx) {
+    return ephemeralMessage(await buildAboutPayload(interaction, ctx));
   }
 };
 
@@ -322,7 +511,7 @@ export const helpCommand: CommandHandler = {
           {
             name: 'Everyone',
             value:
-              'Can run `/settings`, `/rule list`, `/account list`, `/history notifications`, `/history changes`, `/status`, `/changelog`, `/feedback`, `/credit`, and `/help`.'
+              'Can run `/settings`, `/rule list`, `/account list`, `/history notifications`, `/history changes`, `/status`, `/about`, `/changelog`, `/feedback`, `/credit`, and `/help`.'
           },
           {
             name: 'Bot Admins (Administrator, Manage Server, or Bot Admin Role)',
@@ -349,6 +538,11 @@ export const helpCommand: CommandHandler = {
 
       const guildId = interaction.guild_id;
       const guildConfig = await ctx.db.ensureGuildConfig(guildId, getDefaultPollInterval(ctx.env));
+      if (!isBotAdmin(interaction.member, guildConfig)) {
+        return ephemeralText(
+          'You need Administrator, Manage Server, or the Bot Admin role to inspect visible repositories.'
+        );
+      }
       const accounts = await ctx.db.listTrackedAccounts(guildId);
 
       if (accounts.length === 0) {
@@ -366,7 +560,7 @@ export const helpCommand: CommandHandler = {
               : ctx.env.GITHUB_TOKEN?.trim() || undefined;
 
             const fields: Array<{ name: string; value: string; inline?: boolean }> = [];
-            for (const account of accounts.slice(0, 6)) {
+            for (const account of accounts.slice(0, 3)) {
               try {
                 const repos = await ctx.github.fetchAccountRepos(
                   account.githubLogin,
@@ -446,6 +640,7 @@ export const helpCommand: CommandHandler = {
             '`/rule list` — View all active & disabled rules',
             '`/history notifications | changes` — View past GitHub updates or admin edits',
             '`/status` — Check bot version, last poll cycle & GitHub API rate limit',
+            '`/about` — View the full bot profile, live global stats & GitHub links',
             '`/changelog` — View recent bot updates from `CHANGELOG.md`',
             '`/feedback` — Open the GitHub Issues page to report bugs or request features',
             '`/credit` — View bot creator, GitHub repository link, and license'
@@ -458,6 +653,52 @@ export const helpCommand: CommandHandler = {
 
 const REPO_ISSUES_URL = 'https://github.com/JustJade2007/Github-Notification-Bot/issues';
 const REPO_NEW_ISSUE_URL = `${REPO_ISSUES_URL}/new/choose`;
+const REPO_BUG_REPORT_URL = `${REPO_ISSUES_URL}/new?labels=bug`;
+
+export const reportCommand: CommandHandler = {
+  name: 'report',
+  async execute() {
+    return jsonResponse({
+      type: InteractionResponseType.CHANNEL_MESSAGE_WITH_SOURCE,
+      data: {
+        flags: MessageFlags.EPHEMERAL,
+        embeds: [
+          {
+            color: 0xed4245,
+            title: 'GitHub Notification Bot — Report a Bug',
+            description:
+              'Encountered a bug or unexpected behavior? Click **Report Bug on GitHub** below to open a new issue with steps to reproduce, or browse existing issues first.',
+            fields: [
+              {
+                name: 'Issues Page',
+                value: `[JustJade2007/Github-Notification-Bot/issues](${REPO_ISSUES_URL})`
+              }
+            ]
+          }
+        ],
+        components: [
+          {
+            type: 1,
+            components: [
+              {
+                type: 2,
+                style: 5,
+                label: 'Report Bug on GitHub',
+                url: REPO_BUG_REPORT_URL
+              },
+              {
+                type: 2,
+                style: 5,
+                label: 'View Existing Issues',
+                url: REPO_ISSUES_URL
+              }
+            ]
+          }
+        ]
+      }
+    });
+  }
+};
 
 export const feedbackCommand: CommandHandler = {
   name: 'feedback',
@@ -504,8 +745,6 @@ export const feedbackCommand: CommandHandler = {
   }
 };
 
-const CREATOR_GITHUB_URL = 'https://github.com/JustJade2007';
-const REPO_URL = 'https://github.com/JustJade2007/Github-Notification-Bot';
 const LICENSE_URL = 'https://creativecommons.org/licenses/by-nc/4.0/';
 
 export const creditCommand: CommandHandler = {
@@ -578,7 +817,11 @@ export const changelogCommand: CommandHandler = {
     ctx.executionCtx.waitUntil(
       (async () => {
         try {
-          const { markdown, blobUrl } = await fetchRepoChangelog();
+          const guildConfig = interaction.guild_id
+            ? await ctx.db.getGuildConfig(interaction.guild_id)
+            : null;
+          const targetBranch = guildConfig?.deployBranch ?? ctx.env.DEPLOY_BRANCH ?? 'release';
+          const { markdown, blobUrl, branch } = await fetchRepoChangelog(targetBranch);
           const entries = parseChangelog(markdown);
 
           if (entries.length === 0) {
@@ -622,7 +865,9 @@ export const changelogCommand: CommandHandler = {
                   ? `Changelog — v${selected[0]!.version}`
                   : 'GitHub Notification Bot — Recent Changelog',
                 description,
-                footer: { text: `Showing ${selected.length} of ${entries.length} release(s)` }
+                footer: {
+                  text: `Branch: ${branch} • Showing ${selected.length} of ${entries.length} release(s)`
+                }
               }
             ],
             components: [

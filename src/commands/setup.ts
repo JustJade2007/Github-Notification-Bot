@@ -4,7 +4,7 @@ import {
   sendWebhookNotification
 } from '../discord/api.js';
 import { isBotAdmin } from '../discord/permissions.js';
-import { getDefaultPollInterval, getEncryptionKey } from '../env.js';
+import { getDefaultPollInterval, getEncryptionKey, getMaxAccountsPerGuild } from '../env.js';
 import { GitHubPoller } from '../github/poller.js';
 import { decryptSecret } from '../utils/crypto.js';
 import { logger } from '../utils/logger.js';
@@ -18,7 +18,7 @@ import {
   getSubcommandAndOptions,
   type CommandHandler
 } from './types.js';
-import { buildSetupPanel } from './ui.js';
+import { buildSetupPanel, resolveSetupPanelOptions } from './ui.js';
 
 function resolveChannelId(
   pickedChannelId: string | null,
@@ -55,7 +55,9 @@ export const setupCommand: CommandHandler = {
 
     if (!channelId && !githubLogin && !pollInterval) {
       const accounts = await ctx.db.listTrackedAccounts(guildId);
-      return ephemeralMessage(buildSetupPanel(guildConfig, accounts));
+      const actor = getActorIdentity(interaction);
+      const panelOpts = await resolveSetupPanelOptions(ctx, guildId, actor.userId);
+      return ephemeralMessage(buildSetupPanel(guildConfig, accounts, undefined, panelOpts));
     }
 
     ctx.executionCtx.waitUntil(
@@ -97,14 +99,22 @@ export const setupCommand: CommandHandler = {
                 `• GitHub account \`${existing.githubLogin}\` is already tracked.`
               );
             } else {
-              const token = guildConfig.githubTokenEnc
-                ? await decryptSecret(guildConfig.githubTokenEnc, encryptionKey)
-                : ctx.env.GITHUB_TOKEN?.trim() || undefined;
-              const validated = await ctx.github.validateAccount(githubLogin, token);
-              await ctx.db.addTrackedAccount(guildId, validated.login, validated.accountType);
-              summaryLines.push(
-                `• Added GitHub ${validated.accountType} \`${validated.login}\` (baseline will sync silently on next poll).`
-              );
+              const maxAccounts = getMaxAccountsPerGuild(ctx.env);
+              const currentAccounts = await ctx.db.listTrackedAccounts(guildId);
+              if (currentAccounts.length >= maxAccounts) {
+                summaryLines.push(
+                  `• Skipped adding \`${githubLogin}\`: server reached the maximum of **${maxAccounts}** tracked accounts.`
+                );
+              } else {
+                const token = guildConfig.githubTokenEnc
+                  ? await decryptSecret(guildConfig.githubTokenEnc, encryptionKey)
+                  : ctx.env.GITHUB_TOKEN?.trim() || undefined;
+                const validated = await ctx.github.validateAccount(githubLogin, token);
+                await ctx.db.addTrackedAccount(guildId, validated.login, validated.accountType);
+                summaryLines.push(
+                  `• Added GitHub ${validated.accountType} \`${validated.login}\` (baseline will sync silently on next poll).`
+                );
+              }
             }
           }
 
@@ -260,6 +270,9 @@ export const channelCommand: CommandHandler = {
   }
 };
 
+const MANUAL_POLL_COOLDOWN_MS = 3 * 60 * 1000;
+const POLL_COOLDOWN_BYPASS_USER_IDS = new Set(['693889331009552395']);
+
 export const pollCommand: CommandHandler = {
   name: 'poll',
   async execute(interaction, ctx) {
@@ -267,8 +280,9 @@ export const pollCommand: CommandHandler = {
       return ephemeralText('This command can only be used inside a Discord server.');
     }
 
+    const guildId = interaction.guild_id;
     const guildConfig = await ctx.db.ensureGuildConfig(
-      interaction.guild_id,
+      guildId,
       getDefaultPollInterval(ctx.env)
     );
     if (!isBotAdmin(interaction.member, guildConfig)) {
@@ -277,15 +291,32 @@ export const pollCommand: CommandHandler = {
       );
     }
 
+    const actor = getActorIdentity(interaction);
+    const bypassCooldown = POLL_COOLDOWN_BYPASS_USER_IDS.has(actor.userId);
+    const cooldownKey = `manual_poll_at:${guildId}`;
+    const lastManualRaw = await ctx.db.getMeta(cooldownKey);
+    const lastManualMs = lastManualRaw ? Date.parse(lastManualRaw) : Number.NaN;
+    const nowMs = Date.now();
+    if (!bypassCooldown && !Number.isNaN(lastManualMs) && nowMs - lastManualMs < MANUAL_POLL_COOLDOWN_MS) {
+      const remainingSec = Math.ceil((MANUAL_POLL_COOLDOWN_MS - (nowMs - lastManualMs)) / 1000);
+      return ephemeralText(
+        `Please wait **${remainingSec}s** before running \`/poll\` again in this server.`
+      );
+    }
+
+    if (!bypassCooldown) {
+      await ctx.db.setMeta(cooldownKey, new Date(nowMs).toISOString());
+    }
+
     ctx.executionCtx.waitUntil(
       (async () => {
         try {
           const poller = new GitHubPoller(ctx.db, ctx.github, ctx.env);
-          const summary = await poller.runPollCycle(true);
-          const status = (await ctx.db.getMeta('last_poll_status')) ?? 'OK';
+          const summary = await poller.runPollCycle({ force: true, guildId });
           const rate = ctx.github.getRateLimitStatus();
+          const status = summary.errors.length === 0 ? 'OK' : summary.errors[0]!.slice(0, 100);
           const lines = [
-            `Poll complete (**${status}**): checked **${summary.accountsPolled}** account(s), sent **${summary.notificationsSent}** notification(s).`,
+            `Poll complete (**${status}**): checked **${summary.accountsPolled}** account(s) for this server, sent **${summary.notificationsSent}** notification(s).`,
             `GitHub Rate Limit: **${rate.remaining} / ${rate.limit}**`
           ];
           if (summary.details.length > 0) {

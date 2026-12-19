@@ -8,25 +8,38 @@ import {
   type NotificationRule,
   type TrackedAccount
 } from '../db/types.js';
-import { ensureChannelWebhook, sendWebhookNotification } from '../discord/api.js';
 import {
-  buildUpdateEmbeds,
-  extractFirstImageUrl,
-  renderMessageContent,
-  shouldPingRoles
-} from '../discord/embeds.js';
-import { getDefaultPollInterval, getEncryptionKey, type WorkerEnv } from '../env.js';
+  DiscordWebhookError,
+  sendWebhookNotification,
+  type WebhookNotificationPayload
+} from '../discord/api.js';
+import { dispatchRuleBatch } from '../discord/dispatch.js';
+import { extractFirstImageUrl } from '../discord/embeds.js';
+import { notifyGuildAdminOfError } from '../discord/errorNotifier.js';
+import {
+  getDefaultPollInterval,
+  getEncryptionKey,
+  getPollSubrequestBudget,
+  type WorkerEnv
+} from '../env.js';
 import { matchRules } from '../rules/matcher.js';
 import { decryptSecret } from '../utils/crypto.js';
 import { logger } from '../utils/logger.js';
 import { redactSecrets } from '../utils/redact.js';
-import { GitHubClient } from './client.js';
+import {
+  GitHubClient,
+  SubrequestBudget,
+  SubrequestBudgetExceededError
+} from './client.js';
 import { parseGitHubEvent, parseWorkflowRun } from './events.js';
 import type { CommitSummary, ContributorInfo, GitHubUpdate } from './types.js';
 
-const DIRECT_COMMIT_MAX_AGE_MS = 15 * 60 * 1000;
+const DIRECT_COMMIT_MAX_AGE_MS = 60 * 60 * 1000;
 const EVENT_UPDATE_MAX_AGE_MS = 60 * 60 * 1000;
-const MAX_EMBEDS_PER_MESSAGE = 10;
+const MAX_PENDING_ATTEMPTS = 5;
+const PENDING_DRAIN_LIMIT = 5;
+const DAILY_PRUNE_INTERVAL_MS = 24 * 60 * 60 * 1000;
+const DISPATCH_RESERVE = 6;
 
 interface RepoSnapshotEntry {
   id: number;
@@ -149,6 +162,11 @@ export function mergeRuleUpdates(updates: GitHubUpdate[]): GitHubUpdate[] {
   return result;
 }
 
+export interface PollCycleOptions {
+  force?: boolean;
+  guildId?: string;
+}
+
 export class GitHubPoller {
   constructor(
     private readonly db: BotDatabase,
@@ -156,24 +174,54 @@ export class GitHubPoller {
     private readonly env: WorkerEnv
   ) {}
 
-  async runPollCycle(force = false): Promise<PollCycleSummary> {
+  async runPollCycle(options: boolean | PollCycleOptions = false): Promise<PollCycleSummary> {
+    const force = typeof options === 'boolean' ? options : (options.force ?? false);
+    const guildId = typeof options === 'object' ? options.guildId : undefined;
+
     let accountsPolled = 0;
     let notificationsSent = 0;
     const details: string[] = [];
     const errors: string[] = [];
+    const budget = new SubrequestBudget(getPollSubrequestBudget(this.env));
+    const runningBranch = (this.env.DEPLOY_BRANCH ?? 'release').trim().toLowerCase();
+    const isReleaseWorker = runningBranch === 'release';
 
+    this.github.beginCycle?.(budget);
     try {
       const encryptionKey = await getEncryptionKey(this.env);
-      const accounts = await this.db.listTrackedAccounts();
-      const defaultPollInterval = getDefaultPollInterval(this.env);
       const now = Date.now();
       const runningBranch = (this.env.DEPLOY_BRANCH ?? 'release').trim().toLowerCase();
 
+      if (!guildId && isReleaseWorker) {
+        const drained = await this.drainPendingNotifications(encryptionKey, budget, errors);
+        notificationsSent += drained;
+
+        const lastPruneRaw = await this.db.getMeta('last_seen_prune_at');
+        const lastPruneMs = lastPruneRaw ? Date.parse(lastPruneRaw) : Number.NaN;
+        if (Number.isNaN(lastPruneMs) || now - lastPruneMs >= DAILY_PRUNE_INTERVAL_MS) {
+          await this.db.pruneSeenItems(30);
+          await this.db.pruneExhaustedPendingNotifications(MAX_PENDING_ATTEMPTS);
+          await this.db.setMeta('last_seen_prune_at', new Date(now).toISOString());
+        }
+      }
+
+      const accounts = guildId
+        ? await this.db.listTrackedAccounts(guildId)
+        : await this.db.listTrackedAccounts();
+      const defaultPollInterval = getDefaultPollInterval(this.env);
+
+      const guildCache = new Map<string, GuildConfig | null>();
+      const dueAccounts: Array<{ account: TrackedAccount; guildConfig: GuildConfig }> = [];
+
       for (const account of accounts) {
-        const guildConfig = await this.db.getGuildConfig(account.guildId);
+        let guildConfig = guildCache.get(account.guildId);
+        if (guildConfig === undefined) {
+          guildConfig = await this.db.getGuildConfig(account.guildId);
+          guildCache.set(account.guildId, guildConfig);
+        }
         if (!guildConfig) continue;
 
-        if (!force) {
+        if (!guildId) {
           const guildBranch = (guildConfig.deployBranch ?? 'release').trim().toLowerCase();
           if (guildBranch !== runningBranch) {
             continue;
@@ -185,32 +233,135 @@ export class GitHubPoller {
         if (!force && lastPolledMs && now - lastPolledMs < intervalMs - 10_000) {
           continue;
         }
-
-        accountsPolled += 1;
-        const res = await this.pollAccount(account, guildConfig, encryptionKey);
-        notificationsSent += res.sent;
-        details.push(res.detail);
-        errors.push(...res.errors);
+        dueAccounts.push({ account, guildConfig });
       }
 
-      const nowIso = new Date().toISOString();
-      await this.db.setMeta('last_poll_cycle_at', nowIso);
-      await this.db.setMeta(
-        'last_poll_status',
-        errors.length === 0 ? 'OK' : redactSecrets(errors[0]!).slice(0, 120)
-      );
-      const rate = this.github.getRateLimitStatus();
-      await this.db.setMeta('github_rate_limit', JSON.stringify(rate));
+      // Round-robin: oldest lastPolledAt (or never polled) goes first
+      dueAccounts.sort((a, b) => {
+        const aMs = a.account.lastPolledAt ? Date.parse(a.account.lastPolledAt) : 0;
+        const bMs = b.account.lastPolledAt ? Date.parse(b.account.lastPolledAt) : 0;
+        return aMs - bMs;
+      });
+
+      for (const { account, guildConfig } of dueAccounts) {
+        if (!budget.hasRemaining(3)) {
+          logger.info(
+            `Subrequest budget reached (${budget.used}/${budget.limit}); deferring remaining due accounts to next cycle.`
+          );
+          break;
+        }
+
+        try {
+          const res = await this.pollAccount(account, guildConfig, encryptionKey, budget);
+          accountsPolled += 1;
+          notificationsSent += res.sent;
+          details.push(res.detail);
+          errors.push(...res.errors);
+        } catch (err) {
+          if (err instanceof SubrequestBudgetExceededError) {
+            logger.info(
+              `Stopped mid-cycle at subrequest budget (${budget.used}/${budget.limit}); remaining accounts deferred.`
+            );
+            break;
+          }
+          throw err;
+        }
+      }
+
+      if (!guildId && isReleaseWorker) {
+        const nowIso = new Date().toISOString();
+        await this.db.setMeta('last_poll_cycle_at', nowIso);
+        await this.db.setMeta(
+          'last_poll_status',
+          errors.length === 0 ? 'OK' : redactSecrets(errors[0]!).slice(0, 120)
+        );
+      }
+      if (this.github.hasObservedRateLimit?.() && isReleaseWorker) {
+        const rate = this.github.getRateLimitStatus();
+        await this.db.setMeta('github_rate_limit', JSON.stringify(rate));
+      }
     } catch (error) {
       const msg = redactSecrets(error instanceof Error ? error.message : String(error));
       errors.push(msg);
-      await this.db
-        .setMeta('last_poll_status', `Error: ${msg.slice(0, 110)}`)
-        .catch(() => undefined);
+      if (!guildId && isReleaseWorker) {
+        await this.db
+          .setMeta('last_poll_status', `Error: ${msg.slice(0, 110)}`)
+          .catch(() => undefined);
+      }
       logger.error('Unexpected error during scheduled poll cycle:', error);
+    } finally {
+      this.github.endCycle?.();
     }
 
     return { accountsPolled, notificationsSent, details, errors };
+  }
+
+  private async drainPendingNotifications(
+    encryptionKey: CryptoKey,
+    budget: SubrequestBudget,
+    errors: string[]
+  ): Promise<number> {
+    const nowIso = new Date().toISOString();
+    const due = await this.db.listDuePendingNotifications(
+      nowIso,
+      MAX_PENDING_ATTEMPTS,
+      PENDING_DRAIN_LIMIT
+    );
+    let sent = 0;
+
+    for (const item of due) {
+      if (!budget.hasRemaining(1)) break;
+
+      try {
+        const token = await decryptSecret(item.webhookTokenEnc, encryptionKey);
+        const payload = JSON.parse(item.payloadJson) as WebhookNotificationPayload;
+        await sendWebhookNotification(item.webhookId, token, payload, {
+          maxRetries: 1,
+          onSubrequest: () => budget.consume(1)
+        });
+        await this.db.deletePendingNotification(item.id);
+        sent += 1;
+      } catch (error) {
+        if (error instanceof SubrequestBudgetExceededError) {
+          break;
+        }
+        if (
+          error instanceof DiscordWebhookError &&
+          error.status >= 400 &&
+          error.status < 500 &&
+          error.status !== 429
+        ) {
+          // Permanent 4xx (e.g. 404 Unknown Webhook) — drop from queue and alert admin
+          await this.db.deletePendingNotification(item.id);
+          await notifyGuildAdminOfError(this.db, this.env, {
+            guildId: item.guildId,
+            context: 'Queued notification delivery failed',
+            errorMessage: redactSecrets(error.message),
+            dedupeKey: `pending:${item.ruleId ?? item.channelId}`
+          });
+          continue;
+        }
+
+        const nextAttempts = item.attempts + 1;
+        const msg = redactSecrets(error instanceof Error ? error.message : String(error));
+        if (nextAttempts >= MAX_PENDING_ATTEMPTS) {
+          await this.db.deletePendingNotification(item.id);
+          errors.push(`Pending notification #${item.id} discarded after ${nextAttempts} attempts.`);
+          await notifyGuildAdminOfError(this.db, this.env, {
+            guildId: item.guildId,
+            context: 'Queued notification delivery failed',
+            errorMessage: `Discarded after ${nextAttempts} attempts: ${msg}`,
+            dedupeKey: `pending:${item.ruleId ?? item.channelId}`
+          });
+        } else {
+          const delayMs = Math.pow(2, nextAttempts - 1) * 2 * 60_000;
+          const nextRetryAt = new Date(Date.now() + delayMs).toISOString();
+          await this.db.markPendingNotificationRetry(item.id, nextAttempts, nextRetryAt, msg);
+        }
+      }
+    }
+
+    return sent;
   }
 
   private async resolveToken(
@@ -272,6 +423,7 @@ export class GitHubPoller {
           targets.add(fullName);
         }
       } catch (error) {
+        if (error instanceof SubrequestBudgetExceededError) throw error;
         logger.warn(`Failed fetching repo list for ${account.githubLogin}:`, error);
       }
     }
@@ -282,7 +434,8 @@ export class GitHubPoller {
   private async pollAccount(
     account: TrackedAccount,
     guildConfig: GuildConfig,
-    encryptionKey: CryptoKey
+    encryptionKey: CryptoKey,
+    budget: SubrequestBudget
   ): Promise<{ sent: number; detail: string; errors: string[] }> {
     const token = await this.resolveToken(guildConfig, encryptionKey);
     const rules = await this.db.listRulesForAccount(account.id);
@@ -309,82 +462,115 @@ export class GitHubPoller {
         }
       }
 
-      const repoScopedTargetRepos = await this.resolveTargetReposForEvents(
-        account,
-        rules,
-        ALL_EVENT_TYPES,
-        token,
-        'repos'
-      );
       const repoLimit = token ? 10 : 5;
-      for (const repoFullName of repoScopedTargetRepos.slice(0, repoLimit)) {
+      if (budget.hasRemaining(DISPATCH_RESERVE + 1)) {
         try {
-          const repoEvents = await this.github.fetchRepoEvents(repoFullName, token);
-          for (const rawEvent of [...repoEvents].reverse()) {
-            if (seenEventIdsInCycle.has(rawEvent.id)) continue;
-            seenEventIdsInCycle.add(rawEvent.id);
-            const parsed = parseGitHubEvent(rawEvent, account.githubLogin);
-            if (parsed) updates.push(parsed);
+          const repoScopedTargetRepos = await this.resolveTargetReposForEvents(
+            account,
+            rules,
+            ALL_EVENT_TYPES,
+            token,
+            'repos'
+          );
+          for (const repoFullName of repoScopedTargetRepos.slice(0, repoLimit)) {
+            if (!budget.hasRemaining(DISPATCH_RESERVE + 1)) break;
+            try {
+              const repoEvents = await this.github.fetchRepoEvents(repoFullName, token);
+              for (const rawEvent of [...repoEvents].reverse()) {
+                if (seenEventIdsInCycle.has(rawEvent.id)) continue;
+                seenEventIdsInCycle.add(rawEvent.id);
+                const parsed = parseGitHubEvent(rawEvent, account.githubLogin);
+                if (parsed) updates.push(parsed);
+              }
+            } catch (err) {
+              if (err instanceof SubrequestBudgetExceededError) break;
+              logger.warn(`Repo events poll failed for ${repoFullName}:`, err);
+            }
           }
         } catch (err) {
-          logger.warn(`Repo events poll failed for ${repoFullName}:`, err);
+          if (!(err instanceof SubrequestBudgetExceededError)) {
+            logger.warn(`Repo-scoped target resolution failed for ${account.githubLogin}:`, err);
+          }
         }
       }
 
-      const releaseTargetRepos = await this.resolveTargetReposForEvents(
-        account,
-        rules,
-        ['releases'],
-        token,
-        'repos'
-      );
-      for (const repoFullName of releaseTargetRepos.slice(0, repoLimit)) {
+      if (budget.hasRemaining(DISPATCH_RESERVE + 1)) {
         try {
-          const releases = await this.github.fetchRepoReleases(repoFullName, token);
-          const repoShort = repoFullName.split('/').pop() ?? repoFullName;
-          const repoUrl = `https://github.com/${repoFullName}`;
-          for (const release of [...releases].reverse()) {
-            const releaseTitle = release.name || release.tagName;
-            updates.push({
-              itemKey: `release:${repoFullName.toLowerCase()}:${release.id}`,
-              eventType: 'releases',
-              accountLogin: account.githubLogin,
-              repoFullName,
-              repoShortName: repoShort,
-              repoUrl,
-              title: `${release.prerelease ? 'Pre-release' : 'Release'} published: ${repoShort} ${releaseTitle}`,
-              description: truncateSummary(release.body, 550),
-              url: release.htmlUrl,
-              authorLogin: release.authorLogin,
-              authorAvatarUrl: release.authorAvatarUrl,
-              authorUrl: release.authorUrl,
-              branch: null,
-              tag: release.tagName,
-              isPrerelease: release.prerelease,
-              previewImageUrl: extractFirstImageUrl(release.body) ?? release.assetImageUrl ?? null,
-              metadataFields: [
-                { name: 'Tag', value: `\`${release.tagName}\``, inline: true },
-                { name: 'Type', value: release.prerelease ? 'Pre-release' : 'Stable', inline: true }
-              ],
-              timestamp: release.publishedAt
-            });
+          const releaseTargetRepos = await this.resolveTargetReposForEvents(
+            account,
+            rules,
+            ['releases'],
+            token,
+            'repos'
+          );
+          for (const repoFullName of releaseTargetRepos.slice(0, repoLimit)) {
+            if (!budget.hasRemaining(DISPATCH_RESERVE + 1)) break;
+            try {
+              const releases = await this.github.fetchRepoReleases(repoFullName, token);
+              const repoShort = repoFullName.split('/').pop() ?? repoFullName;
+              const repoUrl = `https://github.com/${repoFullName}`;
+              for (const release of [...releases].reverse()) {
+                const releaseTitle = release.name || release.tagName;
+                updates.push({
+                  itemKey: `release:${repoFullName.toLowerCase()}:${release.id}`,
+                  eventType: 'releases',
+                  accountLogin: account.githubLogin,
+                  repoFullName,
+                  repoShortName: repoShort,
+                  repoUrl,
+                  title: `${release.prerelease ? 'Pre-release' : 'Release'} published: ${repoShort} ${releaseTitle}`,
+                  description: truncateSummary(release.body, 550),
+                  url: release.htmlUrl,
+                  authorLogin: release.authorLogin,
+                  authorAvatarUrl: release.authorAvatarUrl,
+                  authorUrl: release.authorUrl,
+                  branch: null,
+                  tag: release.tagName,
+                  isPrerelease: release.prerelease,
+                  previewImageUrl: extractFirstImageUrl(release.body) ?? release.assetImageUrl ?? null,
+                  metadataFields: [
+                    { name: 'Tag', value: `\`${release.tagName}\``, inline: true },
+                    { name: 'Type', value: release.prerelease ? 'Pre-release' : 'Stable', inline: true }
+                  ],
+                  timestamp: release.publishedAt
+                });
+              }
+            } catch (err) {
+              if (err instanceof SubrequestBudgetExceededError) break;
+              logger.warn(`Direct release poll failed for ${repoFullName}:`, err);
+            }
           }
         } catch (err) {
-          logger.warn(`Direct release poll failed for ${repoFullName}:`, err);
+          if (!(err instanceof SubrequestBudgetExceededError)) {
+            logger.warn(`Release target resolution failed for ${account.githubLogin}:`, err);
+          }
         }
       }
 
       const tracksWorkflows = rules.some((r) => r.enabled && ruleMatchesEventType(r.events, 'workflows'));
-      if (tracksWorkflows) {
-        const repos = await this.github.fetchAccountRepos(
-          account.githubLogin,
-          account.accountType,
-          token
-        );
-        for (const repoFullName of repos.slice(0, 10)) {
-          const runs = await this.github.fetchRepoWorkflowRuns(repoFullName, token);
-          for (const run of runs.reverse()) {
-            updates.push(parseWorkflowRun(run, account.githubLogin, repoFullName));
+      if (tracksWorkflows && budget.hasRemaining(DISPATCH_RESERVE + 1)) {
+        try {
+          const workflowRepos = await this.resolveTargetReposForEvents(
+            account,
+            rules,
+            ['workflows'],
+            token
+          );
+          for (const repoFullName of workflowRepos.slice(0, repoLimit)) {
+            if (!budget.hasRemaining(DISPATCH_RESERVE + 1)) break;
+            try {
+              const runs = await this.github.fetchRepoWorkflowRuns(repoFullName, token);
+              for (const run of runs.reverse()) {
+                updates.push(parseWorkflowRun(run, account.githubLogin, repoFullName));
+              }
+            } catch (err) {
+              if (err instanceof SubrequestBudgetExceededError) break;
+              logger.warn(`Workflow runs poll failed for ${repoFullName}:`, err);
+            }
+          }
+        } catch (err) {
+          if (!(err instanceof SubrequestBudgetExceededError)) {
+            logger.warn(`Workflow target resolution failed for ${account.githubLogin}:`, err);
           }
         }
       }
@@ -395,7 +581,7 @@ export class GitHubPoller {
           (ruleMatchesEventType(r.events, 'repo_created') ||
             ruleMatchesEventType(r.events, 'repo_deleted'))
       );
-      if (tracksRepoLifecycle) {
+      if (tracksRepoLifecycle && budget.hasRemaining(DISPATCH_RESERVE + 1)) {
         try {
           const currentRepos = await this.github.fetchAccountRepoDetails(
             account.githubLogin,
@@ -495,21 +681,32 @@ export class GitHubPoller {
             }
           }
 
-          await this.db.setMeta(snapshotKey, JSON.stringify(currEntries));
+          const nextRaw = JSON.stringify(currEntries);
+          if (nextRaw !== prevRaw) {
+            await this.db.setMeta(snapshotKey, nextRaw);
+          }
         } catch (err) {
-          const msg = redactSecrets(err instanceof Error ? err.message : String(err));
-          errors.push(msg);
-          logger.warn(`Repo snapshot poll failed for ${account.githubLogin}:`, err);
+          if (!(err instanceof SubrequestBudgetExceededError)) {
+            const msg = redactSecrets(err instanceof Error ? err.message : String(err));
+            errors.push(msg);
+            logger.warn(`Repo snapshot poll failed for ${account.githubLogin}:`, err);
+          }
         }
       }
 
-      const issueTargetRepos = await this.resolveTargetReposForEvents(
-        account,
-        rules,
-        ['issue_deleted', 'issue_modified'],
-        token
-      );
+      const issueTargetRepos = budget.hasRemaining(DISPATCH_RESERVE + 1)
+        ? await this.resolveTargetReposForEvents(
+            account,
+            rules,
+            ['issue_deleted', 'issue_modified'],
+            token
+          ).catch((err) => {
+            if (err instanceof SubrequestBudgetExceededError) return [] as string[];
+            throw err;
+          })
+        : [];
       for (const repoFullName of issueTargetRepos.slice(0, 5)) {
+        if (!budget.hasRemaining(DISPATCH_RESERVE + 1)) break;
         try {
           const currentIssues = await this.github.fetchRepoIssues(repoFullName, token);
           const repoShort = repoFullName.split('/').pop() ?? repoFullName;
@@ -629,8 +826,12 @@ export class GitHubPoller {
             }
           }
 
-          await this.db.setMeta(snapshotKey, JSON.stringify(currEntries));
+          const nextRaw = JSON.stringify(currEntries);
+          if (nextRaw !== prevRaw) {
+            await this.db.setMeta(snapshotKey, nextRaw);
+          }
         } catch (err) {
+          if (err instanceof SubrequestBudgetExceededError) break;
           const msg = redactSecrets(err instanceof Error ? err.message : String(err));
           errors.push(msg);
           logger.warn(`Issue snapshot poll failed for ${repoFullName}:`, err);
@@ -648,15 +849,21 @@ export class GitHubPoller {
         return fetched;
       };
 
-      const commitTargetRepos = await this.resolveTargetReposForEvents(
-        account,
-        rules,
-        ['commits'],
-        token
-      );
+      const commitTargetRepos = budget.hasRemaining(DISPATCH_RESERVE + 1)
+        ? await this.resolveTargetReposForEvents(
+            account,
+            rules,
+            ['commits'],
+            token
+          ).catch((err) => {
+            if (err instanceof SubrequestBudgetExceededError) return [] as string[];
+            throw err;
+          })
+        : [];
       const directCommitUpdates: GitHubUpdate[] = [];
       const nowMs = Date.now();
       for (const repoFullName of commitTargetRepos) {
+        if (!budget.hasRemaining(DISPATCH_RESERVE + 1)) break;
         try {
           const repoShort = repoFullName.split('/').pop() ?? repoFullName;
           const defaultBranch = await getDefaultBranch(repoFullName);
@@ -668,10 +875,31 @@ export class GitHubPoller {
             ? await this.github.fetchRepoBranches(repoFullName, token)
             : [{ name: defaultBranch }];
 
+          if (needsAllBranches) {
+            const existingNames = new Set(
+              branchesToPoll.map((b) => (b.name ?? '').toLowerCase()).filter(Boolean)
+            );
+            for (const r of rules) {
+              if (!r.enabled || !r.events.includes('commits') || r.branchMode !== 'include' || !r.branchFilter) {
+                continue;
+              }
+              for (const rawBranch of r.branchFilter.split(',')) {
+                const branchName = rawBranch.trim();
+                if (!branchName || branchName.includes('*')) continue;
+                if (!existingNames.has(branchName.toLowerCase())) {
+                  existingNames.add(branchName.toLowerCase());
+                  branchesToPoll.push({ name: branchName });
+                }
+              }
+            }
+          }
+
           for (const branchInfo of branchesToPoll) {
+            if (!budget.hasRemaining(DISPATCH_RESERVE + 1)) break;
+            const branchKeyPart = (branchInfo.name ?? '').toLowerCase();
             if (branchInfo.headSha) {
-              const headKey = `commit:${repoFullName.toLowerCase()}:${branchInfo.headSha}`;
-              if (await this.db.isItemSeen(account.guildId, account.id, headKey)) {
+              const branchHeadKey = `commit:${repoFullName.toLowerCase()}:${branchKeyPart}:${branchInfo.headSha}`;
+              if (await this.db.isItemSeen(account.guildId, account.id, branchHeadKey)) {
                 continue;
               }
             }
@@ -683,10 +911,13 @@ export class GitHubPoller {
             );
             const branchSuffix = branchInfo.name ? `:${branchInfo.name}` : '';
             for (const commit of recentCommits.reverse()) {
-              const itemKey = `commit:${repoFullName.toLowerCase()}:${commit.sha}`;
+              const itemKey = `commit:${repoFullName.toLowerCase()}:${branchKeyPart}:${commit.sha}`;
               const commitAgeMs = nowMs - Date.parse(commit.timestamp);
-              if (!account.baselineInitialized || commitAgeMs > DIRECT_COMMIT_MAX_AGE_MS) {
+              if (!account.baselineInitialized) {
                 await this.db.markItemSeen(account.guildId, account.id, itemKey);
+                continue;
+              }
+              if (commitAgeMs > DIRECT_COMMIT_MAX_AGE_MS) {
                 continue;
               }
 
@@ -732,6 +963,7 @@ export class GitHubPoller {
             }
           }
         } catch (err) {
+          if (err instanceof SubrequestBudgetExceededError) break;
           const msg = redactSecrets(err instanceof Error ? err.message : String(err));
           errors.push(msg);
           logger.warn(`Direct commit poll failed for ${repoFullName}:`, err);
@@ -808,8 +1040,14 @@ export class GitHubPoller {
         }
 
         if (update.eventType === 'commits' && update.headSha) {
-          const headKey = `commit:${update.repoFullName.toLowerCase()}:${update.headSha}`;
-          if (await this.db.isItemSeen(account.guildId, account.id, headKey)) {
+          const repoLower = update.repoFullName.toLowerCase();
+          const branchLower = (update.branch ?? '').toLowerCase();
+          const branchHeadKey = `commit:${repoLower}:${branchLower}:${update.headSha}`;
+          const legacyHeadKey = `commit:${repoLower}:${update.headSha}`;
+          if (
+            (await this.db.isItemSeen(account.guildId, account.id, branchHeadKey)) ||
+            (await this.db.isItemSeen(account.guildId, account.id, legacyHeadKey))
+          ) {
             continue;
           }
         }
@@ -859,11 +1097,13 @@ export class GitHubPoller {
           }
 
           if (update.eventType === 'commits') {
+            const repoLower = update.repoFullName.toLowerCase();
+            const branchLower = (update.branch ?? '').toLowerCase();
             if (update.headSha) {
               await this.db.markItemSeen(
                 account.guildId,
                 account.id,
-                `commit:${update.repoFullName.toLowerCase()}:${update.headSha}`
+                `commit:${repoLower}:${branchLower}:${update.headSha}`
               );
             }
             for (const c of update.commits ?? []) {
@@ -872,7 +1112,7 @@ export class GitHubPoller {
                 await this.db.markItemSeen(
                   account.guildId,
                   account.id,
-                  `commit:${update.repoFullName.toLowerCase()}:${fullSha}`
+                  `commit:${repoLower}:${branchLower}:${fullSha}`
                 );
               }
             }
@@ -899,13 +1139,16 @@ export class GitHubPoller {
 
       for (const { rule, updates: ruleUpdates } of batchedByRule.values()) {
         const merged = mergeRuleUpdates(ruleUpdates);
-        const dispatched = await this.dispatchRuleBatch(
-          merged,
+        const dispatched = await dispatchRuleBatch({
+          db: this.db,
+          env: this.env,
+          updates: merged,
           rule,
           guildConfig,
           encryptionKey,
+          budget,
           errors
-        );
+        });
         sentCount += dispatched;
       }
 
@@ -921,126 +1164,26 @@ export class GitHubPoller {
         errors
       };
     } catch (error) {
+      if (error instanceof SubrequestBudgetExceededError) {
+        throw error;
+      }
       const msg = redactSecrets(error instanceof Error ? error.message : String(error));
       errors.push(`${account.githubLogin}: ${msg}`);
       logger.warn(`Failed polling ${account.githubLogin} for guild ${account.guildId}:`, error);
       await this.db.updateAccountPollState(account.id, {
         lastPolledAt: new Date().toISOString()
       });
+      await notifyGuildAdminOfError(this.db, this.env, {
+        guildId: account.guildId,
+        context: `GitHub polling for "${account.githubLogin}"`,
+        errorMessage: msg,
+        dedupeKey: `poll:${account.githubLogin.toLowerCase()}`
+      });
       return {
         sent: sentCount,
         detail: `${account.githubLogin}: failed`,
         errors
       };
-    }
-  }
-
-  private async dispatchRuleBatch(
-    updates: GitHubUpdate[],
-    rule: NotificationRule,
-    guildConfig: GuildConfig,
-    encryptionKey: CryptoKey,
-    errors: string[]
-  ): Promise<number> {
-    if (updates.length === 0) return 0;
-
-    const targetChannelId = rule.channelId ?? guildConfig.defaultChannelId;
-    if (!targetChannelId) {
-      const msg = `Rule "${rule.name}": no channel configured.`;
-      errors.push(msg);
-      logger.warn(`Skipping notification for ${msg}`);
-      return 0;
-    }
-
-    try {
-      let webhookId: string;
-      let webhookTokenEnc: string;
-
-      if (rule.channelId) {
-        const ensured = await ensureChannelWebhook(
-          this.env.DISCORD_TOKEN,
-          this.env.DISCORD_CLIENT_ID,
-          rule.guildId,
-          rule.channelId,
-          encryptionKey,
-          rule.webhookId,
-          rule.webhookTokenEnc,
-          rule.webhookName ?? 'GitHub Updates'
-        );
-        webhookId = ensured.webhookId;
-        webhookTokenEnc = ensured.webhookTokenEnc;
-        if (webhookId !== rule.webhookId || webhookTokenEnc !== rule.webhookTokenEnc) {
-          await this.db.updateRule(rule.id, { webhookId, webhookTokenEnc });
-        }
-      } else {
-        const ensured = await ensureChannelWebhook(
-          this.env.DISCORD_TOKEN,
-          this.env.DISCORD_CLIENT_ID,
-          rule.guildId,
-          targetChannelId,
-          encryptionKey,
-          guildConfig.defaultWebhookId,
-          guildConfig.defaultWebhookTokenEnc,
-          rule.webhookName ?? 'GitHub Updates'
-        );
-        webhookId = ensured.webhookId;
-        webhookTokenEnc = ensured.webhookTokenEnc;
-        if (
-          webhookId !== guildConfig.defaultWebhookId ||
-          webhookTokenEnc !== guildConfig.defaultWebhookTokenEnc
-        ) {
-          await this.db.setDefaultChannelWebhook(
-            rule.guildId,
-            targetChannelId,
-            webhookId,
-            webhookTokenEnc
-          );
-        }
-      }
-
-      const webhookToken = await decryptSecret(webhookTokenEnc, encryptionKey);
-      const embeds = updates.flatMap((u) => buildUpdateEmbeds(u, rule));
-      const pingRoles = shouldPingRoles(rule);
-      const content = renderMessageContent(updates[0]!, rule, !pingRoles);
-
-      let messagesSent = 0;
-      for (let i = 0; i < embeds.length; i += MAX_EMBEDS_PER_MESSAGE) {
-        const chunk = embeds.slice(i, i + MAX_EMBEDS_PER_MESSAGE);
-        await sendWebhookNotification(webhookId, webhookToken, {
-          content: i === 0 ? content || undefined : undefined,
-          embeds: chunk,
-          username: rule.webhookName ?? undefined,
-          roleIds: i === 0 && pingRoles ? rule.roleIds : []
-        });
-        messagesSent += 1;
-      }
-
-      if (messagesSent > 0 && pingRoles) {
-        await this.db.recordRulePing(rule.id);
-      }
-
-      for (const update of updates) {
-        await this.db.recordNotification({
-          guildId: rule.guildId,
-          ruleId: rule.id,
-          accountLogin: update.accountLogin,
-          repoName: update.repoFullName,
-          eventType: update.eventType,
-          summary: update.title,
-          url: update.url,
-          channelId: targetChannelId
-        });
-      }
-
-      return messagesSent;
-    } catch (error) {
-      const msg = redactSecrets(error instanceof Error ? error.message : String(error));
-      errors.push(`Rule "${rule.name}" webhook error: ${msg}`);
-      logger.error(
-        `Failed dispatching notification for rule "${rule.name}" in guild ${rule.guildId}:`,
-        error
-      );
-      return 0;
     }
   }
 }

@@ -18,7 +18,14 @@ import {
   type APIEmbed,
   type APIInteraction
 } from '../discord/types.js';
-import { getDefaultPollInterval, getEncryptionKey } from '../env.js';
+import {
+  getDefaultPollInterval,
+  getEncryptionKey,
+  getGitHubStateSecret,
+  getMaxAccountsPerGuild,
+  getMaxRulesPerGuild
+} from '../env.js';
+import { buildGitHubAppInstallUrl, createGitHubInstallState } from '../github/webhook.js';
 import { decryptSecret } from '../utils/crypto.js';
 import { logger } from '../utils/logger.js';
 import {
@@ -187,10 +194,36 @@ export function ruleToDraft(rule: NotificationRule): RuleBuilderDraft {
   };
 }
 
+export interface SetupPanelOptions {
+  connectGitHubUrl?: string;
+  installedAccounts?: string[];
+}
+
+export async function resolveSetupPanelOptions(
+  ctx: CommandContext,
+  guildId: string,
+  userId?: string
+): Promise<SetupPanelOptions> {
+  const installations = await ctx.db.listGitHubAppInstallationsForGuild(guildId);
+  const installedAccounts = installations
+    .map((i) => i.accountLogin ?? `#${i.installationId}`)
+    .filter(Boolean);
+
+  const appSlug = ctx.env.GITHUB_APP_SLUG?.trim();
+  let connectGitHubUrl: string | undefined;
+  if (appSlug && userId) {
+    const state = await createGitHubInstallState(guildId, userId, getGitHubStateSecret(ctx.env));
+    connectGitHubUrl = buildGitHubAppInstallUrl(appSlug, state);
+  }
+
+  return { connectGitHubUrl, installedAccounts };
+}
+
 export function buildSetupPanel(
   guildConfig: GuildConfig,
   accounts: TrackedAccount[],
-  notice?: string
+  notice?: string,
+  options?: SetupPanelOptions
 ): { embeds: APIEmbed[]; components: unknown[] } {
   const channelValue = guildConfig.defaultChannelId
     ? `<#${guildConfig.defaultChannelId}> (${guildConfig.defaultWebhookId ? 'Webhook connected' : 'Pending webhook'})`
@@ -200,17 +233,27 @@ export function buildSetupPanel(
       ? accounts.map((a) => `\`${a.githubLogin}\` (${a.accountType})`).join(', ')
       : 'None yet — click **Add GitHub Account** below.';
 
+  const fields: APIEmbed['fields'] = [
+    { name: 'Default Channel', value: channelValue, inline: true },
+    { name: 'Poll Interval', value: `${guildConfig.pollIntervalSeconds}s`, inline: true },
+    { name: 'Tracked Accounts', value: accountsValue.slice(0, 1024), inline: false }
+  ];
+
+  if (options?.installedAccounts && options.installedAccounts.length > 0) {
+    fields.push({
+      name: 'Instant Webhooks (GitHub App)',
+      value: options.installedAccounts.map((a) => `\`${a}\``).join(', ').slice(0, 1024),
+      inline: false
+    });
+  }
+
   const embed: APIEmbed = {
     color: 0x5865f2,
     title: 'GitHub Notification Bot — Interactive Setup',
     description: notice
       ? `> ${notice}\n\nUse the controls below to configure your default channel, poll interval, and tracked GitHub accounts.`
       : 'Use the controls below to configure your default channel, poll interval, and tracked GitHub accounts.',
-    fields: [
-      { name: 'Default Channel', value: channelValue, inline: true },
-      { name: 'Poll Interval', value: `${guildConfig.pollIntervalSeconds}s`, inline: true },
-      { name: 'Tracked Accounts', value: accountsValue.slice(0, 1024), inline: false }
-    ],
+    fields,
     footer: { text: 'Tip: You can also pass arguments directly to /setup for one-shot setup.' }
   };
 
@@ -239,6 +282,35 @@ export function buildSetupPanel(
     });
   }
 
+  const row3Buttons: Array<Record<string, unknown>> = [
+    {
+      type: ComponentType.BUTTON,
+      style: ButtonStyle.PRIMARY,
+      custom_id: 'ui:setup:add_account',
+      label: 'Add GitHub Account'
+    },
+    {
+      type: ComponentType.BUTTON,
+      style: ButtonStyle.SUCCESS,
+      custom_id: 'ui:setup:create_rule',
+      label: 'Create a Rule →'
+    }
+  ];
+  if (options?.connectGitHubUrl) {
+    row3Buttons.push({
+      type: ComponentType.BUTTON,
+      style: ButtonStyle.LINK,
+      label: 'Connect GitHub (Instant)',
+      url: options.connectGitHubUrl
+    });
+  }
+  row3Buttons.push({
+    type: ComponentType.BUTTON,
+    style: ButtonStyle.SECONDARY,
+    custom_id: 'ui:setup:done',
+    label: 'Done'
+  });
+
   const components = [
     { type: ComponentType.ACTION_ROW, components: [channelSelect] },
     {
@@ -254,26 +326,7 @@ export function buildSetupPanel(
     },
     {
       type: ComponentType.ACTION_ROW,
-      components: [
-        {
-          type: ComponentType.BUTTON,
-          style: ButtonStyle.PRIMARY,
-          custom_id: 'ui:setup:add_account',
-          label: 'Add GitHub Account'
-        },
-        {
-          type: ComponentType.BUTTON,
-          style: ButtonStyle.SUCCESS,
-          custom_id: 'ui:setup:create_rule',
-          label: 'Create a Rule →'
-        },
-        {
-          type: ComponentType.BUTTON,
-          style: ButtonStyle.SECONDARY,
-          custom_id: 'ui:setup:done',
-          label: 'Done'
-        }
-      ]
+      components: row3Buttons
     }
   ];
 
@@ -1318,6 +1371,19 @@ export async function handleUiComponent(
                 return;
               }
 
+              const maxRules = getMaxRulesPerGuild(ctx.env);
+              const currentRules = await ctx.db.listRulesForGuild(guildId);
+              if (currentRules.length >= maxRules) {
+                session.notice = `This server has reached the maximum of ${maxRules} notification rules. Delete an unused rule first.`;
+                await saveSession(ctx, session);
+                await editInteractionResponse(
+                  ctx.env.DISCORD_CLIENT_ID,
+                  interaction.token,
+                  buildRuleBuilderMessage(session, accounts)
+                );
+                return;
+              }
+
               const created = await ctx.db.createRule({
                 guildId,
                 accountId: acct.id,
@@ -1462,6 +1528,21 @@ export async function handleUiModal(
               ctx.env.DISCORD_CLIENT_ID,
               interaction.token,
               buildSetupPanel(guildConfig, accounts, `\`${existing.githubLogin}\` is already tracked.`)
+            );
+            return;
+          }
+
+          const maxAccounts = getMaxAccountsPerGuild(ctx.env);
+          const currentAccounts = await ctx.db.listTrackedAccounts(guildId);
+          if (currentAccounts.length >= maxAccounts) {
+            await editInteractionResponse(
+              ctx.env.DISCORD_CLIENT_ID,
+              interaction.token,
+              buildSetupPanel(
+                guildConfig,
+                currentAccounts,
+                `Reached the maximum of ${maxAccounts} tracked GitHub accounts. Remove one with /account remove first.`
+              )
             );
             return;
           }

@@ -7,10 +7,13 @@ import {
   type BranchMode,
   type DeployedBranch,
   type EventType,
+  type GitHubAppInstallation,
+  type GlobalStats,
   type GuildConfig,
   type NotificationHistoryEntry,
   type NotificationRule,
   type PaginatedResult,
+  type PendingNotificationEntry,
   type RepoMode,
   type TrackedAccount
 } from './types.js';
@@ -914,5 +917,299 @@ export class BotDatabase {
       pageSize,
       totalPages
     };
+  }
+
+  async getGlobalStats(): Promise<GlobalStats> {
+    const [serversRow, accountsRow, rulesRow, notificationsRow, historyRepos, includeRules] =
+      await Promise.all([
+        this.db.prepare('SELECT COUNT(*) AS cnt FROM guild_configs').first<{ cnt: number }>(),
+        this.db
+          .prepare('SELECT COUNT(DISTINCT LOWER(github_login)) AS cnt FROM tracked_accounts')
+          .first<{ cnt: number }>(),
+        this.db
+          .prepare('SELECT COUNT(*) AS cnt FROM notification_rules WHERE enabled = 1')
+          .first<{ cnt: number }>(),
+        this.db
+          .prepare('SELECT COUNT(*) AS cnt FROM notification_history')
+          .first<{ cnt: number }>(),
+        this.db
+          .prepare('SELECT DISTINCT LOWER(repo_name) AS repo FROM notification_history')
+          .all<{ repo: string }>(),
+        this.db
+          .prepare(
+            `SELECT ta.github_login, nr.repo_list
+             FROM notification_rules nr
+             INNER JOIN tracked_accounts ta ON ta.id = nr.account_id
+             WHERE nr.enabled = 1 AND nr.repo_mode = 'include'`
+          )
+          .all<{ github_login: string; repo_list: string }>()
+      ]);
+
+    const repoSet = new Set<string>();
+    for (const row of historyRepos.results) {
+      const repo = row.repo?.trim().toLowerCase();
+      if (repo) {
+        repoSet.add(repo);
+      }
+    }
+
+    for (const row of includeRules.results) {
+      const entries = safeJsonArray<string>(row.repo_list);
+      for (const raw of entries) {
+        const entry = raw.trim();
+        if (!entry || entry.includes('*')) continue;
+        const normalized = entry.includes('/') ? entry : `${row.github_login}/${entry}`;
+        repoSet.add(normalized.toLowerCase());
+      }
+    }
+
+    return {
+      configuredServers: serversRow?.cnt ?? 0,
+      trackedAccounts: accountsRow?.cnt ?? 0,
+      trackedRepos: repoSet.size,
+      activeRules: rulesRow?.cnt ?? 0,
+      notificationsSent: notificationsRow?.cnt ?? 0
+    };
+  }
+
+  async enqueuePendingNotification(input: {
+    guildId: string;
+    ruleId: number | null;
+    channelId: string;
+    webhookId: string;
+    webhookTokenEnc: string;
+    payloadJson: string;
+    nextRetryAt: string;
+    lastError?: string | null;
+  }): Promise<number> {
+    const now = new Date().toISOString();
+    const res = await this.db
+      .prepare(
+        `INSERT INTO pending_notifications (
+           guild_id, rule_id, channel_id, webhook_id, webhook_token_enc,
+           payload_json, attempts, next_retry_at, last_error, created_at
+         ) VALUES (?, ?, ?, ?, ?, ?, 0, ?, ?, ?)`
+      )
+      .bind(
+        input.guildId,
+        input.ruleId,
+        input.channelId,
+        input.webhookId,
+        input.webhookTokenEnc,
+        input.payloadJson,
+        input.nextRetryAt,
+        input.lastError ? redactSecrets(input.lastError).slice(0, 500) : null,
+        now
+      )
+      .run();
+    return Number(res.meta.last_row_id ?? 0);
+  }
+
+  async listDuePendingNotifications(
+    nowIso: string,
+    maxAttempts: number,
+    limit = 5
+  ): Promise<PendingNotificationEntry[]> {
+    const rows = await this.db
+      .prepare(
+        `SELECT id, guild_id, rule_id, channel_id, webhook_id, webhook_token_enc,
+                payload_json, attempts, next_retry_at, last_error, created_at
+         FROM pending_notifications
+         WHERE next_retry_at <= ? AND attempts < ?
+         ORDER BY next_retry_at ASC, id ASC
+         LIMIT ?`
+      )
+      .bind(nowIso, maxAttempts, limit)
+      .all<{
+        id: number;
+        guild_id: string;
+        rule_id: number | null;
+        channel_id: string;
+        webhook_id: string;
+        webhook_token_enc: string;
+        payload_json: string;
+        attempts: number;
+        next_retry_at: string;
+        last_error: string | null;
+        created_at: string;
+      }>();
+
+    return rows.results.map((r) => ({
+      id: r.id,
+      guildId: r.guild_id,
+      ruleId: r.rule_id,
+      channelId: r.channel_id,
+      webhookId: r.webhook_id,
+      webhookTokenEnc: r.webhook_token_enc,
+      payloadJson: r.payload_json,
+      attempts: r.attempts,
+      nextRetryAt: r.next_retry_at,
+      lastError: r.last_error,
+      createdAt: r.created_at
+    }));
+  }
+
+  async markPendingNotificationRetry(
+    id: number,
+    attempts: number,
+    nextRetryAt: string,
+    lastError: string
+  ): Promise<void> {
+    await this.db
+      .prepare(
+        `UPDATE pending_notifications
+         SET attempts = ?, next_retry_at = ?, last_error = ?
+         WHERE id = ?`
+      )
+      .bind(attempts, nextRetryAt, redactSecrets(lastError).slice(0, 500), id)
+      .run();
+  }
+
+  async deletePendingNotification(id: number): Promise<void> {
+    await this.db.prepare('DELETE FROM pending_notifications WHERE id = ?').bind(id).run();
+  }
+
+  async pruneExhaustedPendingNotifications(maxAttempts: number): Promise<number> {
+    const res = await this.db
+      .prepare('DELETE FROM pending_notifications WHERE attempts >= ?')
+      .bind(maxAttempts)
+      .run();
+    return res.meta.changes ?? 0;
+  }
+
+  async upsertGitHubAppInstallation(input: {
+    guildId: string;
+    installationId: string;
+    accountLogin?: string | null;
+    accountType?: AccountType | null;
+    installedByUserId?: string | null;
+  }): Promise<void> {
+    const now = new Date().toISOString();
+    await this.db
+      .prepare(
+        `INSERT INTO github_app_installations (
+           guild_id, installation_id, account_login, account_type, installed_by_user_id, created_at, updated_at
+         ) VALUES (?, ?, ?, ?, ?, ?, ?)
+         ON CONFLICT(guild_id, installation_id) DO UPDATE SET
+           account_login = COALESCE(excluded.account_login, github_app_installations.account_login),
+           account_type = COALESCE(excluded.account_type, github_app_installations.account_type),
+           installed_by_user_id = COALESCE(excluded.installed_by_user_id, github_app_installations.installed_by_user_id),
+           updated_at = excluded.updated_at`
+      )
+      .bind(
+        input.guildId,
+        input.installationId,
+        input.accountLogin ?? null,
+        input.accountType ?? null,
+        input.installedByUserId ?? null,
+        now,
+        now
+      )
+      .run();
+  }
+
+  async listGitHubAppInstallationsForGuild(guildId: string): Promise<GitHubAppInstallation[]> {
+    const rows = await this.db
+      .prepare(
+        `SELECT id, guild_id, installation_id, account_login, account_type, installed_by_user_id, created_at, updated_at
+         FROM github_app_installations
+         WHERE guild_id = ?
+         ORDER BY created_at ASC`
+      )
+      .bind(guildId)
+      .all<{
+        id: number;
+        guild_id: string;
+        installation_id: string;
+        account_login: string | null;
+        account_type: AccountType | null;
+        installed_by_user_id: string | null;
+        created_at: string;
+        updated_at: string;
+      }>();
+
+    return rows.results.map((r) => ({
+      id: r.id,
+      guildId: r.guild_id,
+      installationId: r.installation_id,
+      accountLogin: r.account_login,
+      accountType: r.account_type,
+      installedByUserId: r.installed_by_user_id,
+      createdAt: r.created_at,
+      updatedAt: r.updated_at
+    }));
+  }
+
+  async listGitHubAppInstallationsByInstallationId(
+    installationId: string
+  ): Promise<GitHubAppInstallation[]> {
+    const rows = await this.db
+      .prepare(
+        `SELECT id, guild_id, installation_id, account_login, account_type, installed_by_user_id, created_at, updated_at
+         FROM github_app_installations
+         WHERE installation_id = ?
+         ORDER BY id ASC`
+      )
+      .bind(installationId)
+      .all<{
+        id: number;
+        guild_id: string;
+        installation_id: string;
+        account_login: string | null;
+        account_type: AccountType | null;
+        installed_by_user_id: string | null;
+        created_at: string;
+        updated_at: string;
+      }>();
+
+    return rows.results.map((r) => ({
+      id: r.id,
+      guildId: r.guild_id,
+      installationId: r.installation_id,
+      accountLogin: r.account_login,
+      accountType: r.account_type,
+      installedByUserId: r.installed_by_user_id,
+      createdAt: r.created_at,
+      updatedAt: r.updated_at
+    }));
+  }
+
+  async hasGitHubAppInstallationForAccount(
+    guildId: string,
+    accountLogin: string
+  ): Promise<boolean> {
+    const row = await this.db
+      .prepare(
+        `SELECT 1 AS found
+         FROM github_app_installations
+         WHERE guild_id = ? AND LOWER(account_login) = LOWER(?)
+         LIMIT 1`
+      )
+      .bind(guildId, accountLogin)
+      .first<{ found: number }>();
+    return Boolean(row);
+  }
+
+  async updateGitHubAppInstallationAccount(
+    installationId: string,
+    accountLogin: string,
+    accountType: AccountType
+  ): Promise<void> {
+    await this.db
+      .prepare(
+        `UPDATE github_app_installations
+         SET account_login = ?, account_type = ?, updated_at = ?
+         WHERE installation_id = ? AND (account_login IS NULL OR account_login = '')`
+      )
+      .bind(accountLogin, accountType, new Date().toISOString(), installationId)
+      .run();
+  }
+
+  async deleteGitHubAppInstallationById(installationId: string): Promise<number> {
+    const res = await this.db
+      .prepare('DELETE FROM github_app_installations WHERE installation_id = ?')
+      .bind(installationId)
+      .run();
+    return res.meta.changes ?? 0;
   }
 }

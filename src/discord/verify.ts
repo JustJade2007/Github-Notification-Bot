@@ -53,23 +53,25 @@ export async function checkEd25519Runtime(publicKeyHex: string): Promise<{
       ed25519Ok: true,
       algorithm: label
     };
-  } catch (err) {
+  } catch {
     return {
       keyLength: trimmed.length,
       keyValidHex: true,
       ed25519Ok: false,
-      error: err instanceof Error ? err.message : String(err)
+      error: 'Ed25519 runtime check failed'
     };
   }
 }
 
 /**
  * Verifies a Discord HTTP Interaction request using Ed25519 via Web Crypto.
+ * Enforces timestamp freshness to prevent capture-replay attacks.
  * Supports both standard 'Ed25519' and Cloudflare Workers' 'NODE-ED25519' identifier.
  */
 export async function verifyDiscordRequest(
   request: Request,
-  publicKeyHex: string
+  publicKeyHex: string,
+  maxAgeSeconds = 300
 ): Promise<{ isValid: boolean; rawBody: string }> {
   const signatureHex = request.headers.get('X-Signature-Ed25519');
   const timestamp = request.headers.get('X-Signature-Timestamp');
@@ -79,9 +81,19 @@ export async function verifyDiscordRequest(
     return { isValid: false, rawBody };
   }
 
+  const trimmedTs = timestamp.trim();
+  if (!/^\d+$/.test(trimmedTs)) {
+    return { isValid: false, rawBody };
+  }
+  const tsSec = Number.parseInt(trimmedTs, 10);
+  const nowSec = Math.floor(Date.now() / 1000);
+  if (Math.abs(nowSec - tsSec) > maxAgeSeconds) {
+    return { isValid: false, rawBody };
+  }
+
   const keyBytes = hexToUint8Array(publicKeyHex.trim());
   const sigBytes = hexToUint8Array(signatureHex.trim());
-  if (!keyBytes || !sigBytes) {
+  if (!keyBytes || keyBytes.length !== 32 || !sigBytes || sigBytes.length !== 64) {
     return { isValid: false, rawBody };
   }
 

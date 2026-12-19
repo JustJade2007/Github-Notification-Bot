@@ -17,6 +17,9 @@ on:
   delete:
   workflow_dispatch:
 
+permissions:
+  contents: read
+
 jobs:
   ci:
     name: Typecheck, Lint, Test & Build
@@ -24,10 +27,10 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@v5
 
       - name: Setup Node.js 22
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@v5
         with:
           node-version: '22'
           cache: 'npm'
@@ -63,14 +66,18 @@ jobs:
       DISCORD_PUBLIC_KEY: ${{ secrets.DISCORD_PUBLIC_KEY }}
       ENCRYPTION_KEY: ${{ secrets.ENCRYPTION_KEY }}
       GH_PAT: ${{ secrets.GH_PAT }}
+      GITHUB_APP_SLUG: ${{ secrets.GH_APP_SLUG }}
+      GITHUB_APP_WEBHOOK_SECRET: ${{ secrets.GH_APP_WEBHOOK_SECRET }}
+      GITHUB_APP_ID: ${{ secrets.GH_APP_ID }}
+      GITHUB_APP_PRIVATE_KEY: ${{ secrets.GH_APP_PRIVATE_KEY }}
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@v5
         with:
           fetch-depth: 0
 
       - name: Setup Node.js 22
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@v5
         with:
           node-version: '22'
           cache: 'npm'
@@ -80,8 +87,10 @@ jobs:
 
       - name: Compute Worker target for branch
         id: target
+        env:
+          TARGET_BRANCH: ${{ github.ref_name }}
         run: |
-          BRANCH="${{ github.ref_name }}"
+          BRANCH="$TARGET_BRANCH"
           if [ "$BRANCH" = "release" ]; then
             echo "is_release=true" >> "$GITHUB_OUTPUT"
             echo "worker_name=github-notification-bot" >> "$GITHUB_OUTPUT"
@@ -128,8 +137,6 @@ jobs:
                   'compatibility_date = \"2025-01-01\"\nroutes = [{ pattern = \"' + process.env.CLOUDFLARE_CUSTOM_DOMAIN.trim() + '\", custom_domain = true }]'
                 );
               }
-            } else {
-              toml = toml.replace(/\[triggers\]\s*\ncrons\s*=\s*\[[^\]]*\]\s*\n?/m, '');
             }
             fs.writeFileSync('wrangler.toml', toml);
           "
@@ -165,7 +172,19 @@ jobs:
           if [ -n "$GH_PAT" ]; then
             printf '%s' "$GH_PAT" | npx wrangler secret put GITHUB_TOKEN --name "$WORKER_NAME"
           else
-            npx wrangler secret delete GITHUB_TOKEN --name "$WORKER_NAME" --force || true
+            printf 'y\n' | npx wrangler secret delete GITHUB_TOKEN --name "$WORKER_NAME" || true
+          fi
+          if [ -n "$GITHUB_APP_SLUG" ]; then
+            printf '%s' "$GITHUB_APP_SLUG" | npx wrangler secret put GITHUB_APP_SLUG --name "$WORKER_NAME"
+          fi
+          if [ -n "$GITHUB_APP_WEBHOOK_SECRET" ]; then
+            printf '%s' "$GITHUB_APP_WEBHOOK_SECRET" | npx wrangler secret put GITHUB_APP_WEBHOOK_SECRET --name "$WORKER_NAME"
+          fi
+          if [ -n "$GITHUB_APP_ID" ]; then
+            printf '%s' "$GITHUB_APP_ID" | npx wrangler secret put GITHUB_APP_ID --name "$WORKER_NAME"
+          fi
+          if [ -n "$GITHUB_APP_PRIVATE_KEY" ]; then
+            printf '%s' "$GITHUB_APP_PRIVATE_KEY" | npx wrangler secret put GITHUB_APP_PRIVATE_KEY --name "$WORKER_NAME"
           fi
 
       - name: Register deployed branch in D1
@@ -240,10 +259,10 @@ jobs:
       CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@v5
 
       - name: Setup Node.js 22
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@v5
         with:
           node-version: '22'
           cache: 'npm'
@@ -253,8 +272,10 @@ jobs:
 
       - name: Delete branch Worker and revert servers to release
         if: env.CLOUDFLARE_API_TOKEN != '' && env.CLOUDFLARE_ACCOUNT_ID != ''
+        env:
+          TARGET_BRANCH: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.ref || github.event.ref }}
         run: |
-          BRANCH="${{ github.event_name == 'pull_request' && github.event.pull_request.head.ref || github.event.ref }}"
+          BRANCH="$TARGET_BRANCH"
           SLUG=$(printf '%s' "$BRANCH" | tr '[:upper:]' '[:lower:]' | sed -E 's/[^a-z0-9-]+/-/g; s/^-+//; s/-+$//' | cut -c1-30)
           [ -z "$SLUG" ] && SLUG="branch"
           WORKER_NAME="github-notification-bot-b-${SLUG}"

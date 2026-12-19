@@ -1,0 +1,39 @@
+name: Sync BETA Branch with release
+
+on:
+  push:
+    branches:
+      - release
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  sync-beta:
+    name: Merge release into BETA
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout BETA branch
+        uses: actions/checkout@v5
+        with:
+          ref: BETA
+          fetch-depth: 0
+
+      - name: Merge origin/release into BETA
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git fetch origin release
+          if git merge-base --is-ancestor origin/release HEAD; then
+            echo "BETA is already up to date with release."
+            exit 0
+          fi
+          if git merge --no-edit origin/release; then
+            git push origin BETA
+            echo "Successfully synced BETA with release."
+          else
+            git merge --abort || true
+            echo "::warning::Merge conflict when syncing release into BETA; manual resolution required."
+            exit 0
+          fi

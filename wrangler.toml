@@ -6,7 +6,7 @@ compatibility_date = "2025-01-01"
 crons = ["*/2 * * * *"]
 
 [vars]
-POLL_INTERVAL_SECONDS = "120"
+POLL_INTERVAL_SECONDS = "300"
 LOG_LEVEL = "info"
 
 [[d1_databases]]

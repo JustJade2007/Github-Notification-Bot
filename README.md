@@ -2,7 +2,7 @@
 
 ![GitHub Notification Bot](assets/social-preview.png)
 
-A 100% free, serverless Discord bot (`v0.2.28`) running on **Cloudflare Workers + Cloudflare D1 (SQLite)** with **Discord HTTP Interactions** and a **2-minute Cron Trigger**, deployed automatically via GitHub Actions.
+A 100% free, serverless Discord bot (`v0.2.40`) running on **Cloudflare Workers + Cloudflare D1 (SQLite)** with **Discord HTTP Interactions**, **GitHub App instant webhooks**, and a **round-robin Cron Trigger**, deployed automatically via GitHub Actions.
 
 ## Features
 
@@ -13,7 +13,8 @@ A 100% free, serverless Discord bot (`v0.2.28`) running on **Cloudflare Workers 
   - Filter by event type: `commits`, `releases`, `prs` (`pr_created`, `pr_comment`, `pr_merged`), `issues` (`issue_created`, `issue_deleted`, `issue_modified`, `issue_comment`), `repos` (`repo_created`, `repo_deleted`), `branches_tags`, `stars_forks`, `workflows`.
   - Branch glob filtering (`main,release/*`) and pre-release toggles.
   - Custom role pings with customizable per-rule ping cooldown (`ping_cooldown`, default 30 minutes), message templates (`{repo}`, `{account}`, `{event}`, `{branch}`, `{author}`, `{tag}`, `{roles}`, `{url}`), embed colors, and per-rule channel overrides.
-- **Auto-Managed Webhooks & Custom Bot Icon**: Automatically creates and manages Discord webhooks when a channel (or channel ID) is configured, and syncs [assets/bot-icon.png](assets/bot-icon.png) to the bot's avatar and webhooks.
+- **Auto-Managed Webhooks & Dynamic Bot Profile**: Automatically creates and manages Discord webhooks when a channel (or channel ID) is configured, syncs [assets/bot-icon.png](assets/bot-icon.png), [assets/bot-banner.png](assets/bot-banner.png), and [assets/app-cover.png](assets/app-cover.png) on deploy, and keeps the Discord Application profile (version, active servers, tracked accounts/repos, notifications sent, tags, ToS/Privacy links, and Add App install params) up to date automatically.
+- **Optional Live Presence Companion**: Includes [`scripts/presence.mjs`](scripts/presence.mjs) and an anonymous `GET /stats` Worker endpoint to keep the bot online via Discord Gateway and rotate through live server, repository, account, rule, and notification counts.
 - **Role-Based Permissions & Audit Trail**:
   - Admins (`Administrator`, `Manage Server`, or a custom Bot Admin role) configure channels, accounts, rules, and tokens.
   - Normal users can inspect `/settings`, `/rule list`, `/history notifications`, `/history changes`, and `/status` without ever seeing webhook URLs or tokens.
@@ -88,7 +89,10 @@ A 100% free, serverless Discord bot (`v0.2.28`) running on **Cloudflare Workers 
 - `DISCORD_CLIENT_ID` *(or `DISCORD_APPLICATION_ID`)*
 - `DISCORD_PUBLIC_KEY`
 - `ENCRYPTION_KEY` *(recommended: 64-char hex key via `node -e "console.log(require('crypto').randomBytes(32).toString('hex'))"`)
-- `GH_PAT` *(optional host-level fallback GitHub Personal Access Token)*
+- `GH_PAT` *(optional host-level fallback GitHub Personal Access Token — for public multi-server hosting, use a **public-only** token with no private repository scope)*
+- `GH_APP_SLUG` *(optional: enables the **Connect GitHub (Instant)** button in `/setup` for 1–3s push webhooks)*
+- `GH_APP_WEBHOOK_SECRET` *(optional: HMAC-SHA256 secret for `POST /github/webhook`)*
+- `GH_APP_ID` & `GH_APP_PRIVATE_KEY` *(optional: auto-detects and adds the installed GitHub account during `/github/callback`)*
 
 ---
 
@@ -129,9 +133,11 @@ A 100% free, serverless Discord bot (`v0.2.28`) running on **Cloudflare Workers 
 - `/history notifications` — Paginated history of past GitHub notifications sent.
 - `/history changes` — Paginated audit log of admin configuration changes.
 - `/status` — View bot version, runtime, last poll cycle, and GitHub API rate limit.
+- `/about` — View the full bot profile, live global stats, banner, and GitHub/invite link buttons.
 - `/help [topic]` — View commands, event types, visible repositories, templates, preset colors, and permissions.
 - `/changelog [version]` — View recent updates or a specific version from `CHANGELOG.md`.
 - `/feedback` — Open the repository's GitHub Issues page to submit bug reports or feature requests.
+- `/report issue` — Open the GitHub Issues page to report a bug.
 - `/credit` — View the creator's GitHub profile, repository link, and license.
 
 ---

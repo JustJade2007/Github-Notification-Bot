@@ -153,3 +153,36 @@ export interface PaginatedResult<T> {
   pageSize: number;
   totalPages: number;
 }
+
+export interface GlobalStats {
+  configuredServers: number;
+  trackedAccounts: number;
+  trackedRepos: number;
+  activeRules: number;
+  notificationsSent: number;
+}
+
+export interface PendingNotificationEntry {
+  id: number;
+  guildId: string;
+  ruleId: number | null;
+  channelId: string;
+  webhookId: string;
+  webhookTokenEnc: string;
+  payloadJson: string;
+  attempts: number;
+  nextRetryAt: string;
+  lastError: string | null;
+  createdAt: string;
+}
+
+export interface GitHubAppInstallation {
+  id: number;
+  guildId: string;
+  installationId: string;
+  accountLogin: string | null;
+  accountType: AccountType | null;
+  installedByUserId: string | null;
+  createdAt: string;
+  updatedAt: string;
+}

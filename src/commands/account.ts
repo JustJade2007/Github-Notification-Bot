@@ -1,6 +1,6 @@
 import { editInteractionResponse } from '../discord/api.js';
 import { isBotAdmin } from '../discord/permissions.js';
-import { getDefaultPollInterval, getEncryptionKey } from '../env.js';
+import { getDefaultPollInterval, getEncryptionKey, getMaxAccountsPerGuild } from '../env.js';
 import { decryptSecret } from '../utils/crypto.js';
 import { logger } from '../utils/logger.js';
 import {
@@ -79,6 +79,15 @@ export const accountCommand: CommandHandler = {
             if (existing) {
               await editInteractionResponse(ctx.env.DISCORD_CLIENT_ID, interaction.token, {
                 content: `GitHub account \`${existing.githubLogin}\` is already being tracked.`
+              });
+              return;
+            }
+
+            const maxAccounts = getMaxAccountsPerGuild(ctx.env);
+            const currentAccounts = await ctx.db.listTrackedAccounts(guildId);
+            if (currentAccounts.length >= maxAccounts) {
+              await editInteractionResponse(ctx.env.DISCORD_CLIENT_ID, interaction.token, {
+                content: `This server has reached the maximum of **${maxAccounts}** tracked GitHub accounts. Remove one with \`/account remove\` first.`
               });
               return;
             }

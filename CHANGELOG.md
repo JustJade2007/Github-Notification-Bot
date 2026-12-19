@@ -2,6 +2,119 @@
 
 All notable changes to this project will be documented in this file.
 
+## [1.0.0] - 2026-12-19
+
+Major milestone release summarizing all features, reliability improvements, and security hardening since `v0.2.28`.
+
+### Summary of Changes Since `0.2.28`
+- **GitHub App & Instant Push Webhooks**:
+  - Added `POST /github/webhook` (Web Crypto HMAC-SHA256 verified) and `GET /github/callback` (HMAC-signed 15-minute `state` tokens), plus D1 `github_app_installations` mapping (`migrations/0008_github_app_installations.sql`).
+  - Added the **Connect GitHub (Instant)** flow in `/setup` and cross-source `seen_items` deduplication between instant webhooks and polling.
+- **Multi-Tenant Safety & Cloudflare Free-Tier Optimizations**:
+  - Scoped `/poll` to the invoking server with a 3-minute per-guild cooldown and enforced per-server quotas (`MAX_ACCOUNTS_PER_GUILD`, `MAX_RULES_PER_GUILD`).
+  - Added `SubrequestBudget` with `DISPATCH_RESERVE` (6), oldest-first round-robin account polling, and per-cycle GitHub GET deduplication (`beginCycle`/`endCycle`) so supplemental polls never starve rule matching or Discord dispatch.
+  - Added cached Discord webhook delivery with automatic `404` self-healing, inline `429`/`5xx` retries, and D1 `pending_notifications` queue (`migrations/0007_pending_notifications.sql`).
+- **Polling Reliability & Multi-Branch Scoping**:
+  - Scoped automatic cron polling to each Worker's `DEPLOY_BRANCH` and enabled cron triggers on beta branch Workers.
+  - Added `account_scope` (`repos` vs `activity`), direct repo events/releases/commits polling, branch-scoped commit deduplication (`commit:<repo>:<branch>:<sha>`), 1-hour stale event cutoffs, live `/rate_limit` checks in `/status`, and `github-actions[bot]` repo-owner attribution.
+- **Discord Application Profile, Presence & Onboarding**:
+  - Added `/about`, `/report issue`, `GET /stats`, automated Discord Application profile syncing (`src/discord/profile.ts`) with custom icon/banner/cover assets, and `scripts/presence.mjs` Gateway companion.
+  - Added one-time Welcome DMs (`src/discord/welcome.ts`) and throttled, secret-redacted Admin Error DM alerts (`src/discord/errorNotifier.ts`).
+- **Security, Legal & CI/CD**:
+  - Enforced 5-minute Ed25519 replay protection, linear-time glob matching, strict `ENCRYPTION_KEY` in production, RBAC hardening on `/history changes`, `/help`, and `/status`, and CodeQL SSRF/timer fixes in `scripts/presence.mjs`.
+  - Added `TERMS_OF_SERVICE.md` and `PRIVACY_POLICY.md` (and linked them in `src/discord/profile.ts`), upgraded GitHub Actions to Node 24 (`v5`), and added `.github/workflows/sync-beta.yml`.
+
+## [0.2.41] - 2026-12-19
+
+### Fixed
+- **Subrequest Budget Reserve & Supplemental Poll Guards** (`src/github/poller.ts`):
+  - Reserved `DISPATCH_RESERVE` (6) subrequests during `pollAccount()` so supplemental repo/release/workflow/issue/commit fetches stop gracefully before exhausting the cycle subrequest budget, ensuring rule matching, Discord webhook dispatch, and `last_polled_at` updates always complete.
+  - Scoped `workflows` supplemental polling via `resolveTargetReposForEvents()` instead of unconditionally polling all 10 account repositories.
+
+## [0.2.40] - 2026-12-19
+
+### Security
+- **Ed25519 Replay Protection & Error Redaction**: Enforced 5-minute timestamp freshness and strict key/signature byte lengths in `verifyDiscordRequest()` (`src/discord/verify.ts`), and returned generic error responses to Discord users while keeping full details server-side / in redacted Admin Error DMs (`src/worker.ts`).
+- **Authorization & Info Disclosure Fixes** (`src/commands/info.ts`): Restricted `/history changes` and `/help topic:repos` (capped to 3 accounts) to Bot Admins, and prevented `/status` from exposing global account counts outside a server.
+- **ReDoS & Crypto Hardening**: Replaced regex-based `wildcardMatch()` (`src/rules/matcher.ts`) with a linear-time glob matcher, and required `ENCRYPTION_KEY` in production (`release`) deployments (`src/env.ts`).
+- **CI/CD Hardening** (`.github/workflows/ci-deploy.yml`, `.github/workflows/sync-beta.yml`): Added explicit `permissions: { contents: read }`, eliminated shell interpolation of branch names via `env: TARGET_BRANCH`, and upgraded `actions/checkout` and `actions/setup-node` to `v5` (Node 24).
+
+### Fixed
+- Added `normalizeBotToken()` (`src/discord/api.ts`, `src/discord/welcome.ts`, `src/discord/errorNotifier.ts`) to strip accidental whitespace or duplicate `Bot ` prefixes from `DISCORD_TOKEN` and improved `401` diagnostic messages in `ensureChannelWebhook()`.
+
+## [0.2.39] - 2026-12-19
+
+### Changed
+- Scoped `GitHubPoller.runPollCycle()` (`src/github/poller.ts`) to only poll servers whose `deploy_branch` matches the running Worker's `DEPLOY_BRANCH` (and kept `pruneSeenItems()`, `drainPendingNotifications()`, and global `bot_meta` status writes on `release`).
+- Enabled the 2-minute cron trigger on non-`release` branch Workers in [`.github/workflows/ci-deploy.yml`](.github/workflows/ci-deploy.yml) so servers switched to `BETA` via `/config branch` receive automatic scheduled updates from the `BETA` Worker without affecting `release` servers.
+
+## [0.2.38] - 2026-12-19
+
+### Fixed
+- Removed the blanket poller skip for accounts with a GitHub App installation (`src/github/poller.ts`) so repositories not included in a partial GitHub App installation (or before webhooks are live on `release`) still receive reliable fallback polling, while cross-source `seen_items` deduplication prevents double-posting.
+- Scoped webhook commit cross-source deduplication keys by branch (`commit:<repo>:<branch>:<sha>`) in `src/github/webhook.ts` so pushing the same commit SHA to both `BETA` and `release` does not suppress notifications for the second branch.
+
+## [0.2.37] - 2026-12-19
+
+### Added
+- **Admin Error Tracking & DM Alerts** (`src/discord/errorNotifier.ts`, `src/worker.ts`, `src/discord/dispatch.ts`, `src/github/poller.ts`):
+  - Tracks the most recent interacting Bot Admin per server (`last_admin_user_id:<guildId>`) and falls back to the inviting admin (`BOT_ADD` audit log) or server owner.
+  - Sends a secret-redacted DM alert embed with error context and next steps when a command, rule notification dispatch, queued retry, or account poll fails, throttled by a 30-minute per-guild/context cooldown.
+
+## [0.2.36] - 2026-12-19
+
+### Added
+- Added [`.github/workflows/sync-beta.yml`](.github/workflows/sync-beta.yml) to automatically merge pushes from `release` into `BETA` so the beta branch stays up to date.
+- Added a one-time Welcome DM (`src/discord/welcome.ts`, `src/worker.ts`, `scripts/presence.mjs`) sent to the inviting admin (via `BOT_ADD` audit log lookup or guild owner fallback) with quick-start setup steps.
+- Added a work-in-progress (WIP) P.S. footer notice on bot responses and webhook notifications when a server is running on a non-`release` beta branch.
+
+### Fixed
+- Fixed `/status` showing `60 / 60` even when a server or host GitHub PAT is configured by querying GitHub's free `/rate_limit` endpoint live with the server's active token (`src/github/client.ts`, `src/commands/info.ts`), and prevented uninitialized cycles from overwriting `github_rate_limit` in `bot_meta`.
+- Fixed `/changelog` (`src/utils/changelog.ts`, `src/commands/info.ts`) to fetch `CHANGELOG.md` from the server's selected `/config branch` (e.g. `BETA`) before falling back to `release`.
+- Fixed pushes to `BETA` (and other non-default branches) not sending commit notifications by increasing `DIRECT_COMMIT_MAX_AGE_MS` to 60 minutes, scoping commit deduplication keys by branch (`commit:<repo>:<branch>:<sha>`), not poisoning `PushEvent`s with stale direct-commit markers, and ensuring explicit `include` branches are always polled.
+
+### Changed
+- Updated `scripts/presence.mjs` to display the current bot version (`v0.2.36`) in its rotating Gateway activities.
+
+## [0.2.35] - 2026-12-19
+
+### Added
+- **GitHub App Integration & Instant Push Webhooks (Phase 2)**:
+  - Added D1 migration `migrations/0008_github_app_installations.sql` and `BotDatabase` installation helpers to link GitHub App `installation_id`s to Discord servers.
+  - Added `src/github/webhook.ts` with Web Crypto HMAC-SHA256 `X-Hub-Signature-256` verification, signed 15-minute `state` tokens for `/github/callback`, optional RS256 JWT installation lookup (`GITHUB_APP_ID` + `GITHUB_APP_PRIVATE_KEY`), webhook-to-`GitHubUpdate` parsing, and cross-source deduplication.
+  - Added `POST /github/webhook` (returns `200 OK` immediately and dispatches in `executionCtx.waitUntil`) and `GET /github/callback` routes to `src/worker.ts`.
+  - Added a **Connect GitHub (Instant)** button in `/setup` (`src/commands/ui.ts`, `src/commands/setup.ts`) when `GITHUB_APP_SLUG` is configured.
+  - Extracted shared `dispatchRuleBatch()` into `src/discord/dispatch.ts` so both instant webhooks and the round-robin poller share cached webhook delivery, `404` self-healing, `429`/`5xx` retries, and the `pending_notifications` queue.
+  - Updated `GitHubPoller` to skip routine polling for accounts already covered by an active GitHub App installation while keeping polling active for third-party public repos.
+
+## [0.2.34] - 2026-12-19
+
+### Added
+- **Multi-Tenant Safety & Cloudflare Free-Tier Optimizations (Phase 1)**:
+  - Scoped `/poll` (`src/commands/setup.ts`) strictly to the invoking server's tracked accounts with a 3-minute per-guild cooldown.
+  - Added per-server quotas (`MAX_ACCOUNTS_PER_GUILD`, default `5`; `MAX_RULES_PER_GUILD`, default `10`) enforced in `/account add`, `/setup`, `/rule create`, and the interactive UI.
+  - Added `SubrequestBudget` (`POLL_SUBREQUEST_BUDGET`, default `38`) and oldest-`last_polled_at` round-robin scheduling in `src/github/poller.ts` so cron cycles stop cleanly before hitting Cloudflare Workers Free's 50-subrequest limit.
+  - Added per-cycle GitHub GET deduplication (`GitHubClient.beginCycle` / `endCycle`) so shared public targets (such as the seeded `JustJade2007/Github-Notification-Bot` rule) are fetched once per cycle across all servers.
+  - Added `DiscordWebhookError`, inline retries for HTTP `429` (`Retry-After`) and `5xx` in `sendWebhookNotification()`, and D1 migration `migrations/0007_pending_notifications.sql` to queue and retry failed deliveries (up to 5 attempts with exponential backoff) during subsequent cron runs.
+
+### Changed
+- `dispatchRuleBatch()` now sends directly to cached webhook credentials and only calls `ensureChannelWebhook()` when missing or when Discord returns `404` (Unknown Webhook).
+- Skipped redundant `repo_snapshot` and `issue_snapshot` `bot_meta` writes when snapshot content is unchanged, scheduled `pruneSeenItems()` once every 24 hours, and updated the default new-server poll interval from `120s` to `300s`.
+
+## [0.2.33] - 2026-12-18
+
+### Added
+- Added [`src/discord/profile.ts`](src/discord/profile.ts) to centralize `BOT_VERSION` (`0.2.33`) and build the full Discord Application profile (dynamic `<= 400`-char About Me with live stats and clickable GitHub links, 5 category tags, Terms of Service & Privacy Policy URLs, and `install_params` for the built-in **Add App** button).
+- Added [`assets/bot-banner.png`](assets/bot-banner.png) (5:2 Discord profile banner) and [`assets/app-cover.png`](assets/app-cover.png) (16:9 Discord App cover image) matching [`assets/bot-icon.png`](assets/bot-icon.png).
+- Added throttled automatic Discord Application profile syncing (`syncDiscordProfileIfNeeded`) to the `release` Worker cron (`src/worker.ts`) and full asset/metadata syncing to `npm run register-commands` (`src/scripts/registerCommands.ts`).
+- Added `/about` (`src/commands/info.ts`, `src/commands/definitions.ts`, `src/commands/registry.ts`) with live global stats, bot icon & banner, an interactive **Refresh** button, and two rows of link buttons (GitHub Repo, Add to Server, Changelog, Issues & Feedback, Creator Profile, Releases, License, and Security & Privacy).
+
+## [0.2.32] - 2026-12-18
+
+### Added
+- Added an anonymous `GET /stats` endpoint (`BotDatabase.getGlobalStats()`) to the Cloudflare Worker reporting aggregate counts for configured servers, tracked GitHub accounts, tracked repositories, active rules, and notifications sent.
+- Added [`scripts/presence.mjs`](scripts/presence.mjs), a zero-dependency Discord Gateway presence companion that keeps the bot online and rotates through live stat-dependent activities (servers, repos, accounts, active rules, notifications sent, and `/help`).
+
 ## [0.2.31] - 2026-12-13
 
 ### Changed

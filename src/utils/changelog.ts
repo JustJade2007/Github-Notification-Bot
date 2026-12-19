@@ -1,3 +1,5 @@
+import { BOT_VERSION } from '../discord/profile.js';
+
 export interface ChangelogEntry {
   version: string;
   date: string;
@@ -51,19 +53,27 @@ export function parseChangelog(markdown: string): ChangelogEntry[] {
 }
 
 /**
- * Fetches CHANGELOG.md from GitHub (`release` branch first, then `beta-test` fallback).
+ * Fetches CHANGELOG.md from GitHub, trying `preferredBranch` first (e.g. a server's
+ * selected beta branch) before falling back to `release`, `BETA`, and `beta-test`.
  */
-export async function fetchRepoChangelog(): Promise<{ markdown: string; blobUrl: string }> {
-  const branches = ['release', 'beta-test'];
+export async function fetchRepoChangelog(
+  preferredBranch?: string
+): Promise<{ markdown: string; blobUrl: string; branch: string }> {
+  const candidates = [preferredBranch?.trim(), 'release', 'BETA', 'beta-test'].filter(
+    (b): b is string => Boolean(b && b.length > 0)
+  );
+  const branches = [...new Set(candidates)];
+
   for (const branch of branches) {
-    const rawUrl = `https://raw.githubusercontent.com/${REPO_SLUG}/${branch}/CHANGELOG.md`;
+    const rawUrl = `https://raw.githubusercontent.com/${REPO_SLUG}/${encodeURIComponent(branch)}/CHANGELOG.md`;
     const res = await fetch(rawUrl, {
-      headers: { 'User-Agent': 'Github-Notification-Bot/0.2.15' }
+      headers: { 'User-Agent': `Github-Notification-Bot/${BOT_VERSION}` }
     });
     if (res.ok) {
       return {
         markdown: await res.text(),
-        blobUrl: `https://github.com/${REPO_SLUG}/blob/${branch}/CHANGELOG.md`
+        blobUrl: `https://github.com/${REPO_SLUG}/blob/${encodeURIComponent(branch)}/CHANGELOG.md`,
+        branch
       };
     }
   }
