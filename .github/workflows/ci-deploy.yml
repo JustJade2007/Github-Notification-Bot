@@ -132,8 +132,6 @@ jobs:
                   'compatibility_date = \"2025-01-01\"\nroutes = [{ pattern = \"' + process.env.CLOUDFLARE_CUSTOM_DOMAIN.trim() + '\", custom_domain = true }]'
                 );
               }
-            } else {
-              toml = toml.replace(/\[triggers\]\s*\ncrons\s*=\s*\[[^\]]*\]\s*\n?/m, '');
             }
             fs.writeFileSync('wrangler.toml', toml);
           "

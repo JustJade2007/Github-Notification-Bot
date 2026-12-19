@@ -182,13 +182,15 @@ export class GitHubPoller {
     const details: string[] = [];
     const errors: string[] = [];
     const budget = new SubrequestBudget(getPollSubrequestBudget(this.env));
+    const runningBranch = (this.env.DEPLOY_BRANCH ?? 'release').trim().toLowerCase();
+    const isReleaseWorker = runningBranch === 'release';
 
     this.github.beginCycle?.(budget);
     try {
       const encryptionKey = await getEncryptionKey(this.env);
       const now = Date.now();
 
-      if (!guildId) {
+      if (!guildId && isReleaseWorker) {
         const drained = await this.drainPendingNotifications(encryptionKey, budget, errors);
         notificationsSent += drained;
 
@@ -216,6 +218,13 @@ export class GitHubPoller {
           guildCache.set(account.guildId, guildConfig);
         }
         if (!guildConfig) continue;
+
+        if (!guildId) {
+          const guildBranch = (guildConfig.deployBranch ?? 'release').trim().toLowerCase();
+          if (guildBranch !== runningBranch) {
+            continue;
+          }
+        }
 
         const intervalMs = (guildConfig.pollIntervalSeconds || defaultPollInterval) * 1000;
         const lastPolledMs = account.lastPolledAt ? Date.parse(account.lastPolledAt) : 0;
@@ -257,7 +266,7 @@ export class GitHubPoller {
         }
       }
 
-      if (!guildId) {
+      if (!guildId && isReleaseWorker) {
         const nowIso = new Date().toISOString();
         await this.db.setMeta('last_poll_cycle_at', nowIso);
         await this.db.setMeta(
@@ -265,14 +274,14 @@ export class GitHubPoller {
           errors.length === 0 ? 'OK' : redactSecrets(errors[0]!).slice(0, 120)
         );
       }
-      if (this.github.hasObservedRateLimit?.()) {
+      if (this.github.hasObservedRateLimit?.() && isReleaseWorker) {
         const rate = this.github.getRateLimitStatus();
         await this.db.setMeta('github_rate_limit', JSON.stringify(rate));
       }
     } catch (error) {
       const msg = redactSecrets(error instanceof Error ? error.message : String(error));
       errors.push(msg);
-      if (!guildId) {
+      if (!guildId && isReleaseWorker) {
         await this.db
           .setMeta('last_poll_status', `Error: ${msg.slice(0, 110)}`)
           .catch(() => undefined);

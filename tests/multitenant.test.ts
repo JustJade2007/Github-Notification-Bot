@@ -493,4 +493,35 @@ describe('Phase 1 Multi-Tenant Safety & Free-Tier Optimizations', () => {
     await poller.runPollCycle();
     expect(pruneSpy).toHaveBeenCalledTimes(1);
   });
+
+  it('scopes scheduled cron polling to guilds matching DEPLOY_BRANCH', async () => {
+    const sqlite = new Database(':memory:');
+    openDbs.push(sqlite);
+    const d1 = createMockD1(sqlite);
+    const db = new BotDatabase(d1);
+
+    await db.ensureGuildConfig('guild-rel', 300);
+    await db.ensureGuildConfig('guild-beta', 300);
+    await db.setGuildDeployBranch('guild-beta', 'BETA');
+
+    vi.spyOn(globalThis, 'fetch').mockResolvedValue(new Response(JSON.stringify([]), { status: 200 }));
+
+    // BETA worker only polls guild-beta (1 account), skipping guild-rel
+    const betaPoller = new GitHubPoller(
+      db,
+      new GitHubClient(),
+      makeEnv(d1, { DEPLOY_BRANCH: 'BETA' })
+    );
+    const betaSummary = await betaPoller.runPollCycle();
+    expect(betaSummary.accountsPolled).toBe(1);
+
+    // release worker only polls guild-rel (1 account), skipping guild-beta
+    const releasePoller = new GitHubPoller(
+      db,
+      new GitHubClient(),
+      makeEnv(d1, { DEPLOY_BRANCH: 'release' })
+    );
+    const releaseSummary = await releasePoller.runPollCycle();
+    expect(releaseSummary.accountsPolled).toBe(1);
+  });
 });

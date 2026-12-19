@@ -2,6 +2,12 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.2.39] - 2026-12-19
+
+### Changed
+- Scoped `GitHubPoller.runPollCycle()` (`src/github/poller.ts`) to only poll servers whose `deploy_branch` matches the running Worker's `DEPLOY_BRANCH` (and kept `pruneSeenItems()`, `drainPendingNotifications()`, and global `bot_meta` status writes on `release`).
+- Enabled the 2-minute cron trigger on non-`release` branch Workers in [`.github/workflows/ci-deploy.yml`](.github/workflows/ci-deploy.yml) so servers switched to `BETA` via `/config branch` receive automatic scheduled updates from the `BETA` Worker without affecting `release` servers.
+
 ## [0.2.38] - 2026-12-19
 
 ### Fixed
