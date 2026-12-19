@@ -18,7 +18,7 @@ Major milestone release summarizing all features, reliability improvements, and 
   - Scoped automatic cron polling to each Worker's `DEPLOY_BRANCH` and enabled cron triggers on beta branch Workers.
   - Added `account_scope` (`repos` vs `activity`), direct repo events/releases/commits polling, branch-scoped commit deduplication (`commit:<repo>:<branch>:<sha>`), 1-hour stale event cutoffs, live `/rate_limit` checks in `/status`, and `github-actions[bot]` repo-owner attribution.
 - **Discord Application Profile, Presence & Onboarding**:
-  - Added `/about`, `GET /stats`, automated Discord Application profile syncing (`src/discord/profile.ts`) with custom icon/banner/cover assets, and `scripts/presence.mjs` Gateway companion.
+  - Added `/about`, `/report issue`, `GET /stats`, automated Discord Application profile syncing (`src/discord/profile.ts`) with custom icon/banner/cover assets, and `scripts/presence.mjs` Gateway companion.
   - Added one-time Welcome DMs (`src/discord/welcome.ts`) and throttled, secret-redacted Admin Error DM alerts (`src/discord/errorNotifier.ts`).
 - **Security, Legal & CI/CD**:
   - Enforced 5-minute Ed25519 replay protection, linear-time glob matching, strict `ENCRYPTION_KEY` in production, RBAC hardening on `/history changes`, `/help`, and `/status`, and CodeQL SSRF/timer fixes in `scripts/presence.mjs`.

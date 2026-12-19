@@ -547,6 +547,17 @@ export const COMMAND_DEFINITIONS: APICommandDefinition[] = [
     description: 'Submit a bug report, feature request, or feedback on GitHub'
   },
   {
+    name: 'report',
+    description: 'Report a bug or issue with the bot on GitHub',
+    options: [
+      {
+        type: Opt.SUB_COMMAND,
+        name: 'issue',
+        description: 'Open the GitHub Issues page to report a bug'
+      }
+    ]
+  },
+  {
     name: 'credit',
     description: 'View bot creator credits, GitHub repository link, and license'
   },

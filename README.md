@@ -137,6 +137,7 @@ A 100% free, serverless Discord bot (`v0.2.40`) running on **Cloudflare Workers 
 - `/help [topic]` — View commands, event types, visible repositories, templates, preset colors, and permissions.
 - `/changelog [version]` — View recent updates or a specific version from `CHANGELOG.md`.
 - `/feedback` — Open the repository's GitHub Issues page to submit bug reports or feature requests.
+- `/report issue` — Open the GitHub Issues page to report a bug.
 - `/credit` — View the creator's GitHub profile, repository link, and license.
 
 ---

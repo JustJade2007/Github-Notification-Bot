@@ -653,6 +653,52 @@ export const helpCommand: CommandHandler = {
 
 const REPO_ISSUES_URL = 'https://github.com/JustJade2007/Github-Notification-Bot/issues';
 const REPO_NEW_ISSUE_URL = `${REPO_ISSUES_URL}/new/choose`;
+const REPO_BUG_REPORT_URL = `${REPO_ISSUES_URL}/new?labels=bug`;
+
+export const reportCommand: CommandHandler = {
+  name: 'report',
+  async execute() {
+    return jsonResponse({
+      type: InteractionResponseType.CHANNEL_MESSAGE_WITH_SOURCE,
+      data: {
+        flags: MessageFlags.EPHEMERAL,
+        embeds: [
+          {
+            color: 0xed4245,
+            title: 'GitHub Notification Bot — Report a Bug',
+            description:
+              'Encountered a bug or unexpected behavior? Click **Report Bug on GitHub** below to open a new issue with steps to reproduce, or browse existing issues first.',
+            fields: [
+              {
+                name: 'Issues Page',
+                value: `[JustJade2007/Github-Notification-Bot/issues](${REPO_ISSUES_URL})`
+              }
+            ]
+          }
+        ],
+        components: [
+          {
+            type: 1,
+            components: [
+              {
+                type: 2,
+                style: 5,
+                label: 'Report Bug on GitHub',
+                url: REPO_BUG_REPORT_URL
+              },
+              {
+                type: 2,
+                style: 5,
+                label: 'View Existing Issues',
+                url: REPO_ISSUES_URL
+              }
+            ]
+          }
+        ]
+      }
+    });
+  }
+};
 
 export const feedbackCommand: CommandHandler = {
   name: 'feedback',

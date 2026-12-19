@@ -7,6 +7,7 @@ import {
   feedbackCommand,
   helpCommand,
   historyCommand,
+  reportCommand,
   settingsCommand,
   statusCommand
 } from './info.js';
@@ -27,6 +28,7 @@ export const ALL_COMMAND_HANDLERS: CommandHandler[] = [
   aboutCommand,
   helpCommand,
   feedbackCommand,
+  reportCommand,
   creditCommand,
   changelogCommand
 ];
