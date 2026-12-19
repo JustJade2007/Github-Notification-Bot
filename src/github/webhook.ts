@@ -751,10 +751,11 @@ export async function processGitHubWebhookEvent(
 
     const crossSourceKeys: string[] = [update.itemKey];
     if (update.eventType === 'commits' && update.headSha) {
-      crossSourceKeys.push(`commit:${update.repoFullName.toLowerCase()}:${update.headSha}`);
+      const branchLower = (update.branch ?? '').toLowerCase();
+      crossSourceKeys.push(`commit:${update.repoFullName.toLowerCase()}:${branchLower}:${update.headSha}`);
     }
     if (update.eventType === 'releases' && update.tag) {
-      crossSourceKeys.push(`release_tag:${update.repoFullName.toLowerCase()}:${update.tag}`);
+      crossSourceKeys.push(`release_tag:${update.repoFullName.toLowerCase()}:${update.tag.toLowerCase()}`);
     }
 
     let alreadySeen = false;

@@ -2,6 +2,12 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.2.38] - 2026-12-19
+
+### Fixed
+- Removed the blanket poller skip for accounts with a GitHub App installation (`src/github/poller.ts`) so repositories not included in a partial GitHub App installation (or before webhooks are live on `release`) still receive reliable fallback polling, while cross-source `seen_items` deduplication prevents double-posting.
+- Scoped webhook commit cross-source deduplication keys by branch (`commit:<repo>:<branch>:<sha>`) in `src/github/webhook.ts` so pushing the same commit SHA to both `BETA` and `release` does not suppress notifications for the second branch.
+
 ## [0.2.37] - 2026-12-19
 
 ### Added

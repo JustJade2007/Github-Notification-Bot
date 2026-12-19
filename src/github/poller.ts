@@ -222,12 +222,6 @@ export class GitHubPoller {
         if (!force && lastPolledMs && now - lastPolledMs < intervalMs - 10_000) {
           continue;
         }
-        if (
-          !force &&
-          (await this.db.hasGitHubAppInstallationForAccount(account.guildId, account.githubLogin))
-        ) {
-          continue;
-        }
         dueAccounts.push({ account, guildConfig });
       }
 

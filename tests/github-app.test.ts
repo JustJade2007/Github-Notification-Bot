@@ -282,10 +282,11 @@ describe('Phase 2 GitHub App Integration', () => {
     expect(res2).toEqual({ handled: true, notificationsSent: 0 });
     expect(webhookPosts).toHaveLength(1);
 
-    // Routine poller skips accounts covered by an active GitHub App installation
+    // Fallback poller still runs safely for partial installations without double-posting already-delivered commits
     const poller = new GitHubPoller(db, new GitHubClient(), env);
     const pollSummary = await poller.runPollCycle();
-    expect(pollSummary.accountsPolled).toBe(0);
+    expect(pollSummary.accountsPolled).toBe(1);
+    expect(pollSummary.notificationsSent).toBe(0);
 
     // Installation deleted cleans up D1
     await processGitHubWebhookEvent(db, env, 'installation', 'delivery-del', {
