@@ -2,6 +2,13 @@
 
 All notable changes to this project will be documented in this file.
 
+## [1.0.2] - 2026-12-19
+
+### Fixed
+- **GitHub Events API `403` Handling & Authenticated Fallback** (`src/github/client.ts`):
+  - Preserved the configured GitHub token when `/users/{login}/events` returns a non-rate-limit `403` (e.g. fine-grained PAT scope restrictions) and falls back to `/users/{login}/events/public`, preventing unnecessary drops to Cloudflare Workers' shared 60 req/hr unauthenticated IP quota.
+  - Skipped redundant unauthenticated retries when `403`/`429` is already a rate-limit response, and included the GitHub API error reason and UTC reset time (`x-ratelimit-reset`) in `fetchAccountEvents()` error alerts.
+
 ## [1.0.1] - 2026-12-19
 
 ### Added

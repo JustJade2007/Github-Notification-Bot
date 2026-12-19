@@ -64,6 +64,53 @@ function hashTokenScope(token?: string): string {
   return `tok:${(hash >>> 0).toString(16).padStart(8, '0')}`;
 }
 
+function isRateLimitResponse(res: Response): boolean {
+  return (
+    res.status === 429 ||
+    res.headers.get('x-ratelimit-remaining') === '0' ||
+    Boolean(res.headers.get('retry-after'))
+  );
+}
+
+async function formatGitHubEventsError(
+  res: Response,
+  login: string,
+  hasToken: boolean
+): Promise<string> {
+  const rawText = await res.text().catch(() => '');
+  let message = '';
+  if (rawText) {
+    try {
+      const parsed = JSON.parse(rawText) as { message?: unknown };
+      if (typeof parsed?.message === 'string') {
+        message = parsed.message.trim();
+      }
+    } catch {
+      message = rawText.trim();
+    }
+  }
+
+  const rateLimited = isRateLimitResponse(res) || /rate limit/i.test(message);
+  if (rateLimited) {
+    const resetHeader = res.headers.get('x-ratelimit-reset');
+    const resetSec = resetHeader ? Number.parseInt(resetHeader, 10) : Number.NaN;
+    const resetPart =
+      Number.isFinite(resetSec) && resetSec > 0
+        ? `, resets at ${new Date(resetSec * 1000).toISOString().slice(11, 16)} UTC`
+        : '';
+
+    if (!hasToken) {
+      return `GitHub events API returned ${res.status} (unauthenticated rate limit exceeded${resetPart}) for ${login}. Configure a GitHub token with /config github-token or host GH_PAT for 5,000 req/hr.`;
+    }
+    return `GitHub events API returned ${res.status} (API rate limit exceeded${resetPart}) for ${login}.`;
+  }
+
+  if (message) {
+    return `GitHub events API returned ${res.status} for ${login}: ${message.slice(0, 180)}`;
+  }
+  return `GitHub events API returned ${res.status} for ${login}`;
+}
+
 export interface EventsFetchResult {
   notModified: boolean;
   etag: string | null;
@@ -326,15 +373,20 @@ export class GitHubClient {
           ? `${GITHUB_API_BASE}/users/${encodeURIComponent(login)}/events?per_page=50`
           : `${GITHUB_API_BASE}/users/${encodeURIComponent(login)}/events/public?per_page=50`;
 
+    let usedToken = Boolean(token);
     let res = await this.fetchWithAuthFallback(endpoint, token, etag);
-    // If authenticated /users/{login}/events failed with 401 and retried unauthenticated,
-    // /events requires auth for private events; fall back to /events/public if needed.
     if (!res.ok && res.status !== 304 && accountType === 'user' && token) {
-      res = await this.fetchWithAuthFallback(
-        `${GITHUB_API_BASE}/users/${encodeURIComponent(login)}/events/public?per_page=50`,
-        undefined,
-        etag
-      );
+      if (!isRateLimitResponse(res)) {
+        const publicEndpoint = `${GITHUB_API_BASE}/users/${encodeURIComponent(login)}/events/public?per_page=50`;
+        if (res.status === 403) {
+          // Fine-grained PATs may lack access to private user events (/events) while still
+          // retaining their 5,000 req/hr authenticated quota on /events/public.
+          res = await this.fetchWithAuthFallback(publicEndpoint, token, etag);
+        } else {
+          usedToken = false;
+          res = await this.fetchWithAuthFallback(publicEndpoint, undefined, etag);
+        }
+      }
     }
 
     if (res.status === 304) {
@@ -346,7 +398,7 @@ export class GitHubClient {
     }
 
     if (!res.ok) {
-      throw new Error(`GitHub events API returned ${res.status} for ${login}`);
+      throw new Error(await formatGitHubEventsError(res, login, usedToken));
     }
 
     const events = (await res.json()) as RawGitHubEvent[];
