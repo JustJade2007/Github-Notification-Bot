@@ -184,6 +184,22 @@ describe('Phase 1 Multi-Tenant Safety & Free-Tier Optimizations', () => {
     );
     const body2 = (await res2.json()) as { data: { content: string } };
     expect(body2.data.content).toContain('Please wait');
+
+    // Bypass user ID 693889331009552395 can run /poll without cooldown
+    const resBypass = await pollCommand.execute(
+      {
+        id: 'int-3',
+        application_id: '111111111111111111',
+        type: InteractionType.APPLICATION_COMMAND,
+        token: 'tok-3',
+        guild_id: 'guild-a',
+        member: { user: { id: '693889331009552395', username: 'owner' }, roles: [], permissions: '8' }
+      },
+      ctx
+    );
+    const bodyBypass = (await resBypass.json()) as { type: number; data?: { content?: string } };
+    expect(bodyBypass.type).toBe(5); // DEFERRED_CHANNEL_MESSAGE_WITH_SOURCE
+    await Promise.all(waitTasks);
   });
 
   it('enforces per-guild account and rule quotas', async () => {

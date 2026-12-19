@@ -271,6 +271,7 @@ export const channelCommand: CommandHandler = {
 };
 
 const MANUAL_POLL_COOLDOWN_MS = 3 * 60 * 1000;
+const POLL_COOLDOWN_BYPASS_USER_IDS = new Set(['693889331009552395']);
 
 export const pollCommand: CommandHandler = {
   name: 'poll',
@@ -290,18 +291,22 @@ export const pollCommand: CommandHandler = {
       );
     }
 
+    const actor = getActorIdentity(interaction);
+    const bypassCooldown = POLL_COOLDOWN_BYPASS_USER_IDS.has(actor.userId);
     const cooldownKey = `manual_poll_at:${guildId}`;
     const lastManualRaw = await ctx.db.getMeta(cooldownKey);
     const lastManualMs = lastManualRaw ? Date.parse(lastManualRaw) : Number.NaN;
     const nowMs = Date.now();
-    if (!Number.isNaN(lastManualMs) && nowMs - lastManualMs < MANUAL_POLL_COOLDOWN_MS) {
+    if (!bypassCooldown && !Number.isNaN(lastManualMs) && nowMs - lastManualMs < MANUAL_POLL_COOLDOWN_MS) {
       const remainingSec = Math.ceil((MANUAL_POLL_COOLDOWN_MS - (nowMs - lastManualMs)) / 1000);
       return ephemeralText(
         `Please wait **${remainingSec}s** before running \`/poll\` again in this server.`
       );
     }
 
-    await ctx.db.setMeta(cooldownKey, new Date(nowMs).toISOString());
+    if (!bypassCooldown) {
+      await ctx.db.setMeta(cooldownKey, new Date(nowMs).toISOString());
+    }
 
     ctx.executionCtx.waitUntil(
       (async () => {
