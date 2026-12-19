@@ -18,3 +18,5 @@ coverage/
 .vscode/
 .DS_Store
 Thumbs.db
+.keys/ssh-key-2026-12-19.key.pub
+.keys/ssh-key-2026-12-19.key
