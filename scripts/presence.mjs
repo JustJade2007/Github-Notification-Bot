@@ -353,16 +353,35 @@ async function sendGuildWelcomeDm(guild) {
       })
     });
   } catch (err) {
-    console.warn(`Failed sending welcome DM for guild ${guild.id}:`, err?.message ?? err);
+    console.warn('Failed sending welcome DM for guild %s:', guild.id, err?.message ?? err);
+  }
+}
+
+function buildGatewayUrlForConnect() {
+  if (!(sessionId && seq !== null && resumeGatewayUrl)) {
+    return DEFAULT_GATEWAY_URL;
+  }
+
+  try {
+    const parsed = new URL(resumeGatewayUrl);
+    const allowedHosts = new Set(['gateway.discord.gg']);
+
+    if (parsed.protocol !== 'wss:') return DEFAULT_GATEWAY_URL;
+    if (!allowedHosts.has(parsed.hostname)) return DEFAULT_GATEWAY_URL;
+    if (parsed.pathname && parsed.pathname !== '/') return DEFAULT_GATEWAY_URL;
+
+    parsed.pathname = '/';
+    parsed.search = '?v=10&encoding=json';
+    parsed.hash = '';
+    return parsed.toString();
+  } catch {
+    return DEFAULT_GATEWAY_URL;
   }
 }
 
 function connect() {
   if (shuttingDown) return;
-  const url =
-    sessionId && seq !== null && resumeGatewayUrl
-      ? `${resumeGatewayUrl.replace(/\/$/, '')}/?v=10&encoding=json`
-      : DEFAULT_GATEWAY_URL;
+  const url = buildGatewayUrlForConnect();
 
   ws = new WebSocket(url);
 
@@ -381,7 +400,10 @@ function connect() {
 
     switch (msg.op) {
       case 10: {
-        const intervalMs = msg.d?.heartbeat_interval ?? 41250;
+        const rawIntervalMs = msg.d?.heartbeat_interval;
+        const intervalMs = Number.isFinite(rawIntervalMs)
+          ? Math.min(120000, Math.max(1000, Math.floor(rawIntervalMs)))
+          : 41250;
         startHeartbeat(intervalMs);
         if (sessionId && seq !== null) {
           sendResume();
