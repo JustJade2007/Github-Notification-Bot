@@ -22,7 +22,11 @@ import {
   InteractionType,
   type APIInteraction
 } from './discord/types.js';
-import { BOT_VERSION, syncDiscordProfileIfNeeded } from './discord/profile.js';
+import {
+  BOT_VERSION,
+  getCachedDiscordGuildCount,
+  syncDiscordProfileIfNeeded
+} from './discord/profile.js';
 import { checkEd25519Runtime, verifyDiscordRequest } from './discord/verify.js';
 import { sendWelcomeDmIfNeeded } from './discord/welcome.js';
 import {
@@ -41,6 +45,13 @@ import {
   verifyGitHubWebhookSignature
 } from './github/webhook.js';
 import { logger } from './utils/logger.js';
+
+const STATS_CORS_HEADERS: Record<string, string> = {
+  'Access-Control-Allow-Origin': '*',
+  'Access-Control-Allow-Methods': 'GET, OPTIONS',
+  'Access-Control-Allow-Headers': 'Content-Type',
+  'Cache-Control': 'public, max-age=60'
+};
 
 export default {
   async fetch(
@@ -65,14 +76,35 @@ export default {
       });
     }
 
-    if (request.method === 'GET' && url.pathname === '/stats') {
+    const isStatsPath = url.pathname === '/stats' || url.pathname === '/api/stats';
+    if (request.method === 'OPTIONS' && isStatsPath) {
+      return new Response(null, { status: 204, headers: STATS_CORS_HEADERS });
+    }
+
+    if (request.method === 'GET' && isStatsPath) {
       const db = new BotDatabase(env.DB);
-      const stats = await db.getGlobalStats();
-      return jsonResponse({
-        status: 'ok',
-        version: BOT_VERSION,
-        ...stats
-      });
+      const [stats, discordGuilds] = await Promise.all([
+        db.getGlobalStats(),
+        getCachedDiscordGuildCount(db, env.DISCORD_TOKEN)
+      ]);
+      const servers = Math.max(discordGuilds, stats.configuredServers);
+      return new Response(
+        JSON.stringify({
+          status: 'ok',
+          version: BOT_VERSION,
+          servers,
+          messagesLast24h: stats.notificationsLast24h,
+          ...stats,
+          updatedAt: new Date().toISOString()
+        }),
+        {
+          status: 200,
+          headers: {
+            'Content-Type': 'application/json',
+            ...STATS_CORS_HEADERS
+          }
+        }
+      );
     }
 
     if (request.method === 'GET' && url.pathname === '/github/callback') {

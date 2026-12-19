@@ -1,0 +1,250 @@
+import fs from 'node:fs';
+import path from 'node:path';
+import Database from 'better-sqlite3';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { BotDatabase } from '../src/db/database.js';
+import {
+  BOT_VERSION,
+  DISCORD_GUILD_COUNT_CACHE_MS,
+  getCachedDiscordGuildCount
+} from '../src/discord/profile.js';
+import type { WorkerEnv } from '../src/env.js';
+import worker from '../src/worker.js';
+
+function createMockD1(sqlite: Database.Database): D1Database {
+  const migrationsDir = path.resolve(process.cwd(), 'migrations');
+  const migrationFiles = fs
+    .readdirSync(migrationsDir)
+    .filter((f) => f.endsWith('.sql'))
+    .sort();
+  sqlite.pragma('foreign_keys = ON');
+  for (const file of migrationFiles) {
+    const sql = fs.readFileSync(path.join(migrationsDir, file), 'utf8');
+    sqlite.exec(sql);
+  }
+
+  const makeStatement = (sql: string, params: unknown[] = []): D1PreparedStatement => {
+    const stmt = sqlite.prepare(sql);
+    return {
+      bind(...values: unknown[]) {
+        return makeStatement(sql, values);
+      },
+      async first<T = unknown>(colName?: string): Promise<T | null> {
+        const row = stmt.get(...params) as Record<string, unknown> | undefined;
+        if (!row) return null;
+        if (colName) return (row[colName] as T) ?? null;
+        return row as T;
+      },
+      async all<T = unknown>(): Promise<D1Result<T>> {
+        const results = stmt.all(...params) as T[];
+        return {
+          results,
+          success: true,
+          meta: {
+            duration: 0,
+            size_after: 0,
+            rows_read: results.length,
+            rows_written: 0,
+            last_row_id: 0,
+            changed_db: false,
+            changes: 0
+          }
+        };
+      },
+      async run<T = unknown>(): Promise<D1Result<T>> {
+        const info = stmt.run(...params);
+        return {
+          results: [] as T[],
+          success: true,
+          meta: {
+            duration: 0,
+            size_after: 0,
+            rows_read: 0,
+            rows_written: info.changes,
+            last_row_id: Number(info.lastInsertRowid ?? 0),
+            changed_db: info.changes > 0,
+            changes: info.changes
+          }
+        };
+      },
+      async raw<T = unknown[]>(): Promise<T[]> {
+        return stmt.raw().all(...params) as T[];
+      }
+    } as unknown as D1PreparedStatement;
+  };
+
+  return {
+    prepare(sql: string) {
+      return makeStatement(sql);
+    },
+    async batch<T = unknown>(statements: D1PreparedStatement[]): Promise<D1Result<T>[]> {
+      const results: D1Result<T>[] = [];
+      for (const s of statements) {
+        results.push(await s.run<T>());
+      }
+      return results;
+    },
+    async exec(sql: string): Promise<D1ExecResult> {
+      sqlite.exec(sql);
+      return { count: 1, duration: 0 };
+    },
+    async dump(): Promise<ArrayBuffer> {
+      return new ArrayBuffer(0);
+    }
+  } as unknown as D1Database;
+}
+
+function createEnv(d1: D1Database): WorkerEnv {
+  return {
+    DB: d1,
+    DISCORD_PUBLIC_KEY: '0'.repeat(64),
+    DISCORD_TOKEN: 'bot-token',
+    DISCORD_CLIENT_ID: '1234567890'
+  };
+}
+
+const dummyCtx = {
+  waitUntil: () => undefined,
+  passThroughOnException: () => undefined
+} as unknown as ExecutionContext;
+
+describe('Public website stats API (/stats and /api/stats)', () => {
+  const openDbs: Database.Database[] = [];
+
+  afterEach(() => {
+    vi.restoreAllMocks();
+    while (openDbs.length > 0) {
+      openDbs.pop()?.close();
+    }
+  });
+
+  it('returns server count, 24h message count, CORS, and Cache-Control headers on GET /stats and /api/stats', async () => {
+    const sqlite = new Database(':memory:');
+    openDbs.push(sqlite);
+    const d1 = createMockD1(sqlite);
+    const db = new BotDatabase(d1);
+
+    await db.ensureGuildConfig('guild-1', 300);
+    await db.ensureGuildConfig('guild-2', 300);
+
+    // Insert 1 notification older than 24h and 2 recent notifications
+    const oldIso = new Date(Date.now() - 48 * 60 * 60 * 1000).toISOString();
+    sqlite
+      .prepare(
+        `INSERT INTO notification_history (
+          guild_id, rule_id, account_login, repo_name, event_type, summary, url, channel_id, sent_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`
+      )
+      .run('guild-1', null, 'octocat', 'octocat/old', 'commits', 'Old', null, 'chan-1', oldIso);
+
+    await db.recordNotification({
+      guildId: 'guild-1',
+      ruleId: null,
+      accountLogin: 'octocat',
+      repoName: 'octocat/new-1',
+      eventType: 'commits',
+      summary: 'Recent 1',
+      url: 'https://github.com/octocat/new-1',
+      channelId: 'chan-1'
+    });
+    await db.recordNotification({
+      guildId: 'guild-2',
+      ruleId: null,
+      accountLogin: 'octocat',
+      repoName: 'octocat/new-2',
+      eventType: 'releases',
+      summary: 'Recent 2',
+      url: 'https://github.com/octocat/new-2',
+      channelId: 'chan-2'
+    });
+
+    const fetchSpy = vi.spyOn(globalThis, 'fetch').mockResolvedValue(
+      new Response(JSON.stringify({ id: '123', approximate_guild_count: 14 }), {
+        status: 200,
+        headers: { 'Content-Type': 'application/json' }
+      })
+    );
+
+    const env = createEnv(d1);
+
+    for (const pathname of ['/stats', '/api/stats']) {
+      const res = await worker.fetch(
+        new Request(`https://example.com${pathname}`, { method: 'GET' }),
+        env,
+        dummyCtx
+      );
+
+      expect(res.status).toBe(200);
+      expect(res.headers.get('Access-Control-Allow-Origin')).toBe('*');
+      expect(res.headers.get('Access-Control-Allow-Methods')).toBe('GET, OPTIONS');
+      expect(res.headers.get('Cache-Control')).toBe('public, max-age=60');
+      expect(res.headers.get('Content-Type')).toContain('application/json');
+
+      const body = (await res.json()) as Record<string, unknown>;
+      expect(body.status).toBe('ok');
+      expect(body.version).toBe(BOT_VERSION);
+      expect(body.servers).toBe(14);
+      expect(body.configuredServers).toBe(2);
+      expect(body.messagesLast24h).toBe(2);
+      expect(body.notificationsLast24h).toBe(2);
+      expect(body.notificationsSent).toBe(3);
+      expect(typeof body.updatedAt).toBe('string');
+      expect(Number.isNaN(Date.parse(String(body.updatedAt)))).toBe(false);
+    }
+
+    // Second request hit the 5-minute D1 cache so Discord /applications/@me was called once
+    expect(fetchSpy).toHaveBeenCalledTimes(1);
+  });
+
+  it('responds to OPTIONS preflight on /stats and /api/stats with 204 and CORS headers', async () => {
+    const sqlite = new Database(':memory:');
+    openDbs.push(sqlite);
+    const d1 = createMockD1(sqlite);
+    const env = createEnv(d1);
+
+    for (const pathname of ['/stats', '/api/stats']) {
+      const res = await worker.fetch(
+        new Request(`https://example.com${pathname}`, { method: 'OPTIONS' }),
+        env,
+        dummyCtx
+      );
+
+      expect(res.status).toBe(204);
+      expect(res.headers.get('Access-Control-Allow-Origin')).toBe('*');
+      expect(res.headers.get('Access-Control-Allow-Methods')).toBe('GET, OPTIONS');
+      expect(res.headers.get('Access-Control-Allow-Headers')).toBe('Content-Type');
+    }
+  });
+
+  it('caches Discord guild count for 5 minutes and falls back to stale cache when Discord API fails', async () => {
+    const sqlite = new Database(':memory:');
+    openDbs.push(sqlite);
+    const d1 = createMockD1(sqlite);
+    const db = new BotDatabase(d1);
+
+    const t0 = Date.UTC(2026, 11, 19, 10, 0, 0);
+    const fetchSpy = vi
+      .spyOn(globalThis, 'fetch')
+      .mockResolvedValueOnce(
+        new Response(JSON.stringify({ id: '123', approximate_guild_count: 25 }), {
+          status: 200,
+          headers: { 'Content-Type': 'application/json' }
+        })
+      )
+      .mockResolvedValueOnce(new Response('Internal Error', { status: 500 }));
+
+    // Cold cache fetches from Discord
+    expect(await getCachedDiscordGuildCount(db, 'bot-token', t0)).toBe(25);
+    expect(fetchSpy).toHaveBeenCalledTimes(1);
+
+    // Within 5 minutes uses D1 cache without calling Discord
+    expect(await getCachedDiscordGuildCount(db, 'bot-token', t0 + 60_000)).toBe(25);
+    expect(fetchSpy).toHaveBeenCalledTimes(1);
+
+    // After 5 minutes retries Discord, and on failure falls back to stale cached count
+    expect(
+      await getCachedDiscordGuildCount(db, 'bot-token', t0 + DISCORD_GUILD_COUNT_CACHE_MS + 1000)
+    ).toBe(25);
+    expect(fetchSpy).toHaveBeenCalledTimes(2);
+  });
+});

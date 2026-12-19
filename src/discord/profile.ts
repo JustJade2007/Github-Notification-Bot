@@ -7,7 +7,7 @@ import {
   type ApplicationProfilePatch
 } from './api.js';
 
-export const BOT_VERSION = '1.0.0';
+export const BOT_VERSION = '1.0.1';
 
 export const CREATOR_GITHUB_URL = 'https://github.com/JustJade2007';
 export const REPO_URL = 'https://github.com/JustJade2007/Github-Notification-Bot';
@@ -119,6 +119,52 @@ export function buildApplicationProfilePayload(
 const META_FINGERPRINT_KEY = 'profile_sync_fingerprint';
 const META_VERSION_KEY = 'profile_sync_version';
 const META_SYNCED_AT_KEY = 'profile_sync_at';
+const META_GUILD_COUNT_KEY = 'discord_guild_count';
+const META_GUILD_COUNT_AT_KEY = 'discord_guild_count_at';
+
+export const DISCORD_GUILD_COUNT_CACHE_MS = 5 * 60 * 1000;
+
+/**
+ * Returns the bot's approximate Discord server count, cached in `bot_meta` for
+ * 5 minutes so public `/stats` requests don't hit Discord's API on every call.
+ */
+export async function getCachedDiscordGuildCount(
+  db: BotDatabase,
+  botToken: string | undefined,
+  nowMs = Date.now()
+): Promise<number> {
+  const [cachedRaw, cachedAtRaw] = await Promise.all([
+    db.getMeta(META_GUILD_COUNT_KEY),
+    db.getMeta(META_GUILD_COUNT_AT_KEY)
+  ]);
+
+  const parsedCached = cachedRaw !== null ? Number.parseInt(cachedRaw, 10) : Number.NaN;
+  const hasValidCached = Number.isInteger(parsedCached) && parsedCached >= 0;
+  const cachedAtMs = cachedAtRaw ? Date.parse(cachedAtRaw) : Number.NaN;
+
+  if (
+    hasValidCached &&
+    !Number.isNaN(cachedAtMs) &&
+    nowMs - cachedAtMs < DISCORD_GUILD_COUNT_CACHE_MS
+  ) {
+    return parsedCached;
+  }
+
+  const trimmedToken = botToken?.trim();
+  if (trimmedToken) {
+    const app = await fetchCurrentApplication(trimmedToken);
+    if (typeof app?.approximate_guild_count === 'number' && app.approximate_guild_count >= 0) {
+      const count = Math.floor(app.approximate_guild_count);
+      await Promise.all([
+        db.setMeta(META_GUILD_COUNT_KEY, String(count)),
+        db.setMeta(META_GUILD_COUNT_AT_KEY, new Date(nowMs).toISOString())
+      ]);
+      return count;
+    }
+  }
+
+  return hasValidCached ? parsedCached : 0;
+}
 
 /**
  * Throttled sync of the Discord Application profile from the Worker cron.
@@ -146,6 +192,14 @@ export async function syncDiscordProfileIfNeeded(
     db.getMeta(META_VERSION_KEY),
     db.getMeta(META_SYNCED_AT_KEY)
   ]);
+
+  if (typeof app?.approximate_guild_count === 'number' && app.approximate_guild_count >= 0) {
+    const cachedCount = Math.floor(app.approximate_guild_count);
+    await Promise.all([
+      db.setMeta(META_GUILD_COUNT_KEY, String(cachedCount)),
+      db.setMeta(META_GUILD_COUNT_AT_KEY, new Date(nowMs).toISOString())
+    ]);
+  }
 
   const activeServers = Math.max(app?.approximate_guild_count ?? 0, stats.configuredServers);
   const fingerprint = [

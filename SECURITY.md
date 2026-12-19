@@ -4,7 +4,7 @@
 
 | Version / Channel | Supported | Notes |
 | --- | --- | --- |
-| `0.2.x` (`release` branch) | Yes | Primary production Cloudflare Worker (`github-notification-bot`) |
+| `1.0.x` (`release` branch) | Yes | Primary production Cloudflare Worker (`github-notification-bot`) |
 | Beta branch Workers (`github-notification-bot-b-*`) | Preview only | Ephemeral per-branch previews; automatically deleted and reverted to `release` on merge/close/delete |
 | `< 0.2.0` | No | Legacy Node.js/Docker architecture removed |
 
@@ -23,7 +23,7 @@ Include steps to reproduce, affected files/commands, and potential impact so it 
 ### 1. Request Verification & Safe Diagnostics
 - **Ed25519 Signature Verification & Replay Protection** (`src/discord/verify.ts`, `src/worker.ts`): Every incoming Discord HTTP Interaction (`POST`) is verified via Web Crypto (`Ed25519` / `NODE-ED25519`) against `DISCORD_PUBLIC_KEY` using `X-Signature-Ed25519` and `X-Signature-Timestamp`, enforcing 5-minute timestamp freshness to prevent replay attacks. Missing, malformed, stale, or invalid signatures are rejected with `401`.
 - **GitHub Webhook HMAC-SHA256 & Signed Install State** (`src/github/webhook.ts`, `src/worker.ts`): Incoming `POST /github/webhook` requests are verified with Web Crypto HMAC-SHA256 (`X-Hub-Signature-256`) using constant-time comparison against `GITHUB_APP_WEBHOOK_SECRET`. The `/github/callback` install flow uses HMAC-signed, 15-minute expiring `state` tokens bound to `guild_id` and `user_id`.
-- **Non-Sensitive Health, Stats & Profile Sync** (`GET /`, `GET /health`, `GET /stats` in `src/worker.ts`, and `syncDiscordProfileIfNeeded` in `src/discord/profile.ts`): `/health` exposes only boolean configuration readiness flags (`publicKeyConfigured`, `tokenConfigured`, `clientIdConfigured`), Ed25519 runtime diagnostics, version, and branch name; `/stats` and the automated Discord Application profile sync (which runs only on the `release` branch) expose only anonymous aggregate counts (active servers, tracked accounts, tracked repos, active rules, and notifications sent) with no guild IDs, usernames, repository names, or secrets.
+- **Non-Sensitive Health, Stats & Profile Sync** (`GET /`, `GET /health`, `GET /stats`, `GET /api/stats` in `src/worker.ts`, and `syncDiscordProfileIfNeeded` in `src/discord/profile.ts`): `/health` exposes only boolean configuration readiness flags (`publicKeyConfigured`, `tokenConfigured`, `clientIdConfigured`), Ed25519 runtime diagnostics, version, and branch name; `/stats` and `/api/stats` (CORS-enabled for public website embedding) and the automated Discord Application profile sync (which runs only on the `release` branch) expose only anonymous aggregate counts (active servers, tracked accounts, tracked repos, active rules, all-time notifications sent, and 24-hour message count) with no guild IDs, usernames, repository names, or secrets.
 
 ### 2. Encryption at Rest & Secret Redaction
 - **AES-256-GCM Encryption** (`src/utils/crypto.ts`, `src/env.ts`): Server-specific GitHub Personal Access Tokens (`guild_configs.github_token_enc`) and Discord webhook tokens (`guild_configs.default_webhook_token_enc`, `notification_rules.webhook_token_enc`) are encrypted in Cloudflare D1 using **Web Crypto AES-256-GCM** with a fresh 12-byte random IV per secret, keyed by `ENCRYPTION_KEY`.

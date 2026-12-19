@@ -919,31 +919,43 @@ export class BotDatabase {
     };
   }
 
-  async getGlobalStats(): Promise<GlobalStats> {
-    const [serversRow, accountsRow, rulesRow, notificationsRow, historyRepos, includeRules] =
-      await Promise.all([
-        this.db.prepare('SELECT COUNT(*) AS cnt FROM guild_configs').first<{ cnt: number }>(),
-        this.db
-          .prepare('SELECT COUNT(DISTINCT LOWER(github_login)) AS cnt FROM tracked_accounts')
-          .first<{ cnt: number }>(),
-        this.db
-          .prepare('SELECT COUNT(*) AS cnt FROM notification_rules WHERE enabled = 1')
-          .first<{ cnt: number }>(),
-        this.db
-          .prepare('SELECT COUNT(*) AS cnt FROM notification_history')
-          .first<{ cnt: number }>(),
-        this.db
-          .prepare('SELECT DISTINCT LOWER(repo_name) AS repo FROM notification_history')
-          .all<{ repo: string }>(),
-        this.db
-          .prepare(
-            `SELECT ta.github_login, nr.repo_list
-             FROM notification_rules nr
-             INNER JOIN tracked_accounts ta ON ta.id = nr.account_id
-             WHERE nr.enabled = 1 AND nr.repo_mode = 'include'`
-          )
-          .all<{ github_login: string; repo_list: string }>()
-      ]);
+  async getGlobalStats(nowMs = Date.now()): Promise<GlobalStats> {
+    const since24h = new Date(nowMs - 24 * 60 * 60 * 1000).toISOString();
+    const [
+      serversRow,
+      accountsRow,
+      rulesRow,
+      notificationsRow,
+      notifications24hRow,
+      historyRepos,
+      includeRules
+    ] = await Promise.all([
+      this.db.prepare('SELECT COUNT(*) AS cnt FROM guild_configs').first<{ cnt: number }>(),
+      this.db
+        .prepare('SELECT COUNT(DISTINCT LOWER(github_login)) AS cnt FROM tracked_accounts')
+        .first<{ cnt: number }>(),
+      this.db
+        .prepare('SELECT COUNT(*) AS cnt FROM notification_rules WHERE enabled = 1')
+        .first<{ cnt: number }>(),
+      this.db
+        .prepare('SELECT COUNT(*) AS cnt FROM notification_history')
+        .first<{ cnt: number }>(),
+      this.db
+        .prepare('SELECT COUNT(*) AS cnt FROM notification_history WHERE sent_at >= ?')
+        .bind(since24h)
+        .first<{ cnt: number }>(),
+      this.db
+        .prepare('SELECT DISTINCT LOWER(repo_name) AS repo FROM notification_history')
+        .all<{ repo: string }>(),
+      this.db
+        .prepare(
+          `SELECT ta.github_login, nr.repo_list
+           FROM notification_rules nr
+           INNER JOIN tracked_accounts ta ON ta.id = nr.account_id
+           WHERE nr.enabled = 1 AND nr.repo_mode = 'include'`
+        )
+        .all<{ github_login: string; repo_list: string }>()
+    ]);
 
     const repoSet = new Set<string>();
     for (const row of historyRepos.results) {
@@ -968,7 +980,8 @@ export class BotDatabase {
       trackedAccounts: accountsRow?.cnt ?? 0,
       trackedRepos: repoSet.size,
       activeRules: rulesRow?.cnt ?? 0,
-      notificationsSent: notificationsRow?.cnt ?? 0
+      notificationsSent: notificationsRow?.cnt ?? 0,
+      notificationsLast24h: notifications24hRow?.cnt ?? 0
     };
   }
 

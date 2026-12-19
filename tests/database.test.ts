@@ -285,5 +285,59 @@ describe('BotDatabase (D1)', () => {
     // 2 seeded default rules + 1 enabled rule = 3 (disabled rule excluded)
     expect(stats.activeRules).toBe(3);
     expect(stats.notificationsSent).toBe(2);
+    expect(stats.notificationsLast24h).toBe(2);
+  });
+
+  it('counts only notifications from the past 24 hours in notificationsLast24h', async () => {
+    const sqlite = new Database(':memory:');
+    sqlites.push(sqlite);
+    const d1 = createMockD1(sqlite);
+    const db = new BotDatabase(d1);
+
+    await db.ensureGuildConfig('guild-24h', 120);
+
+    const nowMs = Date.UTC(2026, 11, 19, 12, 0, 0);
+    const oldSentAt = new Date(nowMs - 25 * 60 * 60 * 1000).toISOString();
+    const recentSentAt = new Date(nowMs - 2 * 60 * 60 * 1000).toISOString();
+
+    sqlite
+      .prepare(
+        `INSERT INTO notification_history (
+          guild_id, rule_id, account_login, repo_name, event_type, summary, url, channel_id, sent_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`
+      )
+      .run(
+        'guild-24h',
+        null,
+        'octocat',
+        'octocat/old-repo',
+        'commits',
+        'Old commit',
+        'https://github.com/octocat/old-repo',
+        'chan-1',
+        oldSentAt
+      );
+
+    sqlite
+      .prepare(
+        `INSERT INTO notification_history (
+          guild_id, rule_id, account_login, repo_name, event_type, summary, url, channel_id, sent_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`
+      )
+      .run(
+        'guild-24h',
+        null,
+        'octocat',
+        'octocat/recent-repo',
+        'commits',
+        'Recent commit',
+        'https://github.com/octocat/recent-repo',
+        'chan-1',
+        recentSentAt
+      );
+
+    const stats = await db.getGlobalStats(nowMs);
+    expect(stats.notificationsSent).toBe(2);
+    expect(stats.notificationsLast24h).toBe(1);
   });
 });
