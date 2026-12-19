@@ -1,6 +1,20 @@
+import fs from 'node:fs';
+
+let packageVersion = '0.2.36';
+try {
+  const pkg = JSON.parse(
+    fs.readFileSync(new URL('../package.json', import.meta.url), 'utf8')
+  );
+  if (typeof pkg?.version === 'string' && pkg.version.trim()) {
+    packageVersion = pkg.version.trim();
+  }
+} catch {
+  // Fallback to default version
+}
+
 const DEFAULT_GATEWAY_URL = 'wss://gateway.discord.gg/?v=10&encoding=json';
 const DISCORD_APP_ME_URL = 'https://discord.com/api/v10/applications/@me';
-const USER_AGENT = 'DiscordBot (https://github.com/JustJade2007/Github-Notification-Bot, 0.2.32)';
+const USER_AGENT = `DiscordBot (https://github.com/JustJade2007/Github-Notification-Bot, ${packageVersion})`;
 const FATAL_CLOSE_CODES = new Set([4004, 4010, 4011, 4012, 4013, 4014]);
 
 const token = process.env.DISCORD_TOKEN?.trim();
@@ -22,6 +36,7 @@ const parsedRefreshSec = Number.parseInt(process.env.STATS_REFRESH_SECONDS ?? '1
 const statsRefreshMs = Math.max(30, Number.isNaN(parsedRefreshSec) ? 120 : parsedRefreshSec) * 1000;
 
 const stats = {
+  version: packageVersion,
   discordGuilds: 0,
   configuredServers: 0,
   trackedAccounts: 0,
@@ -44,6 +59,9 @@ let reconnectAttempts = 0;
 let activityIndex = 0;
 let shuttingDown = false;
 let warnedStatsUnavailable = false;
+let botUserId = null;
+const knownGuildIds = new Set();
+const welcomedGuildIds = new Set();
 
 function plural(n, singular, pluralForm = `${singular}s`) {
   return `${n.toLocaleString('en-US')} ${n === 1 ? singular : pluralForm}`;
@@ -52,9 +70,10 @@ function plural(n, singular, pluralForm = `${singular}s`) {
 function buildActivities() {
   const list = [];
   const serverCount = Math.max(stats.discordGuilds, stats.configuredServers);
+  const ver = stats.version || packageVersion;
 
   if (serverCount > 0) {
-    list.push({ name: plural(serverCount, 'server'), type: 3 });
+    list.push({ name: `v${ver} • ${plural(serverCount, 'server')}`, type: 3 });
   }
   if (stats.trackedRepos > 0) {
     list.push({ name: plural(stats.trackedRepos, 'GitHub repo'), type: 3 });
@@ -74,10 +93,10 @@ function buildActivities() {
     });
   }
 
-  list.push({ name: '/help', type: 2 });
+  list.push({ name: `v${ver} • /help`, type: 2 });
 
   if (list.length < 2 && fallbackActivityName) {
-    list.push({ name: fallbackActivityName, type: fallbackActivityType });
+    list.push({ name: `v${ver} • ${fallbackActivityName}`, type: fallbackActivityType });
   }
 
   return list;
@@ -117,6 +136,9 @@ async function refreshStats() {
     });
     if (statsRes.ok) {
       const data = await statsRes.json();
+      if (typeof data?.version === 'string' && data.version.trim()) {
+        stats.version = data.version.trim();
+      }
       if (typeof data?.configuredServers === 'number') {
         stats.configuredServers = data.configuredServers;
       }
@@ -223,7 +245,7 @@ function sendIdentify() {
     op: 2,
     d: {
       token,
-      intents: 0,
+      intents: 1, // GUILDS (non-privileged, enables GUILD_CREATE for welcome DM)
       properties: {
         os: 'linux',
         browser: 'github-notification-bot-presence',
@@ -263,6 +285,76 @@ function scheduleReconnect(delayOverrideMs) {
     reconnectTimer = null;
     connect();
   }, delay);
+}
+
+async function sendGuildWelcomeDm(guild) {
+  if (!guild?.id || welcomedGuildIds.has(guild.id)) return;
+  const joinedMs = guild.joined_at ? Date.parse(guild.joined_at) : Number.NaN;
+  if (Number.isNaN(joinedMs) || Date.now() - joinedMs > 5 * 60 * 1000) {
+    return;
+  }
+  welcomedGuildIds.add(guild.id);
+
+  const headers = {
+    Authorization: `Bot ${token}`,
+    'Content-Type': 'application/json',
+    'User-Agent': USER_AGENT
+  };
+
+  let recipientId = guild.owner_id ?? null;
+  if (botUserId) {
+    try {
+      const auditRes = await fetch(
+        `https://discord.com/api/v10/guilds/${encodeURIComponent(guild.id)}/audit-logs?action_type=28&limit=5`,
+        { headers }
+      );
+      if (auditRes.ok) {
+        const auditData = await auditRes.json();
+        const match = auditData?.audit_log_entries?.find(
+          (e) => e.target_id === botUserId && e.user_id
+        );
+        if (match?.user_id) recipientId = match.user_id;
+      }
+    } catch {
+      // Fallback to guild.owner_id
+    }
+  }
+  if (!recipientId) return;
+
+  try {
+    const dmRes = await fetch('https://discord.com/api/v10/users/@me/channels', {
+      method: 'POST',
+      headers,
+      body: JSON.stringify({ recipient_id: recipientId })
+    });
+    if (!dmRes.ok) return;
+    const dm = await dmRes.json();
+    if (!dm?.id) return;
+
+    await fetch(`https://discord.com/api/v10/channels/${dm.id}/messages`, {
+      method: 'POST',
+      headers,
+      body: JSON.stringify({
+        embeds: [
+          {
+            color: 0x5865f2,
+            title: 'Thanks for adding GitHub Notification Bot!',
+            description: [
+              `Welcome${guild.name ? ` to **${guild.name}**` : ''}! Here is how to get started:`,
+              '',
+              '**1. Run `/setup`** — Pick your default notification channel and polling interval.',
+              '**2. Connect or Track GitHub** — Click **Connect GitHub (Instant)** in `/setup` or use `/account add`.',
+              '**3. Create Rules (`/rule create`)** — Choose repos, branches, events, and role pings.',
+              '**4. Explore Commands** — Run `/help`, `/status`, `/about`, or `/settings` anytime.'
+            ].join('\n'),
+            footer: { text: `GitHub Notification Bot v${stats.version || packageVersion}` }
+          }
+        ]
+      })
+    });
+  } catch (err) {
+    console.warn(`Failed sending welcome DM for guild ${guild.id}:`, err?.message ?? err);
+  }
 }
 
 function connect() {
@@ -310,6 +402,10 @@ function connect() {
         if (msg.t === 'READY') {
           sessionId = msg.d?.session_id ?? null;
           resumeGatewayUrl = msg.d?.resume_gateway_url ?? null;
+          botUserId = msg.d?.user?.id ?? botUserId;
+          for (const g of msg.d?.guilds ?? []) {
+            if (g?.id) knownGuildIds.add(g.id);
+          }
           reconnectAttempts = 0;
           const username = msg.d?.user?.username ?? 'unknown';
           const initial = getCurrentActivity();
@@ -319,6 +415,12 @@ function connect() {
             }, rotate: ${rotateMs / 1000}s)`
           );
           startActivityRotation();
+        } else if (msg.t === 'GUILD_CREATE') {
+          const guild = msg.d;
+          if (guild?.id && !knownGuildIds.has(guild.id)) {
+            knownGuildIds.add(guild.id);
+            void sendGuildWelcomeDm(guild);
+          }
         } else if (msg.t === 'RESUMED') {
           reconnectAttempts = 0;
           console.log('Session resumed.');

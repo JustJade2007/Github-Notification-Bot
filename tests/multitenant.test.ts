@@ -300,11 +300,11 @@ describe('Phase 1 Multi-Tenant Safety & Free-Tier Optimizations', () => {
       });
     });
 
-    // Budget of 7 subrequests: JustJade2007 is shared by all 3 guilds so it is fetched once (4 subrequests) and cached for guild-2 & guild-3!
+    // Budget of 8 subrequests: JustJade2007 is shared by all 3 guilds so it is fetched once (5 subrequests) and cached for guild-2 & guild-3!
     const poller = new GitHubPoller(
       db,
       new GitHubClient(),
-      makeEnv(d1, { POLL_SUBREQUEST_BUDGET: '7' })
+      makeEnv(d1, { POLL_SUBREQUEST_BUDGET: '8' })
     );
     const summary = await poller.runPollCycle();
 
@@ -313,7 +313,7 @@ describe('Phase 1 Multi-Tenant Safety & Free-Tier Optimizations', () => {
     expect(summary.accountsPolled).toBeGreaterThanOrEqual(3);
     const justJadeEventCalls = fetchCalls.filter((u) => u.includes('/users/JustJade2007/events/public'));
     expect(justJadeEventCalls).toHaveLength(1);
-    expect(fetchCalls.length).toBeLessThanOrEqual(7);
+    expect(fetchCalls.length).toBeLessThanOrEqual(8);
   });
 
   it('retries 429/5xx in sendWebhookNotification and enqueues/drains pending_notifications on outage', async () => {

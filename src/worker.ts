@@ -14,6 +14,7 @@ import {
 } from './commands/types.js';
 import { handleUiComponent, handleUiModal } from './commands/ui.js';
 import { BotDatabase } from './db/database.js';
+import { appendBetaWipToPayload, setActiveDeployBranch } from './discord/api.js';
 import {
   InteractionResponseType,
   InteractionType,
@@ -21,6 +22,7 @@ import {
 } from './discord/types.js';
 import { BOT_VERSION, syncDiscordProfileIfNeeded } from './discord/profile.js';
 import { checkEd25519Runtime, verifyDiscordRequest } from './discord/verify.js';
+import { sendWelcomeDmIfNeeded } from './discord/welcome.js';
 import {
   getDefaultPollInterval,
   getGitHubStateSecret,
@@ -45,6 +47,7 @@ export default {
     executionCtx: ExecutionContext
   ): Promise<Response> {
     initLogging(env);
+    setActiveDeployBranch(env.DEPLOY_BRANCH);
     const url = new URL(request.url);
 
     if (request.method === 'GET' && (url.pathname === '/' || url.pathname === '/health')) {
@@ -193,6 +196,16 @@ export default {
       !isConfigBranchInteraction
     ) {
       const guildCfg = await db.getGuildConfig(interaction.guild_id);
+      if (!guildCfg) {
+        executionCtx.waitUntil(
+          sendWelcomeDmIfNeeded(
+            db,
+            env,
+            interaction.guild_id,
+            interaction.member?.user?.id
+          ).catch(() => undefined)
+        );
+      }
       if (guildCfg && guildCfg.deployBranch && guildCfg.deployBranch !== 'release') {
         const target = await db.getDeployedBranch(guildCfg.deployBranch);
         if (!target) {
@@ -235,57 +248,84 @@ export default {
     const github = new GitHubClient();
     const ctx: CommandContext = { db, github, env, executionCtx };
 
-    try {
-      if (interaction.type === InteractionType.APPLICATION_COMMAND_AUTOCOMPLETE) {
-        const cmdName = interaction.data?.name ?? '';
-        const handler = COMMAND_MAP.get(cmdName);
-        if (handler?.autocomplete) {
-          return await handler.autocomplete(interaction, ctx);
+    const handleInteraction = async (): Promise<Response> => {
+      try {
+        if (interaction.type === InteractionType.APPLICATION_COMMAND_AUTOCOMPLETE) {
+          const cmdName = interaction.data?.name ?? '';
+          const handler = COMMAND_MAP.get(cmdName);
+          if (handler?.autocomplete) {
+            return await handler.autocomplete(interaction, ctx);
+          }
+          return autocompleteResult([]);
         }
-        return autocompleteResult([]);
-      }
 
-      if (interaction.type === InteractionType.MESSAGE_COMPONENT) {
-        if (interaction.data?.custom_id === STATUS_REFRESH_BUTTON_ID) {
-          return await handleStatusRefresh(interaction, ctx);
+        if (interaction.type === InteractionType.MESSAGE_COMPONENT) {
+          if (interaction.data?.custom_id === STATUS_REFRESH_BUTTON_ID) {
+            return await handleStatusRefresh(interaction, ctx);
+          }
+          if (interaction.data?.custom_id === ABOUT_REFRESH_BUTTON_ID) {
+            return await handleAboutRefresh(interaction, ctx);
+          }
+          if (interaction.data?.custom_id?.startsWith('ui:')) {
+            return await handleUiComponent(interaction, ctx);
+          }
+          return ephemeralText('Unsupported component interaction.');
         }
-        if (interaction.data?.custom_id === ABOUT_REFRESH_BUTTON_ID) {
-          return await handleAboutRefresh(interaction, ctx);
-        }
-        if (interaction.data?.custom_id?.startsWith('ui:')) {
-          return await handleUiComponent(interaction, ctx);
-        }
-        return ephemeralText('Unsupported component interaction.');
-      }
 
-      if (interaction.type === InteractionType.MODAL_SUBMIT) {
-        if (interaction.data?.custom_id?.startsWith('ui:')) {
-          return await handleUiModal(interaction, ctx);
+        if (interaction.type === InteractionType.MODAL_SUBMIT) {
+          if (interaction.data?.custom_id?.startsWith('ui:')) {
+            return await handleUiModal(interaction, ctx);
+          }
+          if (
+            interaction.data?.custom_id === GITHUB_TOKEN_MODAL_ID &&
+            configCommand.handleModal
+          ) {
+            return await configCommand.handleModal(interaction, ctx);
+          }
+          return ephemeralText('Unsupported modal submission.');
         }
+
+        if (interaction.type === InteractionType.APPLICATION_COMMAND) {
+          const cmdName = interaction.data?.name ?? '';
+          const handler = COMMAND_MAP.get(cmdName);
+          if (!handler) {
+            return ephemeralText(`Unknown command: ${cmdName}`);
+          }
+          return await handler.execute(interaction, ctx);
+        }
+
+        return new Response('Unhandled interaction type', { status: 400 });
+      } catch (error) {
+        const msg = error instanceof Error ? error.message : 'An unexpected error occurred.';
+        logger.error('Interaction handler error:', error);
+        return ephemeralText(`Error: ${msg}`);
+      }
+    };
+
+    const response = await handleInteraction();
+    const runningBranch = env.DEPLOY_BRANCH?.trim() || 'release';
+    if (
+      runningBranch !== 'release' &&
+      response.headers.get('Content-Type')?.includes('application/json')
+    ) {
+      try {
+        const body = (await response.clone().json()) as {
+          type?: number;
+          data?: { content?: string };
+        };
         if (
-          interaction.data?.custom_id === GITHUB_TOKEN_MODAL_ID &&
-          configCommand.handleModal
+          body.data &&
+          (body.type === InteractionResponseType.CHANNEL_MESSAGE_WITH_SOURCE ||
+            body.type === InteractionResponseType.UPDATE_MESSAGE)
         ) {
-          return await configCommand.handleModal(interaction, ctx);
+          appendBetaWipToPayload(body.data, runningBranch);
+          return jsonResponse(body, response.status);
         }
-        return ephemeralText('Unsupported modal submission.');
+      } catch {
+        // Fall through to original response
       }
-
-      if (interaction.type === InteractionType.APPLICATION_COMMAND) {
-        const cmdName = interaction.data?.name ?? '';
-        const handler = COMMAND_MAP.get(cmdName);
-        if (!handler) {
-          return ephemeralText(`Unknown command: ${cmdName}`);
-        }
-        return await handler.execute(interaction, ctx);
-      }
-
-      return new Response('Unhandled interaction type', { status: 400 });
-    } catch (error) {
-      const msg = error instanceof Error ? error.message : 'An unexpected error occurred.';
-      logger.error('Interaction handler error:', error);
-      return ephemeralText(`Error: ${msg}`);
     }
+    return response;
   },
 
   async scheduled(

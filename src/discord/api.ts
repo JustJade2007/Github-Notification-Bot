@@ -135,17 +135,49 @@ export async function updateApplicationProfile(
   }
 }
 
+let activeDeployBranch: string | null = null;
+
+export function setActiveDeployBranch(branch?: string | null): void {
+  activeDeployBranch = branch?.trim() || null;
+}
+
+export function formatBetaWipNotice(branch?: string | null): string | null {
+  const b = branch?.trim();
+  if (!b || b === 'release') return null;
+  return `*P.S. This server is on the \`${b}\` branch — features here are a work in progress (WIP).*`;
+}
+
+export function appendBetaWipToPayload(
+  payload: { content?: string; embeds?: APIEmbed[] },
+  branch: string | null | undefined = activeDeployBranch
+): void {
+  const notice = formatBetaWipNotice(branch);
+  if (!notice) return;
+  const current = payload.content ?? '';
+  if (current.includes('work in progress (WIP)')) return;
+  const next = current ? `${current}\n\n${notice}` : notice;
+  if (next.length <= 2000) {
+    payload.content = next;
+  } else {
+    const maxPrefix = Math.max(0, 2000 - notice.length - 5);
+    payload.content = `${current.slice(0, maxPrefix)}…\n\n${notice}`;
+  }
+}
+
 export async function editInteractionResponse(
   clientId: string,
   interactionToken: string,
   payload: { content?: string; embeds?: APIEmbed[]; components?: unknown[] }
 ): Promise<void> {
+  const bodyPayload = { ...payload };
+  appendBetaWipToPayload(bodyPayload);
+
   const res = await fetch(
     `${DISCORD_API_BASE}/webhooks/${clientId}/${interactionToken}/messages/@original`,
     {
       method: 'PATCH',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(payload)
+      body: JSON.stringify(bodyPayload)
     }
   );
 

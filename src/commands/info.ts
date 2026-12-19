@@ -172,21 +172,43 @@ async function buildStatusPayload(
 ): Promise<{ embeds: APIEmbed[]; components: unknown[] }> {
   const lastCycle = await ctx.db.getMeta('last_poll_cycle_at');
   const lastStatus = await ctx.db.getMeta('last_poll_status');
-  const rateRaw = await ctx.db.getMeta('github_rate_limit');
-  let rateText = 'Not yet polled';
-  if (rateRaw) {
-    try {
-      const parsed = JSON.parse(rateRaw) as { remaining: number; limit: number };
-      rateText = `${parsed.remaining} / ${parsed.limit}`;
-    } catch {
-      rateText = 'Unknown';
-    }
-  }
 
   const accounts = await ctx.db.listTrackedAccounts(interaction.guild_id ?? undefined);
   const guildConfig = interaction.guild_id
     ? await ctx.db.getGuildConfig(interaction.guild_id)
     : null;
+
+  let token: string | undefined;
+  let tokenSource = 'Public / No PAT';
+  if (guildConfig?.githubTokenEnc) {
+    try {
+      const key = await getEncryptionKey(ctx.env);
+      token = await decryptSecret(guildConfig.githubTokenEnc, key);
+      tokenSource = 'Server PAT';
+    } catch {
+      tokenSource = 'Server PAT (decrypt error)';
+    }
+  } else if (ctx.env.GITHUB_TOKEN?.trim()) {
+    token = ctx.env.GITHUB_TOKEN.trim();
+    tokenSource = 'Host PAT';
+  }
+
+  let rateText = 'Not yet polled';
+  const liveRate = ctx.github?.fetchRateLimit ? await ctx.github.fetchRateLimit(token) : null;
+  if (liveRate) {
+    rateText = `${liveRate.remaining.toLocaleString('en-US')} / ${liveRate.limit.toLocaleString('en-US')} (${tokenSource})`;
+  } else {
+    const rateRaw = await ctx.db.getMeta('github_rate_limit');
+    if (rateRaw) {
+      try {
+        const parsed = JSON.parse(rateRaw) as { remaining: number; limit: number };
+        rateText = `${parsed.remaining.toLocaleString('en-US')} / ${parsed.limit.toLocaleString('en-US')}`;
+      } catch {
+        rateText = 'Unknown';
+      }
+    }
+  }
+
   const serverBranch = guildConfig?.deployBranch ?? 'release';
   const runningBranch = ctx.env.DEPLOY_BRANCH ?? 'release';
   const branchText =
@@ -730,7 +752,11 @@ export const changelogCommand: CommandHandler = {
     ctx.executionCtx.waitUntil(
       (async () => {
         try {
-          const { markdown, blobUrl } = await fetchRepoChangelog();
+          const guildConfig = interaction.guild_id
+            ? await ctx.db.getGuildConfig(interaction.guild_id)
+            : null;
+          const targetBranch = guildConfig?.deployBranch ?? ctx.env.DEPLOY_BRANCH ?? 'release';
+          const { markdown, blobUrl, branch } = await fetchRepoChangelog(targetBranch);
           const entries = parseChangelog(markdown);
 
           if (entries.length === 0) {
@@ -774,7 +800,9 @@ export const changelogCommand: CommandHandler = {
                   ? `Changelog — v${selected[0]!.version}`
                   : 'GitHub Notification Bot — Recent Changelog',
                 description,
-                footer: { text: `Showing ${selected.length} of ${entries.length} release(s)` }
+                footer: {
+                  text: `Branch: ${branch} • Showing ${selected.length} of ${entries.length} release(s)`
+                }
               }
             ],
             components: [

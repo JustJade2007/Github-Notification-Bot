@@ -33,7 +33,7 @@ import {
 import { parseGitHubEvent, parseWorkflowRun } from './events.js';
 import type { CommitSummary, ContributorInfo, GitHubUpdate } from './types.js';
 
-const DIRECT_COMMIT_MAX_AGE_MS = 15 * 60 * 1000;
+const DIRECT_COMMIT_MAX_AGE_MS = 60 * 60 * 1000;
 const EVENT_UPDATE_MAX_AGE_MS = 60 * 60 * 1000;
 const MAX_PENDING_ATTEMPTS = 5;
 const PENDING_DRAIN_LIMIT = 5;
@@ -270,8 +270,10 @@ export class GitHubPoller {
           errors.length === 0 ? 'OK' : redactSecrets(errors[0]!).slice(0, 120)
         );
       }
-      const rate = this.github.getRateLimitStatus();
-      await this.db.setMeta('github_rate_limit', JSON.stringify(rate));
+      if (this.github.hasObservedRateLimit?.()) {
+        const rate = this.github.getRateLimitStatus();
+        await this.db.setMeta('github_rate_limit', JSON.stringify(rate));
+      }
     } catch (error) {
       const msg = redactSecrets(error instanceof Error ? error.message : String(error));
       errors.push(msg);
@@ -811,10 +813,30 @@ export class GitHubPoller {
             ? await this.github.fetchRepoBranches(repoFullName, token)
             : [{ name: defaultBranch }];
 
+          if (needsAllBranches) {
+            const existingNames = new Set(
+              branchesToPoll.map((b) => (b.name ?? '').toLowerCase()).filter(Boolean)
+            );
+            for (const r of rules) {
+              if (!r.enabled || !r.events.includes('commits') || r.branchMode !== 'include' || !r.branchFilter) {
+                continue;
+              }
+              for (const rawBranch of r.branchFilter.split(',')) {
+                const branchName = rawBranch.trim();
+                if (!branchName || branchName.includes('*')) continue;
+                if (!existingNames.has(branchName.toLowerCase())) {
+                  existingNames.add(branchName.toLowerCase());
+                  branchesToPoll.push({ name: branchName });
+                }
+              }
+            }
+          }
+
           for (const branchInfo of branchesToPoll) {
+            const branchKeyPart = (branchInfo.name ?? '').toLowerCase();
             if (branchInfo.headSha) {
-              const headKey = `commit:${repoFullName.toLowerCase()}:${branchInfo.headSha}`;
-              if (await this.db.isItemSeen(account.guildId, account.id, headKey)) {
+              const branchHeadKey = `commit:${repoFullName.toLowerCase()}:${branchKeyPart}:${branchInfo.headSha}`;
+              if (await this.db.isItemSeen(account.guildId, account.id, branchHeadKey)) {
                 continue;
               }
             }
@@ -826,10 +848,13 @@ export class GitHubPoller {
             );
             const branchSuffix = branchInfo.name ? `:${branchInfo.name}` : '';
             for (const commit of recentCommits.reverse()) {
-              const itemKey = `commit:${repoFullName.toLowerCase()}:${commit.sha}`;
+              const itemKey = `commit:${repoFullName.toLowerCase()}:${branchKeyPart}:${commit.sha}`;
               const commitAgeMs = nowMs - Date.parse(commit.timestamp);
-              if (!account.baselineInitialized || commitAgeMs > DIRECT_COMMIT_MAX_AGE_MS) {
+              if (!account.baselineInitialized) {
                 await this.db.markItemSeen(account.guildId, account.id, itemKey);
+                continue;
+              }
+              if (commitAgeMs > DIRECT_COMMIT_MAX_AGE_MS) {
                 continue;
               }
 
@@ -952,8 +977,14 @@ export class GitHubPoller {
         }
 
         if (update.eventType === 'commits' && update.headSha) {
-          const headKey = `commit:${update.repoFullName.toLowerCase()}:${update.headSha}`;
-          if (await this.db.isItemSeen(account.guildId, account.id, headKey)) {
+          const repoLower = update.repoFullName.toLowerCase();
+          const branchLower = (update.branch ?? '').toLowerCase();
+          const branchHeadKey = `commit:${repoLower}:${branchLower}:${update.headSha}`;
+          const legacyHeadKey = `commit:${repoLower}:${update.headSha}`;
+          if (
+            (await this.db.isItemSeen(account.guildId, account.id, branchHeadKey)) ||
+            (await this.db.isItemSeen(account.guildId, account.id, legacyHeadKey))
+          ) {
             continue;
           }
         }
@@ -1003,11 +1034,13 @@ export class GitHubPoller {
           }
 
           if (update.eventType === 'commits') {
+            const repoLower = update.repoFullName.toLowerCase();
+            const branchLower = (update.branch ?? '').toLowerCase();
             if (update.headSha) {
               await this.db.markItemSeen(
                 account.guildId,
                 account.id,
-                `commit:${update.repoFullName.toLowerCase()}:${update.headSha}`
+                `commit:${repoLower}:${branchLower}:${update.headSha}`
               );
             }
             for (const c of update.commits ?? []) {
@@ -1016,7 +1049,7 @@ export class GitHubPoller {
                 await this.db.markItemSeen(
                   account.guildId,
                   account.id,
-                  `commit:${update.repoFullName.toLowerCase()}:${fullSha}`
+                  `commit:${repoLower}:${branchLower}:${fullSha}`
                 );
               }
             }

@@ -8,6 +8,7 @@ import { logger } from '../utils/logger.js';
 import { redactSecrets } from '../utils/redact.js';
 import {
   DiscordWebhookError,
+  appendBetaWipToPayload,
   ensureChannelWebhook,
   sendWebhookNotification,
   type WebhookNotificationPayload
@@ -136,6 +137,9 @@ export async function dispatchRuleBatch(params: DispatchRuleBatchParams): Promis
         username: rule.webhookName ?? undefined,
         roleIds: i === 0 && pingRoles ? rule.roleIds : []
       };
+      if (i === 0 && guildConfig.deployBranch && guildConfig.deployBranch !== 'release') {
+        appendBetaWipToPayload(payload, guildConfig.deployBranch);
+      }
 
       try {
         await sendWebhookNotification(webhookId, webhookToken, payload, {

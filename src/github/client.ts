@@ -137,6 +137,7 @@ export class GitHubClient {
     remaining: 60,
     resetAt: null
   };
+  private hasLiveRateLimit = false;
   private activeBudget: SubrequestBudget | null = null;
   private cycleCache: Map<string, CachedGitHubResponse> | null = null;
 
@@ -150,8 +151,40 @@ export class GitHubClient {
     this.cycleCache = null;
   }
 
+  hasObservedRateLimit(): boolean {
+    return this.hasLiveRateLimit;
+  }
+
   getRateLimitStatus(): RateLimitStatus {
     return { ...this.rateLimit };
+  }
+
+  /**
+   * Queries GitHub's free `/rate_limit` endpoint for the given token (or unauthenticated)
+   * without consuming core API quota.
+   */
+  async fetchRateLimit(token?: string): Promise<RateLimitStatus | null> {
+    try {
+      const res = await fetch(`${GITHUB_API_BASE}/rate_limit`, {
+        headers: this.buildHeaders(token)
+      });
+      if (!res.ok) return null;
+      const data = (await res.json()) as {
+        resources?: { core?: { limit?: number; remaining?: number; reset?: number } };
+        rate?: { limit?: number; remaining?: number; reset?: number };
+      };
+      const core = data.resources?.core ?? data.rate;
+      if (!core || typeof core.limit !== 'number' || typeof core.remaining !== 'number') {
+        return null;
+      }
+      return {
+        limit: core.limit,
+        remaining: core.remaining,
+        resetAt: typeof core.reset === 'number' ? new Date(core.reset * 1000).toISOString() : null
+      };
+    } catch {
+      return null;
+    }
   }
 
   private buildHeaders(token?: string, etag?: string | null): Record<string, string> {
@@ -176,9 +209,11 @@ export class GitHubClient {
 
     if (limit !== null && !Number.isNaN(Number(limit))) {
       this.rateLimit.limit = Number(limit);
+      this.hasLiveRateLimit = true;
     }
     if (remaining !== null && !Number.isNaN(Number(remaining))) {
       this.rateLimit.remaining = Number(remaining);
+      this.hasLiveRateLimit = true;
     }
     if (reset !== null && !Number.isNaN(Number(reset))) {
       this.rateLimit.resetAt = new Date(Number(reset) * 1000).toISOString();

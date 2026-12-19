@@ -2,6 +2,21 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.2.36] - 2026-12-19
+
+### Added
+- Added [`.github/workflows/sync-beta.yml`](.github/workflows/sync-beta.yml) to automatically merge pushes from `release` into `BETA` so the beta branch stays up to date.
+- Added a one-time Welcome DM (`src/discord/welcome.ts`, `src/worker.ts`, `scripts/presence.mjs`) sent to the inviting admin (via `BOT_ADD` audit log lookup or guild owner fallback) with quick-start setup steps.
+- Added a work-in-progress (WIP) P.S. footer notice on bot responses and webhook notifications when a server is running on a non-`release` beta branch.
+
+### Fixed
+- Fixed `/status` showing `60 / 60` even when a server or host GitHub PAT is configured by querying GitHub's free `/rate_limit` endpoint live with the server's active token (`src/github/client.ts`, `src/commands/info.ts`), and prevented uninitialized cycles from overwriting `github_rate_limit` in `bot_meta`.
+- Fixed `/changelog` (`src/utils/changelog.ts`, `src/commands/info.ts`) to fetch `CHANGELOG.md` from the server's selected `/config branch` (e.g. `BETA`) before falling back to `release`.
+- Fixed pushes to `BETA` (and other non-default branches) not sending commit notifications by increasing `DIRECT_COMMIT_MAX_AGE_MS` to 60 minutes, scoping commit deduplication keys by branch (`commit:<repo>:<branch>:<sha>`), not poisoning `PushEvent`s with stale direct-commit markers, and ensuring explicit `include` branches are always polled.
+
+### Changed
+- Updated `scripts/presence.mjs` to display the current bot version (`v0.2.36`) in its rotating Gateway activities.
+
 ## [0.2.35] - 2026-12-19
 
 ### Added
