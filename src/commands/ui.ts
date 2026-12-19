@@ -18,7 +18,12 @@ import {
   type APIEmbed,
   type APIInteraction
 } from '../discord/types.js';
-import { getDefaultPollInterval, getEncryptionKey } from '../env.js';
+import {
+  getDefaultPollInterval,
+  getEncryptionKey,
+  getMaxAccountsPerGuild,
+  getMaxRulesPerGuild
+} from '../env.js';
 import { decryptSecret } from '../utils/crypto.js';
 import { logger } from '../utils/logger.js';
 import {
@@ -1318,6 +1323,19 @@ export async function handleUiComponent(
                 return;
               }
 
+              const maxRules = getMaxRulesPerGuild(ctx.env);
+              const currentRules = await ctx.db.listRulesForGuild(guildId);
+              if (currentRules.length >= maxRules) {
+                session.notice = `This server has reached the maximum of ${maxRules} notification rules. Delete an unused rule first.`;
+                await saveSession(ctx, session);
+                await editInteractionResponse(
+                  ctx.env.DISCORD_CLIENT_ID,
+                  interaction.token,
+                  buildRuleBuilderMessage(session, accounts)
+                );
+                return;
+              }
+
               const created = await ctx.db.createRule({
                 guildId,
                 accountId: acct.id,
@@ -1462,6 +1480,21 @@ export async function handleUiModal(
               ctx.env.DISCORD_CLIENT_ID,
               interaction.token,
               buildSetupPanel(guildConfig, accounts, `\`${existing.githubLogin}\` is already tracked.`)
+            );
+            return;
+          }
+
+          const maxAccounts = getMaxAccountsPerGuild(ctx.env);
+          const currentAccounts = await ctx.db.listTrackedAccounts(guildId);
+          if (currentAccounts.length >= maxAccounts) {
+            await editInteractionResponse(
+              ctx.env.DISCORD_CLIENT_ID,
+              interaction.token,
+              buildSetupPanel(
+                guildConfig,
+                currentAccounts,
+                `Reached the maximum of ${maxAccounts} tracked GitHub accounts. Remove one with /account remove first.`
+              )
             );
             return;
           }

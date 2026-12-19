@@ -9,6 +9,9 @@ export interface WorkerEnv {
   ENCRYPTION_KEY?: string;
   GITHUB_TOKEN?: string;
   POLL_INTERVAL_SECONDS?: string;
+  MAX_ACCOUNTS_PER_GUILD?: string;
+  MAX_RULES_PER_GUILD?: string;
+  POLL_SUBREQUEST_BUDGET?: string;
   LOG_LEVEL?: string;
   DEPLOY_BRANCH?: string;
 }
@@ -21,9 +24,27 @@ export function initLogging(env: WorkerEnv): void {
 }
 
 export function getDefaultPollInterval(env: WorkerEnv): number {
-  const parsed = Number.parseInt(env.POLL_INTERVAL_SECONDS ?? '120', 10);
-  if (Number.isNaN(parsed)) return 120;
+  const parsed = Number.parseInt(env.POLL_INTERVAL_SECONDS ?? '300', 10);
+  if (Number.isNaN(parsed)) return 300;
   return Math.min(3600, Math.max(60, parsed));
+}
+
+export function getMaxAccountsPerGuild(env: WorkerEnv): number {
+  const parsed = Number.parseInt(env.MAX_ACCOUNTS_PER_GUILD ?? '5', 10);
+  if (Number.isNaN(parsed)) return 5;
+  return Math.min(100, Math.max(1, parsed));
+}
+
+export function getMaxRulesPerGuild(env: WorkerEnv): number {
+  const parsed = Number.parseInt(env.MAX_RULES_PER_GUILD ?? '10', 10);
+  if (Number.isNaN(parsed)) return 10;
+  return Math.min(200, Math.max(1, parsed));
+}
+
+export function getPollSubrequestBudget(env: WorkerEnv): number {
+  const parsed = Number.parseInt(env.POLL_SUBREQUEST_BUDGET ?? '38', 10);
+  if (Number.isNaN(parsed)) return 38;
+  return Math.min(48, Math.max(5, parsed));
 }
 
 export async function getEncryptionKey(env: WorkerEnv): Promise<CryptoKey> {

@@ -161,3 +161,17 @@ export interface GlobalStats {
   activeRules: number;
   notificationsSent: number;
 }
+
+export interface PendingNotificationEntry {
+  id: number;
+  guildId: string;
+  ruleId: number | null;
+  channelId: string;
+  webhookId: string;
+  webhookTokenEnc: string;
+  payloadJson: string;
+  attempts: number;
+  nextRetryAt: string;
+  lastError: string | null;
+  createdAt: string;
+}

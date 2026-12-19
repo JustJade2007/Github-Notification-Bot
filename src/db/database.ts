@@ -12,6 +12,7 @@ import {
   type NotificationHistoryEntry,
   type NotificationRule,
   type PaginatedResult,
+  type PendingNotificationEntry,
   type RepoMode,
   type TrackedAccount
 } from './types.js';
@@ -968,5 +969,110 @@ export class BotDatabase {
       activeRules: rulesRow?.cnt ?? 0,
       notificationsSent: notificationsRow?.cnt ?? 0
     };
+  }
+
+  async enqueuePendingNotification(input: {
+    guildId: string;
+    ruleId: number | null;
+    channelId: string;
+    webhookId: string;
+    webhookTokenEnc: string;
+    payloadJson: string;
+    nextRetryAt: string;
+    lastError?: string | null;
+  }): Promise<number> {
+    const now = new Date().toISOString();
+    const res = await this.db
+      .prepare(
+        `INSERT INTO pending_notifications (
+           guild_id, rule_id, channel_id, webhook_id, webhook_token_enc,
+           payload_json, attempts, next_retry_at, last_error, created_at
+         ) VALUES (?, ?, ?, ?, ?, ?, 0, ?, ?, ?)`
+      )
+      .bind(
+        input.guildId,
+        input.ruleId,
+        input.channelId,
+        input.webhookId,
+        input.webhookTokenEnc,
+        input.payloadJson,
+        input.nextRetryAt,
+        input.lastError ? redactSecrets(input.lastError).slice(0, 500) : null,
+        now
+      )
+      .run();
+    return Number(res.meta.last_row_id ?? 0);
+  }
+
+  async listDuePendingNotifications(
+    nowIso: string,
+    maxAttempts: number,
+    limit = 5
+  ): Promise<PendingNotificationEntry[]> {
+    const rows = await this.db
+      .prepare(
+        `SELECT id, guild_id, rule_id, channel_id, webhook_id, webhook_token_enc,
+                payload_json, attempts, next_retry_at, last_error, created_at
+         FROM pending_notifications
+         WHERE next_retry_at <= ? AND attempts < ?
+         ORDER BY next_retry_at ASC, id ASC
+         LIMIT ?`
+      )
+      .bind(nowIso, maxAttempts, limit)
+      .all<{
+        id: number;
+        guild_id: string;
+        rule_id: number | null;
+        channel_id: string;
+        webhook_id: string;
+        webhook_token_enc: string;
+        payload_json: string;
+        attempts: number;
+        next_retry_at: string;
+        last_error: string | null;
+        created_at: string;
+      }>();
+
+    return rows.results.map((r) => ({
+      id: r.id,
+      guildId: r.guild_id,
+      ruleId: r.rule_id,
+      channelId: r.channel_id,
+      webhookId: r.webhook_id,
+      webhookTokenEnc: r.webhook_token_enc,
+      payloadJson: r.payload_json,
+      attempts: r.attempts,
+      nextRetryAt: r.next_retry_at,
+      lastError: r.last_error,
+      createdAt: r.created_at
+    }));
+  }
+
+  async markPendingNotificationRetry(
+    id: number,
+    attempts: number,
+    nextRetryAt: string,
+    lastError: string
+  ): Promise<void> {
+    await this.db
+      .prepare(
+        `UPDATE pending_notifications
+         SET attempts = ?, next_retry_at = ?, last_error = ?
+         WHERE id = ?`
+      )
+      .bind(attempts, nextRetryAt, redactSecrets(lastError).slice(0, 500), id)
+      .run();
+  }
+
+  async deletePendingNotification(id: number): Promise<void> {
+    await this.db.prepare('DELETE FROM pending_notifications WHERE id = ?').bind(id).run();
+  }
+
+  async pruneExhaustedPendingNotifications(maxAttempts: number): Promise<number> {
+    const res = await this.db
+      .prepare('DELETE FROM pending_notifications WHERE attempts >= ?')
+      .bind(maxAttempts)
+      .run();
+    return res.meta.changes ?? 0;
   }
 }

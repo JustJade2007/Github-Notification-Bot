@@ -62,4 +62,6 @@ Include steps to reproduce, affected files/commands, and potential impact so it 
 
 - Always configure a strong 64-character hex `ENCRYPTION_KEY` in Cloudflare Worker secrets / GitHub Actions secrets (`node -e "console.log(require('crypto').randomBytes(32).toString('hex'))"`).
 - Use a fine-grained, least-privilege `GH_PAT` (read-only repo/events access for polling, or **Variables: Read and write** only if needed for workflow automation).
+- **Multi-Tenant Isolation & Quotas**: `/poll` is strictly scoped to the invoking server's tracked accounts with a 3-minute per-guild cooldown, and per-guild quotas (`MAX_ACCOUNTS_PER_GUILD` / `MAX_RULES_PER_GUILD`) prevent one server from starving shared Cloudflare Workers Free resources.
+- **Public-Only Shared Host Token**: If you configure a host-level `GH_PAT` / `GITHUB_TOKEN` for public multi-server hosting, use a fine-grained **public-only** token with zero private repository access so servers without their own PAT can never read host-owned private repositories.
 - Never commit `.env`, `.dev.vars`, `.wrangler/`, `.keys/`, `*.key`, or `*.sqlite` files (all excluded in `.gitignore`).

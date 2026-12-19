@@ -2,6 +2,20 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.2.34] - 2026-12-19
+
+### Added
+- **Multi-Tenant Safety & Cloudflare Free-Tier Optimizations (Phase 1)**:
+  - Scoped `/poll` (`src/commands/setup.ts`) strictly to the invoking server's tracked accounts with a 3-minute per-guild cooldown.
+  - Added per-server quotas (`MAX_ACCOUNTS_PER_GUILD`, default `5`; `MAX_RULES_PER_GUILD`, default `10`) enforced in `/account add`, `/setup`, `/rule create`, and the interactive UI.
+  - Added `SubrequestBudget` (`POLL_SUBREQUEST_BUDGET`, default `38`) and oldest-`last_polled_at` round-robin scheduling in `src/github/poller.ts` so cron cycles stop cleanly before hitting Cloudflare Workers Free's 50-subrequest limit.
+  - Added per-cycle GitHub GET deduplication (`GitHubClient.beginCycle` / `endCycle`) so shared public targets (such as the seeded `JustJade2007/Github-Notification-Bot` rule) are fetched once per cycle across all servers.
+  - Added `DiscordWebhookError`, inline retries for HTTP `429` (`Retry-After`) and `5xx` in `sendWebhookNotification()`, and D1 migration `migrations/0007_pending_notifications.sql` to queue and retry failed deliveries (up to 5 attempts with exponential backoff) during subsequent cron runs.
+
+### Changed
+- `dispatchRuleBatch()` now sends directly to cached webhook credentials and only calls `ensureChannelWebhook()` when missing or when Discord returns `404` (Unknown Webhook).
+- Skipped redundant `repo_snapshot` and `issue_snapshot` `bot_meta` writes when snapshot content is unchanged, scheduled `pruneSeenItems()` once every 24 hours, and updated the default new-server poll interval from `120s` to `300s`.
+
 ## [0.2.33] - 2026-12-18
 
 ### Added

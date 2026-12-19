@@ -1,4 +1,5 @@
 import type { AccountType } from '../db/types.js';
+import { BOT_VERSION } from '../discord/profile.js';
 import { logger } from '../utils/logger.js';
 import type {
   AccountValidationResult,
@@ -10,7 +11,58 @@ import type {
 } from './types.js';
 
 const GITHUB_API_BASE = 'https://api.github.com';
-const USER_AGENT = 'Github-Notification-Bot/0.2.32';
+const USER_AGENT = `Github-Notification-Bot/${BOT_VERSION}`;
+
+export class SubrequestBudgetExceededError extends Error {
+  constructor(
+    readonly used: number,
+    readonly limit: number
+  ) {
+    super(`Subrequest budget reached (${used}/${limit}).`);
+    this.name = 'SubrequestBudgetExceededError';
+  }
+}
+
+export class SubrequestBudget {
+  private count = 0;
+
+  constructor(readonly limit: number) {}
+
+  get used(): number {
+    return this.count;
+  }
+
+  remaining(): number {
+    return Math.max(0, this.limit - this.count);
+  }
+
+  hasRemaining(needed = 1): boolean {
+    return this.count + needed <= this.limit;
+  }
+
+  consume(count = 1): void {
+    if (this.count + count > this.limit) {
+      throw new SubrequestBudgetExceededError(this.count, this.limit);
+    }
+    this.count += count;
+  }
+}
+
+interface CachedGitHubResponse {
+  status: number;
+  bodyText: string;
+  etag: string | null;
+}
+
+function hashTokenScope(token?: string): string {
+  if (!token) return 'anon';
+  let hash = 0x811c9dc5;
+  for (let i = 0; i < token.length; i++) {
+    hash ^= token.charCodeAt(i);
+    hash = Math.imul(hash, 0x01000193);
+  }
+  return `tok:${(hash >>> 0).toString(16).padStart(8, '0')}`;
+}
 
 export interface EventsFetchResult {
   notModified: boolean;
@@ -85,6 +137,18 @@ export class GitHubClient {
     remaining: 60,
     resetAt: null
   };
+  private activeBudget: SubrequestBudget | null = null;
+  private cycleCache: Map<string, CachedGitHubResponse> | null = null;
+
+  beginCycle(budget?: SubrequestBudget): void {
+    this.activeBudget = budget ?? null;
+    this.cycleCache = new Map();
+  }
+
+  endCycle(): void {
+    this.activeBudget = null;
+    this.cycleCache = null;
+  }
 
   getRateLimitStatus(): RateLimitStatus {
     return { ...this.rateLimit };
@@ -126,14 +190,59 @@ export class GitHubClient {
     token?: string,
     etag?: string | null
   ): Promise<Response> {
-    const res = await fetch(url, { headers: this.buildHeaders(token, etag) });
+    const scope = hashTokenScope(token);
+    const cacheKey = `${scope}|${url}`;
+    const etagCacheKey = etag ? `${cacheKey}|${etag}` : null;
+
+    if (this.cycleCache) {
+      const cachedOk = this.cycleCache.get(cacheKey);
+      if (cachedOk) {
+        if (etag && cachedOk.etag && etag === cachedOk.etag) {
+          return new Response(null, {
+            status: 304,
+            headers: { etag: cachedOk.etag }
+          });
+        }
+        return new Response(cachedOk.bodyText, {
+          status: cachedOk.status,
+          headers: cachedOk.etag ? { etag: cachedOk.etag } : {}
+        });
+      }
+      if (etagCacheKey) {
+        const cached304 = this.cycleCache.get(etagCacheKey);
+        if (cached304) {
+          return new Response(null, {
+            status: 304,
+            headers: cached304.etag ? { etag: cached304.etag } : {}
+          });
+        }
+      }
+    }
+
+    this.activeBudget?.consume(1);
+    let res = await fetch(url, { headers: this.buildHeaders(token, etag) });
     this.updateRateLimit(res.headers);
 
     if (res.status === 401 && token) {
       logger.warn('GitHub API returned 401 with configured token; retrying unauthenticated.');
-      const retry = await fetch(url, { headers: this.buildHeaders(undefined, etag) });
-      this.updateRateLimit(retry.headers);
-      return retry;
+      this.activeBudget?.consume(1);
+      res = await fetch(url, { headers: this.buildHeaders(undefined, etag) });
+      this.updateRateLimit(res.headers);
+    }
+
+    if (this.cycleCache) {
+      const resEtag = res.headers.get('etag');
+      if (res.status === 200) {
+        const bodyText = await res.text();
+        this.cycleCache.set(cacheKey, { status: 200, bodyText, etag: resEtag });
+        return new Response(bodyText, {
+          status: 200,
+          headers: resEtag ? { etag: resEtag } : {}
+        });
+      }
+      if (res.status === 304 && etagCacheKey) {
+        this.cycleCache.set(etagCacheKey, { status: 304, bodyText: '', etag: resEtag ?? etag ?? null });
+      }
     }
 
     return res;

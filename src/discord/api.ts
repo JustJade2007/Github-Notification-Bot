@@ -160,6 +160,54 @@ export interface EnsuredWebhook {
   webhookTokenEnc: string;
 }
 
+export class DiscordWebhookError extends Error {
+  constructor(
+    message: string,
+    readonly status: number,
+    readonly retryAfterMs?: number
+  ) {
+    super(message);
+    this.name = 'DiscordWebhookError';
+  }
+}
+
+export interface WebhookNotificationPayload {
+  content?: string;
+  embeds: APIEmbed[];
+  username?: string;
+  roleIds?: string[];
+}
+
+export interface SendWebhookOptions {
+  maxRetries?: number;
+  onSubrequest?: () => void;
+  sleep?: (ms: number) => Promise<void>;
+}
+
+const DEFAULT_SLEEP = (ms: number): Promise<void> =>
+  new Promise((resolve) => setTimeout(resolve, ms));
+
+const MAX_INLINE_RETRY_WAIT_MS = 3000;
+
+function parseRetryAfterMs(res: Response, bodyText: string): number | undefined {
+  const header = res.headers.get('retry-after');
+  if (header) {
+    const num = Number(header);
+    if (!Number.isNaN(num) && num >= 0) {
+      return Math.ceil(num * 1000);
+    }
+  }
+  try {
+    const parsed = JSON.parse(bodyText) as { retry_after?: number };
+    if (typeof parsed.retry_after === 'number' && parsed.retry_after >= 0) {
+      return Math.ceil(parsed.retry_after * 1000);
+    }
+  } catch {
+    // ignore non-JSON body
+  }
+  return undefined;
+}
+
 /**
  * Validates that the target channel is a GuildText channel in the given guild,
  * then reuses an existing bot-owned webhook or creates a new one with the bot icon.
@@ -172,8 +220,10 @@ export async function ensureChannelWebhook(
   encryptionKey: CryptoKey,
   existingWebhookId?: string | null,
   existingWebhookTokenEnc?: string | null,
-  webhookName = 'GitHub Updates'
+  webhookName = 'GitHub Updates',
+  onSubrequest?: () => void
 ): Promise<EnsuredWebhook> {
+  onSubrequest?.();
   const channelRes = await fetch(`${DISCORD_API_BASE}/channels/${channelId}`, {
     headers: authHeaders(botToken)
   });
@@ -186,6 +236,7 @@ export async function ensureChannelWebhook(
     throw new Error(`Channel ${channelId} is not a valid text channel in this server.`);
   }
 
+  onSubrequest?.();
   const listRes = await fetch(`${DISCORD_API_BASE}/channels/${channelId}/webhooks`, {
     headers: authHeaders(botToken)
   });
@@ -218,6 +269,7 @@ export async function ensureChannelWebhook(
     };
   }
 
+  onSubrequest?.();
   const createRes = await fetch(`${DISCORD_API_BASE}/channels/${channelId}/webhooks`, {
     method: 'POST',
     headers: {
@@ -254,28 +306,48 @@ export async function ensureChannelWebhook(
 export async function sendWebhookNotification(
   webhookId: string,
   webhookToken: string,
-  payload: {
-    content?: string;
-    embeds: APIEmbed[];
-    username?: string;
-    roleIds?: string[];
-  }
+  payload: WebhookNotificationPayload,
+  options?: SendWebhookOptions
 ): Promise<void> {
-  const res = await fetch(`${DISCORD_API_BASE}/webhooks/${webhookId}/${webhookToken}`, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({
-      content: payload.content,
-      embeds: payload.embeds,
-      username: sanitizeWebhookName(payload.username),
-      allowed_mentions: {
-        roles: payload.roleIds ?? []
-      }
-    })
+  const maxRetries = options?.maxRetries ?? 2;
+  const sleep = options?.sleep ?? DEFAULT_SLEEP;
+  const body = JSON.stringify({
+    content: payload.content,
+    embeds: payload.embeds,
+    username: sanitizeWebhookName(payload.username),
+    allowed_mentions: {
+      roles: payload.roleIds ?? []
+    }
   });
 
-  if (!res.ok) {
+  for (let attempt = 0; attempt <= maxRetries; attempt++) {
+    options?.onSubrequest?.();
+    const res = await fetch(`${DISCORD_API_BASE}/webhooks/${webhookId}/${webhookToken}`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body
+    });
+
+    if (res.ok) {
+      return;
+    }
+
     const text = await res.text();
-    throw new Error(`Webhook send failed (${res.status}): ${text}`);
+    const retryAfterMs = res.status === 429 ? parseRetryAfterMs(res, text) : undefined;
+    const isTransient = res.status === 429 || res.status >= 500;
+
+    if (!isTransient || attempt === maxRetries) {
+      throw new DiscordWebhookError(
+        `Webhook send failed (${res.status}): ${text}`,
+        res.status,
+        retryAfterMs
+      );
+    }
+
+    const backoffMs =
+      res.status === 429 && retryAfterMs !== undefined
+        ? Math.min(MAX_INLINE_RETRY_WAIT_MS, Math.max(100, retryAfterMs))
+        : Math.min(MAX_INLINE_RETRY_WAIT_MS, 400 * Math.pow(2.5, attempt));
+    await sleep(backoffMs);
   }
 }
