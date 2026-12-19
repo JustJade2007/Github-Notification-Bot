@@ -22,7 +22,7 @@ Include steps to reproduce, affected files/commands, and potential impact so it 
 
 ### 1. Request Verification & Safe Diagnostics
 - **Ed25519 Signature Verification** (`src/discord/verify.ts`, `src/worker.ts`): Every incoming Discord HTTP Interaction (`POST`) is verified via Web Crypto (`Ed25519` / `NODE-ED25519`) against `DISCORD_PUBLIC_KEY` using `X-Signature-Ed25519` and `X-Signature-Timestamp`. Missing, malformed, or invalid signatures are rejected with `401`.
-- **Non-Sensitive Health Endpoint** (`GET /` and `GET /health` in `src/worker.ts`): Exposes only boolean configuration readiness flags (`publicKeyConfigured`, `tokenConfigured`, `clientIdConfigured`), Ed25519 runtime diagnostics, version, and branch name—never secret values.
+- **Non-Sensitive Health & Stats Endpoints** (`GET /`, `GET /health`, and `GET /stats` in `src/worker.ts`): `/health` exposes only boolean configuration readiness flags (`publicKeyConfigured`, `tokenConfigured`, `clientIdConfigured`), Ed25519 runtime diagnostics, version, and branch name; `/stats` exposes only anonymous aggregate counts (configured servers, tracked accounts, tracked repos, active rules, and notifications sent) with no guild IDs, usernames, repository names, or secrets.
 
 ### 2. Encryption at Rest & Secret Redaction
 - **AES-256-GCM Encryption** (`src/utils/crypto.ts`, `src/env.ts`): Server-specific GitHub Personal Access Tokens (`guild_configs.github_token_enc`) and Discord webhook tokens (`guild_configs.default_webhook_token_enc`, `notification_rules.webhook_token_enc`) are encrypted in Cloudflare D1 using **Web Crypto AES-256-GCM** with a fresh 12-byte random IV per secret, keyed by `ENCRYPTION_KEY`.
@@ -62,4 +62,4 @@ Include steps to reproduce, affected files/commands, and potential impact so it 
 
 - Always configure a strong 64-character hex `ENCRYPTION_KEY` in Cloudflare Worker secrets / GitHub Actions secrets (`node -e "console.log(require('crypto').randomBytes(32).toString('hex'))"`).
 - Use a fine-grained, least-privilege `GH_PAT` (read-only repo/events access for polling, or **Variables: Read and write** only if needed for workflow automation).
-- Never commit `.env`, `.dev.vars`, `.wrangler/`, or `*.sqlite` files (all excluded in `.gitignore`).
+- Never commit `.env`, `.dev.vars`, `.wrangler/`, `.keys/`, `*.key`, or `*.sqlite` files (all excluded in `.gitignore`).

@@ -2,6 +2,12 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.2.32] - 2026-12-18
+
+### Added
+- Added an anonymous `GET /stats` endpoint (`BotDatabase.getGlobalStats()`) to the Cloudflare Worker reporting aggregate counts for configured servers, tracked GitHub accounts, tracked repositories, active rules, and notifications sent.
+- Added [`scripts/presence.mjs`](scripts/presence.mjs), a zero-dependency Discord Gateway presence companion that keeps the bot online and rotates through live stat-dependent activities (servers, repos, accounts, active rules, notifications sent, and `/help`).
+
 ## [0.2.31] - 2026-12-13
 
 ### Changed

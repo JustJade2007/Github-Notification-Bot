@@ -7,6 +7,7 @@ import {
   type BranchMode,
   type DeployedBranch,
   type EventType,
+  type GlobalStats,
   type GuildConfig,
   type NotificationHistoryEntry,
   type NotificationRule,
@@ -913,6 +914,59 @@ export class BotDatabase {
       page: clampedPage,
       pageSize,
       totalPages
+    };
+  }
+
+  async getGlobalStats(): Promise<GlobalStats> {
+    const [serversRow, accountsRow, rulesRow, notificationsRow, historyRepos, includeRules] =
+      await Promise.all([
+        this.db.prepare('SELECT COUNT(*) AS cnt FROM guild_configs').first<{ cnt: number }>(),
+        this.db
+          .prepare('SELECT COUNT(DISTINCT LOWER(github_login)) AS cnt FROM tracked_accounts')
+          .first<{ cnt: number }>(),
+        this.db
+          .prepare('SELECT COUNT(*) AS cnt FROM notification_rules WHERE enabled = 1')
+          .first<{ cnt: number }>(),
+        this.db
+          .prepare('SELECT COUNT(*) AS cnt FROM notification_history')
+          .first<{ cnt: number }>(),
+        this.db
+          .prepare('SELECT DISTINCT LOWER(repo_name) AS repo FROM notification_history')
+          .all<{ repo: string }>(),
+        this.db
+          .prepare(
+            `SELECT ta.github_login, nr.repo_list
+             FROM notification_rules nr
+             INNER JOIN tracked_accounts ta ON ta.id = nr.account_id
+             WHERE nr.enabled = 1 AND nr.repo_mode = 'include'`
+          )
+          .all<{ github_login: string; repo_list: string }>()
+      ]);
+
+    const repoSet = new Set<string>();
+    for (const row of historyRepos.results) {
+      const repo = row.repo?.trim().toLowerCase();
+      if (repo) {
+        repoSet.add(repo);
+      }
+    }
+
+    for (const row of includeRules.results) {
+      const entries = safeJsonArray<string>(row.repo_list);
+      for (const raw of entries) {
+        const entry = raw.trim();
+        if (!entry || entry.includes('*')) continue;
+        const normalized = entry.includes('/') ? entry : `${row.github_login}/${entry}`;
+        repoSet.add(normalized.toLowerCase());
+      }
+    }
+
+    return {
+      configuredServers: serversRow?.cnt ?? 0,
+      trackedAccounts: accountsRow?.cnt ?? 0,
+      trackedRepos: repoSet.size,
+      activeRules: rulesRow?.cnt ?? 0,
+      notificationsSent: notificationsRow?.cnt ?? 0
     };
   }
 }

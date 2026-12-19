@@ -32,13 +32,23 @@ export default {
     if (request.method === 'GET' && (url.pathname === '/' || url.pathname === '/health')) {
       return jsonResponse({
         status: 'ok',
-        version: '0.2.27',
+        version: '0.2.32',
         branch: env.DEPLOY_BRANCH ?? 'release',
         runtime: 'cloudflare-workers',
         publicKeyConfigured: Boolean(env.DISCORD_PUBLIC_KEY?.trim()),
         tokenConfigured: Boolean(env.DISCORD_TOKEN?.trim()),
         clientIdConfigured: Boolean(env.DISCORD_CLIENT_ID?.trim()),
         ed25519: await checkEd25519Runtime(env.DISCORD_PUBLIC_KEY ?? '')
+      });
+    }
+
+    if (request.method === 'GET' && url.pathname === '/stats') {
+      const db = new BotDatabase(env.DB);
+      const stats = await db.getGlobalStats();
+      return jsonResponse({
+        status: 'ok',
+        version: '0.2.32',
+        ...stats
       });
     }
 

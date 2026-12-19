@@ -2,7 +2,7 @@
 
 ![GitHub Notification Bot](assets/social-preview.png)
 
-A 100% free, serverless Discord bot (`v0.2.28`) running on **Cloudflare Workers + Cloudflare D1 (SQLite)** with **Discord HTTP Interactions** and a **2-minute Cron Trigger**, deployed automatically via GitHub Actions.
+A 100% free, serverless Discord bot (`v0.2.32`) running on **Cloudflare Workers + Cloudflare D1 (SQLite)** with **Discord HTTP Interactions** and a **2-minute Cron Trigger**, deployed automatically via GitHub Actions.
 
 ## Features
 
@@ -14,6 +14,7 @@ A 100% free, serverless Discord bot (`v0.2.28`) running on **Cloudflare Workers 
   - Branch glob filtering (`main,release/*`) and pre-release toggles.
   - Custom role pings with customizable per-rule ping cooldown (`ping_cooldown`, default 30 minutes), message templates (`{repo}`, `{account}`, `{event}`, `{branch}`, `{author}`, `{tag}`, `{roles}`, `{url}`), embed colors, and per-rule channel overrides.
 - **Auto-Managed Webhooks & Custom Bot Icon**: Automatically creates and manages Discord webhooks when a channel (or channel ID) is configured, and syncs [assets/bot-icon.png](assets/bot-icon.png) to the bot's avatar and webhooks.
+- **Optional Live Presence Companion**: Includes [`scripts/presence.mjs`](scripts/presence.mjs) and an anonymous `GET /stats` Worker endpoint to keep the bot online via Discord Gateway and rotate through live server, repository, account, rule, and notification counts.
 - **Role-Based Permissions & Audit Trail**:
   - Admins (`Administrator`, `Manage Server`, or a custom Bot Admin role) configure channels, accounts, rules, and tokens.
   - Normal users can inspect `/settings`, `/rule list`, `/history notifications`, `/history changes`, and `/status` without ever seeing webhook URLs or tokens.

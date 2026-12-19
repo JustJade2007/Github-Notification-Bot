@@ -153,3 +153,11 @@ export interface PaginatedResult<T> {
   pageSize: number;
   totalPages: number;
 }
+
+export interface GlobalStats {
+  configuredServers: number;
+  trackedAccounts: number;
+  trackedRepos: number;
+  activeRules: number;
+  notificationsSent: number;
+}
