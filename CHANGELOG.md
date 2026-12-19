@@ -2,6 +2,13 @@
 
 All notable changes to this project will be documented in this file.
 
+## [1.0.5] - 2026-12-19
+
+### Added
+- **Proactive Admin Setup Alert DMs** (`src/discord/errorNotifier.ts`, `src/github/poller.ts`, `src/discord/welcome.ts`):
+  - Added `notifyGuildAdminOfMissingSetup()` (amber `Setup Alert` DM with a 6-hour per-guild/issue cooldown) to automatically alert the server admin when a tracked server is missing a notification channel, has no active notification rules, or hits the 60 req/hr unauthenticated GitHub rate limit without a PAT configured.
+  - Added supplemental polling error DM alerts when a configured PAT hits an error, and updated the Welcome DM (`buildWelcomeDmPayload`) to highlight `/setup` → **Get GitHub PAT** / **Set GitHub PAT** and **Install GitHub App**.
+
 ## [1.0.4] - 2026-12-19
 
 ### Added

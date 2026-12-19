@@ -22,9 +22,9 @@ export function buildWelcomeDmPayload(guildName?: string): {
           `Welcome${serverLabel}! Here is how to get GitHub notifications running in under a minute:`,
           '',
           '**1. Run `/setup`** — Pick your default notification channel and polling interval (default `300s`).',
-          '**2. Connect or Track GitHub** — Click **Connect GitHub (Instant)** in `/setup` for 1–3s push webhooks on repos you own, or use `/account add` for any public user/org.',
-          '**3. Create Rules (`/rule create`)** — Choose which repos, branches, events (`commits`, `releases`, `prs`, `issues`, `workflows`), and role pings to send.',
-          '**4. Optional Private Repos** — Administrators can store an encrypted GitHub PAT with `/config github-token` (or use the GitHub App).',
+          '**2. Set a GitHub PAT (Recommended)** — In `/setup`, click **Get GitHub PAT** then **Set GitHub PAT** for 5,000 req/hr (instead of 60 req/hr shared unauthenticated) and private repo support.',
+          '**3. Connect or Track GitHub** — Click **Install GitHub App** in `/setup` for instant push webhooks on repos you own, or use **Add GitHub Account** / `/account add` for any public user or org.',
+          '**4. Create Rules (`/rule create`)** — Choose which repos, branches, events (`commits`, `releases`, `prs`, `issues`, `workflows`), and role pings to send.',
           '**5. Explore Commands** — Run `/help`, `/status`, `/about`, or `/settings` anytime inside your server.'
         ].join('\n'),
         footer: { text: `GitHub Notification Bot v${BOT_VERSION} • Free & Serverless` }

@@ -15,7 +15,10 @@ import {
 } from '../discord/api.js';
 import { dispatchRuleBatch } from '../discord/dispatch.js';
 import { extractFirstImageUrl } from '../discord/embeds.js';
-import { notifyGuildAdminOfError } from '../discord/errorNotifier.js';
+import {
+  notifyGuildAdminOfError,
+  notifyGuildAdminOfMissingSetup
+} from '../discord/errorNotifier.js';
 import {
   getDefaultPollInterval,
   getEncryptionKey,
@@ -72,6 +75,23 @@ function truncateSummary(text: string, maxLen: number): string {
   const cleaned = text.trim();
   if (cleaned.length <= maxLen) return cleaned;
   return `${cleaned.slice(0, maxLen - 1).trimEnd()}…`;
+}
+
+function isRateLimitErrorMessage(msg: string): boolean {
+  return /\b(403|429)\b|rate limit/i.test(msg);
+}
+
+function buildMissingPatSteps(hasGitHubAppSlug: boolean): string[] {
+  const steps = [
+    '• Run `/setup` and click **Get GitHub PAT** to create a free Personal Access Token',
+    '• Click **Set GitHub PAT** in `/setup` (or run `/config github-token`) to store it — this raises your limit from 60 req/hr to **5,000 req/hr**'
+  ];
+  if (hasGitHubAppSlug) {
+    steps.push(
+      '• Or click **Install GitHub App** in `/setup` for instant push webhooks with no polling needed'
+    );
+  }
+  return steps;
 }
 
 export interface PollCycleSummary {
@@ -442,6 +462,36 @@ export class GitHubPoller {
     const errors: string[] = [];
     let sentCount = 0;
     let matchedCount = 0;
+
+    if (account.baselineInitialized) {
+      if (rules.some((r) => r.enabled && !r.channelId && !guildConfig.defaultChannelId)) {
+        await notifyGuildAdminOfMissingSetup(this.db, this.env, {
+          guildId: account.guildId,
+          context: 'Missing Notification Channel',
+          errorMessage:
+            'At least one active notification rule uses the server default channel, but no default channel is configured.',
+          dedupeKey: 'setup:missing_channel',
+          nextSteps: [
+            '• Run `/setup` and select a text channel in the channel dropdown',
+            '• Or run `/channel set` to configure your default notification channel'
+          ]
+        });
+      } else if (
+        guildConfig.defaultChannelId &&
+        (rules.length === 0 || rules.every((r) => !r.enabled))
+      ) {
+        await notifyGuildAdminOfMissingSetup(this.db, this.env, {
+          guildId: account.guildId,
+          context: 'No Active Notification Rules',
+          errorMessage: `GitHub account "${account.githubLogin}" is tracked, but no enabled notification rules exist for it.`,
+          dedupeKey: 'setup:no_enabled_rules',
+          nextSteps: [
+            '• Run `/setup` and click **Create a Rule →** (or run `/rule create`)',
+            '• Or run `/rule toggle` to re-enable an existing rule'
+          ]
+        });
+      }
+    }
 
     try {
       const eventsResult = await this.github.fetchAccountEvents(
@@ -1158,6 +1208,28 @@ export class GitHubPoller {
         lastPolledAt: new Date().toISOString()
       });
 
+      const rateLimitExhausted =
+        Boolean(this.github.hasObservedRateLimit?.()) &&
+        this.github.getRateLimitStatus().remaining === 0;
+      if (!token && (rateLimitExhausted || errors.some(isRateLimitErrorMessage))) {
+        await notifyGuildAdminOfMissingSetup(this.db, this.env, {
+          guildId: account.guildId,
+          context: 'Missing GitHub Personal Access Token (PAT)',
+          errorMessage:
+            errors.find(isRateLimitErrorMessage) ??
+            'GitHub unauthenticated API rate limit (60 req/hr shared) is exhausted, so commits/repos could not be polled.',
+          dedupeKey: 'setup:missing_pat',
+          nextSteps: buildMissingPatSteps(Boolean(this.env.GITHUB_APP_SLUG?.trim()))
+        });
+      } else if (token && errors.length > 0) {
+        await notifyGuildAdminOfError(this.db, this.env, {
+          guildId: account.guildId,
+          context: `GitHub supplemental polling for "${account.githubLogin}"`,
+          errorMessage: errors[0]!,
+          dedupeKey: `poll_supplemental:${account.githubLogin.toLowerCase()}`
+        });
+      }
+
       return {
         sent: sentCount,
         detail: `${account.githubLogin}: events=${eventsResult.notModified ? '304' : updates.length}, commitRepos=${commitTargetRepos.length}, newCommits=${directCommitUpdates.length}, matched=${matchedCount}, sent=${sentCount}`,
@@ -1173,12 +1245,22 @@ export class GitHubPoller {
       await this.db.updateAccountPollState(account.id, {
         lastPolledAt: new Date().toISOString()
       });
-      await notifyGuildAdminOfError(this.db, this.env, {
-        guildId: account.guildId,
-        context: `GitHub polling for "${account.githubLogin}"`,
-        errorMessage: msg,
-        dedupeKey: `poll:${account.githubLogin.toLowerCase()}`
-      });
+      if (!token && isRateLimitErrorMessage(msg)) {
+        await notifyGuildAdminOfMissingSetup(this.db, this.env, {
+          guildId: account.guildId,
+          context: 'Missing GitHub Personal Access Token (PAT)',
+          errorMessage: msg,
+          dedupeKey: 'setup:missing_pat',
+          nextSteps: buildMissingPatSteps(Boolean(this.env.GITHUB_APP_SLUG?.trim()))
+        });
+      } else {
+        await notifyGuildAdminOfError(this.db, this.env, {
+          guildId: account.guildId,
+          context: `GitHub polling for "${account.githubLogin}"`,
+          errorMessage: msg,
+          dedupeKey: `poll:${account.githubLogin.toLowerCase()}`
+        });
+      }
       return {
         sent: sentCount,
         detail: `${account.githubLogin}: failed`,
