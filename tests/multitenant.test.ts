@@ -540,4 +540,113 @@ describe('Phase 1 Multi-Tenant Safety & Free-Tier Optimizations', () => {
     const releaseSummary = await releasePoller.runPollCycle();
     expect(releaseSummary.accountsPolled).toBe(1);
   });
+
+  it('reserves subrequest budget for rule matching and Discord dispatch when supplemental polls exhaust quota', async () => {
+    const sqlite = new Database(':memory:');
+    openDbs.push(sqlite);
+    const d1 = createMockD1(sqlite);
+    const db = new BotDatabase(d1);
+    const env = makeEnv(d1, { POLL_SUBREQUEST_BUDGET: '10' });
+
+    await db.ensureGuildConfig('guild-budget', 300);
+    await db.setDefaultChannelWebhook('guild-budget', 'chan-1', 'wh-1', await encryptSecret('tok-1', await getEncryptionKey(env)));
+    const account = (await db.getTrackedAccountByLogin('guild-budget', 'JustJade2007'))!;
+    await db.updateAccountPollState(account.id, { baselineInitialized: true });
+
+    // Create multiple rules covering releases, workflows, and commits across many repos
+    await db.createRule({
+      guildId: 'guild-budget',
+      accountId: account.id,
+      name: 'Releases All',
+      repoMode: 'all',
+      repoList: [],
+      events: ['releases'],
+      branchMode: 'all',
+      branchFilter: null,
+      includePrereleases: true,
+      roleIds: [],
+      messageTemplate: null,
+      embedColor: null,
+      webhookName: null,
+      channelId: 'chan-1',
+      webhookId: 'wh-1',
+      webhookTokenEnc: await encryptSecret('tok-1', await getEncryptionKey(env)),
+      showPreviews: true,
+      imageUrl: null,
+      accountScope: 'repos'
+    });
+    await db.createRule({
+      guildId: 'guild-budget',
+      accountId: account.id,
+      name: 'Test Repo Commits',
+      repoMode: 'include',
+      repoList: ['Test-Repo'],
+      events: ['commits', 'workflows'],
+      branchMode: 'default',
+      branchFilter: null,
+      includePrereleases: false,
+      roleIds: [],
+      messageTemplate: null,
+      embedColor: null,
+      webhookName: null,
+      channelId: 'chan-1',
+      webhookId: 'wh-1',
+      webhookTokenEnc: await encryptSecret('tok-1', await getEncryptionKey(env)),
+      showPreviews: true,
+      imageUrl: null,
+      accountScope: 'repos'
+    });
+
+    const repoList = Array.from({ length: 10 }, (_, i) => ({ full_name: `JustJade2007/Repo-${i}` }));
+    const nowIso = new Date().toISOString();
+    let discordWebhookCalls = 0;
+
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
+      const url = typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url;
+      if (url.includes('/webhooks/wh-1/tok-1')) {
+        discordWebhookCalls += 1;
+        return new Response(null, { status: 204 });
+      }
+      if (url.includes('/users/JustJade2007/events')) {
+        return new Response(
+          JSON.stringify([
+            {
+              id: 'evt-push-1',
+              type: 'PushEvent',
+              actor: { login: 'JustJade2007', avatar_url: 'https://example.com/a.png' },
+              repo: { name: 'JustJade2007/Test-Repo' },
+              created_at: nowIso,
+              payload: {
+                ref: 'refs/heads/main',
+                before: '0000000',
+                head: 'abcdef1234567',
+                size: 1,
+                commits: [
+                  { sha: 'abcdef1234567', message: 'test push', author: { name: 'JustJade2007' } }
+                ]
+              }
+            }
+          ]),
+          { status: 200 }
+        );
+      }
+      if (url.includes('/repos?')) {
+        return new Response(JSON.stringify(repoList), { status: 200 });
+      }
+      if (url.endsWith('/repos/JustJade2007/Test-Repo')) {
+        return new Response(JSON.stringify({ default_branch: 'main' }), { status: 200 });
+      }
+      return new Response(JSON.stringify([]), { status: 200 });
+    });
+
+    const poller = new GitHubPoller(db, new GitHubClient(), env);
+    const summary = await poller.runPollCycle({ force: true, guildId: 'guild-budget' });
+
+    expect(summary.accountsPolled).toBe(1);
+    expect(summary.notificationsSent).toBe(1);
+    expect(discordWebhookCalls).toBe(1);
+
+    const updatedAccount = (await db.listTrackedAccounts('guild-budget'))[0];
+    expect(updatedAccount?.lastPolledAt).toBeTruthy();
+  });
 });

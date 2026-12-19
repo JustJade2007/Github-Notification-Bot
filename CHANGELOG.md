@@ -2,6 +2,13 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.2.41] - 2026-12-19
+
+### Fixed
+- **Subrequest Budget Reserve & Supplemental Poll Guards** (`src/github/poller.ts`):
+  - Reserved `DISPATCH_RESERVE` (6) subrequests during `pollAccount()` so supplemental repo/release/workflow/issue/commit fetches stop gracefully before exhausting the cycle subrequest budget, ensuring rule matching, Discord webhook dispatch, and `last_polled_at` updates always complete.
+  - Scoped `workflows` supplemental polling via `resolveTargetReposForEvents()` instead of unconditionally polling all 10 account repositories.
+
 ## [0.2.40] - 2026-12-19
 
 ### Security

@@ -39,6 +39,7 @@ const EVENT_UPDATE_MAX_AGE_MS = 60 * 60 * 1000;
 const MAX_PENDING_ATTEMPTS = 5;
 const PENDING_DRAIN_LIMIT = 5;
 const DAILY_PRUNE_INTERVAL_MS = 24 * 60 * 60 * 1000;
+const DISPATCH_RESERVE = 6;
 
 interface RepoSnapshotEntry {
   id: number;
@@ -460,84 +461,115 @@ export class GitHubPoller {
         }
       }
 
-      const repoScopedTargetRepos = await this.resolveTargetReposForEvents(
-        account,
-        rules,
-        ALL_EVENT_TYPES,
-        token,
-        'repos'
-      );
       const repoLimit = token ? 10 : 5;
-      for (const repoFullName of repoScopedTargetRepos.slice(0, repoLimit)) {
+      if (budget.hasRemaining(DISPATCH_RESERVE + 1)) {
         try {
-          const repoEvents = await this.github.fetchRepoEvents(repoFullName, token);
-          for (const rawEvent of [...repoEvents].reverse()) {
-            if (seenEventIdsInCycle.has(rawEvent.id)) continue;
-            seenEventIdsInCycle.add(rawEvent.id);
-            const parsed = parseGitHubEvent(rawEvent, account.githubLogin);
-            if (parsed) updates.push(parsed);
+          const repoScopedTargetRepos = await this.resolveTargetReposForEvents(
+            account,
+            rules,
+            ALL_EVENT_TYPES,
+            token,
+            'repos'
+          );
+          for (const repoFullName of repoScopedTargetRepos.slice(0, repoLimit)) {
+            if (!budget.hasRemaining(DISPATCH_RESERVE + 1)) break;
+            try {
+              const repoEvents = await this.github.fetchRepoEvents(repoFullName, token);
+              for (const rawEvent of [...repoEvents].reverse()) {
+                if (seenEventIdsInCycle.has(rawEvent.id)) continue;
+                seenEventIdsInCycle.add(rawEvent.id);
+                const parsed = parseGitHubEvent(rawEvent, account.githubLogin);
+                if (parsed) updates.push(parsed);
+              }
+            } catch (err) {
+              if (err instanceof SubrequestBudgetExceededError) break;
+              logger.warn(`Repo events poll failed for ${repoFullName}:`, err);
+            }
           }
         } catch (err) {
-          if (err instanceof SubrequestBudgetExceededError) throw err;
-          logger.warn(`Repo events poll failed for ${repoFullName}:`, err);
+          if (!(err instanceof SubrequestBudgetExceededError)) {
+            logger.warn(`Repo-scoped target resolution failed for ${account.githubLogin}:`, err);
+          }
         }
       }
 
-      const releaseTargetRepos = await this.resolveTargetReposForEvents(
-        account,
-        rules,
-        ['releases'],
-        token,
-        'repos'
-      );
-      for (const repoFullName of releaseTargetRepos.slice(0, repoLimit)) {
+      if (budget.hasRemaining(DISPATCH_RESERVE + 1)) {
         try {
-          const releases = await this.github.fetchRepoReleases(repoFullName, token);
-          const repoShort = repoFullName.split('/').pop() ?? repoFullName;
-          const repoUrl = `https://github.com/${repoFullName}`;
-          for (const release of [...releases].reverse()) {
-            const releaseTitle = release.name || release.tagName;
-            updates.push({
-              itemKey: `release:${repoFullName.toLowerCase()}:${release.id}`,
-              eventType: 'releases',
-              accountLogin: account.githubLogin,
-              repoFullName,
-              repoShortName: repoShort,
-              repoUrl,
-              title: `${release.prerelease ? 'Pre-release' : 'Release'} published: ${repoShort} ${releaseTitle}`,
-              description: truncateSummary(release.body, 550),
-              url: release.htmlUrl,
-              authorLogin: release.authorLogin,
-              authorAvatarUrl: release.authorAvatarUrl,
-              authorUrl: release.authorUrl,
-              branch: null,
-              tag: release.tagName,
-              isPrerelease: release.prerelease,
-              previewImageUrl: extractFirstImageUrl(release.body) ?? release.assetImageUrl ?? null,
-              metadataFields: [
-                { name: 'Tag', value: `\`${release.tagName}\``, inline: true },
-                { name: 'Type', value: release.prerelease ? 'Pre-release' : 'Stable', inline: true }
-              ],
-              timestamp: release.publishedAt
-            });
+          const releaseTargetRepos = await this.resolveTargetReposForEvents(
+            account,
+            rules,
+            ['releases'],
+            token,
+            'repos'
+          );
+          for (const repoFullName of releaseTargetRepos.slice(0, repoLimit)) {
+            if (!budget.hasRemaining(DISPATCH_RESERVE + 1)) break;
+            try {
+              const releases = await this.github.fetchRepoReleases(repoFullName, token);
+              const repoShort = repoFullName.split('/').pop() ?? repoFullName;
+              const repoUrl = `https://github.com/${repoFullName}`;
+              for (const release of [...releases].reverse()) {
+                const releaseTitle = release.name || release.tagName;
+                updates.push({
+                  itemKey: `release:${repoFullName.toLowerCase()}:${release.id}`,
+                  eventType: 'releases',
+                  accountLogin: account.githubLogin,
+                  repoFullName,
+                  repoShortName: repoShort,
+                  repoUrl,
+                  title: `${release.prerelease ? 'Pre-release' : 'Release'} published: ${repoShort} ${releaseTitle}`,
+                  description: truncateSummary(release.body, 550),
+                  url: release.htmlUrl,
+                  authorLogin: release.authorLogin,
+                  authorAvatarUrl: release.authorAvatarUrl,
+                  authorUrl: release.authorUrl,
+                  branch: null,
+                  tag: release.tagName,
+                  isPrerelease: release.prerelease,
+                  previewImageUrl: extractFirstImageUrl(release.body) ?? release.assetImageUrl ?? null,
+                  metadataFields: [
+                    { name: 'Tag', value: `\`${release.tagName}\``, inline: true },
+                    { name: 'Type', value: release.prerelease ? 'Pre-release' : 'Stable', inline: true }
+                  ],
+                  timestamp: release.publishedAt
+                });
+              }
+            } catch (err) {
+              if (err instanceof SubrequestBudgetExceededError) break;
+              logger.warn(`Direct release poll failed for ${repoFullName}:`, err);
+            }
           }
         } catch (err) {
-          if (err instanceof SubrequestBudgetExceededError) throw err;
-          logger.warn(`Direct release poll failed for ${repoFullName}:`, err);
+          if (!(err instanceof SubrequestBudgetExceededError)) {
+            logger.warn(`Release target resolution failed for ${account.githubLogin}:`, err);
+          }
         }
       }
 
       const tracksWorkflows = rules.some((r) => r.enabled && ruleMatchesEventType(r.events, 'workflows'));
-      if (tracksWorkflows) {
-        const repos = await this.github.fetchAccountRepos(
-          account.githubLogin,
-          account.accountType,
-          token
-        );
-        for (const repoFullName of repos.slice(0, 10)) {
-          const runs = await this.github.fetchRepoWorkflowRuns(repoFullName, token);
-          for (const run of runs.reverse()) {
-            updates.push(parseWorkflowRun(run, account.githubLogin, repoFullName));
+      if (tracksWorkflows && budget.hasRemaining(DISPATCH_RESERVE + 1)) {
+        try {
+          const workflowRepos = await this.resolveTargetReposForEvents(
+            account,
+            rules,
+            ['workflows'],
+            token
+          );
+          for (const repoFullName of workflowRepos.slice(0, repoLimit)) {
+            if (!budget.hasRemaining(DISPATCH_RESERVE + 1)) break;
+            try {
+              const runs = await this.github.fetchRepoWorkflowRuns(repoFullName, token);
+              for (const run of runs.reverse()) {
+                updates.push(parseWorkflowRun(run, account.githubLogin, repoFullName));
+              }
+            } catch (err) {
+              if (err instanceof SubrequestBudgetExceededError) break;
+              logger.warn(`Workflow runs poll failed for ${repoFullName}:`, err);
+            }
+          }
+        } catch (err) {
+          if (!(err instanceof SubrequestBudgetExceededError)) {
+            logger.warn(`Workflow target resolution failed for ${account.githubLogin}:`, err);
           }
         }
       }
@@ -548,7 +580,7 @@ export class GitHubPoller {
           (ruleMatchesEventType(r.events, 'repo_created') ||
             ruleMatchesEventType(r.events, 'repo_deleted'))
       );
-      if (tracksRepoLifecycle) {
+      if (tracksRepoLifecycle && budget.hasRemaining(DISPATCH_RESERVE + 1)) {
         try {
           const currentRepos = await this.github.fetchAccountRepoDetails(
             account.githubLogin,
@@ -653,20 +685,27 @@ export class GitHubPoller {
             await this.db.setMeta(snapshotKey, nextRaw);
           }
         } catch (err) {
-          if (err instanceof SubrequestBudgetExceededError) throw err;
-          const msg = redactSecrets(err instanceof Error ? err.message : String(err));
-          errors.push(msg);
-          logger.warn(`Repo snapshot poll failed for ${account.githubLogin}:`, err);
+          if (!(err instanceof SubrequestBudgetExceededError)) {
+            const msg = redactSecrets(err instanceof Error ? err.message : String(err));
+            errors.push(msg);
+            logger.warn(`Repo snapshot poll failed for ${account.githubLogin}:`, err);
+          }
         }
       }
 
-      const issueTargetRepos = await this.resolveTargetReposForEvents(
-        account,
-        rules,
-        ['issue_deleted', 'issue_modified'],
-        token
-      );
+      const issueTargetRepos = budget.hasRemaining(DISPATCH_RESERVE + 1)
+        ? await this.resolveTargetReposForEvents(
+            account,
+            rules,
+            ['issue_deleted', 'issue_modified'],
+            token
+          ).catch((err) => {
+            if (err instanceof SubrequestBudgetExceededError) return [] as string[];
+            throw err;
+          })
+        : [];
       for (const repoFullName of issueTargetRepos.slice(0, 5)) {
+        if (!budget.hasRemaining(DISPATCH_RESERVE + 1)) break;
         try {
           const currentIssues = await this.github.fetchRepoIssues(repoFullName, token);
           const repoShort = repoFullName.split('/').pop() ?? repoFullName;
@@ -791,7 +830,7 @@ export class GitHubPoller {
             await this.db.setMeta(snapshotKey, nextRaw);
           }
         } catch (err) {
-          if (err instanceof SubrequestBudgetExceededError) throw err;
+          if (err instanceof SubrequestBudgetExceededError) break;
           const msg = redactSecrets(err instanceof Error ? err.message : String(err));
           errors.push(msg);
           logger.warn(`Issue snapshot poll failed for ${repoFullName}:`, err);
@@ -809,15 +848,21 @@ export class GitHubPoller {
         return fetched;
       };
 
-      const commitTargetRepos = await this.resolveTargetReposForEvents(
-        account,
-        rules,
-        ['commits'],
-        token
-      );
+      const commitTargetRepos = budget.hasRemaining(DISPATCH_RESERVE + 1)
+        ? await this.resolveTargetReposForEvents(
+            account,
+            rules,
+            ['commits'],
+            token
+          ).catch((err) => {
+            if (err instanceof SubrequestBudgetExceededError) return [] as string[];
+            throw err;
+          })
+        : [];
       const directCommitUpdates: GitHubUpdate[] = [];
       const nowMs = Date.now();
       for (const repoFullName of commitTargetRepos) {
+        if (!budget.hasRemaining(DISPATCH_RESERVE + 1)) break;
         try {
           const repoShort = repoFullName.split('/').pop() ?? repoFullName;
           const defaultBranch = await getDefaultBranch(repoFullName);
@@ -849,6 +894,7 @@ export class GitHubPoller {
           }
 
           for (const branchInfo of branchesToPoll) {
+            if (!budget.hasRemaining(DISPATCH_RESERVE + 1)) break;
             const branchKeyPart = (branchInfo.name ?? '').toLowerCase();
             if (branchInfo.headSha) {
               const branchHeadKey = `commit:${repoFullName.toLowerCase()}:${branchKeyPart}:${branchInfo.headSha}`;
@@ -916,7 +962,7 @@ export class GitHubPoller {
             }
           }
         } catch (err) {
-          if (err instanceof SubrequestBudgetExceededError) throw err;
+          if (err instanceof SubrequestBudgetExceededError) break;
           const msg = redactSecrets(err instanceof Error ? err.message : String(err));
           errors.push(msg);
           logger.warn(`Direct commit poll failed for ${repoFullName}:`, err);
