@@ -2,7 +2,7 @@
 
 ![GitHub Notification Bot](assets/social-preview.png)
 
-A 100% free, serverless Discord bot (`v1.0.1`) running on **Cloudflare Workers + Cloudflare D1 (SQLite)** with **Discord HTTP Interactions**, **GitHub App instant webhooks**, and a **round-robin Cron Trigger**, deployed automatically via GitHub Actions.
+A 100% free, serverless Discord bot (`v1.0.2`) running on **Cloudflare Workers + Cloudflare D1 (SQLite)** with **Discord HTTP Interactions**, **GitHub App instant webhooks**, and a **round-robin Cron Trigger**, deployed automatically via GitHub Actions.
 
 ## Features
 
@@ -149,7 +149,7 @@ The Worker exposes an anonymous, CORS-enabled (`Access-Control-Allow-Origin: *`,
 ```json
 {
   "status": "ok",
-  "version": "1.0.1",
+  "version": "1.0.2",
   "servers": 14,
   "messagesLast24h": 42,
   "configuredServers": 12,
