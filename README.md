@@ -90,9 +90,9 @@ A 100% free, serverless Discord bot (`v0.2.36`) running on **Cloudflare Workers 
 - `DISCORD_PUBLIC_KEY`
 - `ENCRYPTION_KEY` *(recommended: 64-char hex key via `node -e "console.log(require('crypto').randomBytes(32).toString('hex'))"`)
 - `GH_PAT` *(optional host-level fallback GitHub Personal Access Token — for public multi-server hosting, use a **public-only** token with no private repository scope)*
-- `GITHUB_APP_SLUG` *(optional: enables the **Connect GitHub (Instant)** button in `/setup` for 1–3s push webhooks)*
-- `GITHUB_APP_WEBHOOK_SECRET` *(optional: HMAC-SHA256 secret for `POST /github/webhook`)*
-- `GITHUB_APP_ID` & `GITHUB_APP_PRIVATE_KEY` *(optional: auto-detects and adds the installed GitHub account during `/github/callback`)*
+- `GH_APP_SLUG` *(optional: enables the **Connect GitHub (Instant)** button in `/setup` for 1–3s push webhooks)*
+- `GH_APP_WEBHOOK_SECRET` *(optional: HMAC-SHA256 secret for `POST /github/webhook`)*
+- `GH_APP_ID` & `GH_APP_PRIVATE_KEY` *(optional: auto-detects and adds the installed GitHub account during `/github/callback`)*
 
 ---
 
