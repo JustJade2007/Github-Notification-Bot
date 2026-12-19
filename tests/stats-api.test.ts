@@ -2,7 +2,12 @@ import fs from 'node:fs';
 import path from 'node:path';
 import Database from 'better-sqlite3';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { BotDatabase } from '../src/db/database.js';
+import {
+  BotDatabase,
+  DEPLOY_UPDATING_SINCE_KEY,
+  DEPLOY_UPDATING_TTL_MS,
+  DEPLOY_UPDATING_VERSION_KEY
+} from '../src/db/database.js';
 import {
   BOT_VERSION,
   DISCORD_GUILD_COUNT_CACHE_MS,
@@ -188,6 +193,8 @@ describe('Public website stats API (/stats and /api/stats)', () => {
       expect(body.messagesLast24h).toBe(2);
       expect(body.notificationsLast24h).toBe(2);
       expect(body.notificationsSent).toBe(3);
+      expect(body.updating).toBe(false);
+      expect(body.updatingToVersion).toBeNull();
       expect(typeof body.updatedAt).toBe('string');
       expect(Number.isNaN(Date.parse(String(body.updatedAt)))).toBe(false);
     }
@@ -246,5 +253,56 @@ describe('Public website stats API (/stats and /api/stats)', () => {
       await getCachedDiscordGuildCount(db, 'bot-token', t0 + DISCORD_GUILD_COUNT_CACHE_MS + 1000)
     ).toBe(25);
     expect(fetchSpy).toHaveBeenCalledTimes(2);
+  });
+
+  it('exposes updating and updatingToVersion with no-store Cache-Control and auto-expires after TTL', async () => {
+    const sqlite = new Database(':memory:');
+    openDbs.push(sqlite);
+    const d1 = createMockD1(sqlite);
+    const db = new BotDatabase(d1);
+    const env = createEnv(d1);
+
+    vi.spyOn(globalThis, 'fetch').mockResolvedValue(
+      new Response(JSON.stringify({ id: '123', approximate_guild_count: 10 }), {
+        status: 200,
+        headers: { 'Content-Type': 'application/json' }
+      })
+    );
+
+    const freshSince = new Date(Date.now() - 60_000).toISOString();
+    await db.setMeta(DEPLOY_UPDATING_VERSION_KEY, '1.0.3');
+    await db.setMeta(DEPLOY_UPDATING_SINCE_KEY, freshSince);
+
+    const activeRes = await worker.fetch(
+      new Request('https://example.com/stats', { method: 'GET' }),
+      env,
+      dummyCtx
+    );
+    expect(activeRes.status).toBe(200);
+    expect(activeRes.headers.get('Cache-Control')).toBe('no-store');
+    const activeBody = (await activeRes.json()) as Record<string, unknown>;
+    expect(activeBody.updating).toBe(true);
+    expect(activeBody.updatingToVersion).toBe('1.0.3');
+
+    // Simulate expired deploy_updating_since (> 15 min TTL)
+    const expiredSince = new Date(Date.now() - DEPLOY_UPDATING_TTL_MS - 5_000).toISOString();
+    await db.setMeta(DEPLOY_UPDATING_SINCE_KEY, expiredSince);
+
+    expect(await db.getDeployUpdatingStatus()).toEqual({
+      updating: false,
+      targetVersion: null,
+      since: null
+    });
+
+    const expiredRes = await worker.fetch(
+      new Request('https://example.com/stats', { method: 'GET' }),
+      env,
+      dummyCtx
+    );
+    expect(expiredRes.status).toBe(200);
+    expect(expiredRes.headers.get('Cache-Control')).toBe('public, max-age=60');
+    const expiredBody = (await expiredRes.json()) as Record<string, unknown>;
+    expect(expiredBody.updating).toBe(false);
+    expect(expiredBody.updatingToVersion).toBeNull();
   });
 });

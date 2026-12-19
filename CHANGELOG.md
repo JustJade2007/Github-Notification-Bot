@@ -2,6 +2,14 @@
 
 All notable changes to this project will be documented in this file.
 
+## [1.0.3] - 2026-12-19
+
+### Added
+- **Release Update Presence (`Do Not Disturb`)** (`src/db/database.ts`, `src/worker.ts`, `scripts/presence.mjs`, `.github/workflows/ci-deploy.yml`):
+  - Marked `deploy_updating_version` and `deploy_updating_since` in D1 `bot_meta` during `release` CI builds and deployments (with automatic cleanup on deploy completion, CI failure, and a 15-minute safety TTL).
+  - Exposed `updating` and `updatingToVersion` on `GET /stats` and `GET /api/stats` (with `Cache-Control: no-store` while updating).
+  - Updated `scripts/presence.mjs` (15s default stats refresh) to switch the bot's Discord Gateway status to `dnd` (Do Not Disturb) with custom activity `Updating to v<version>` while a release update is in progress.
+
 ## [1.0.2] - 2026-12-19
 
 ### Fixed

@@ -108,6 +108,16 @@ const DEFAULT_BOT_REPO = 'Github-Notification-Bot';
 const DEFAULT_BOT_BRANCH = 'release';
 const DEFAULT_BOT_RULE_NAME = 'Bot Release Updates';
 
+export const DEPLOY_UPDATING_TTL_MS = 15 * 60 * 1000;
+export const DEPLOY_UPDATING_VERSION_KEY = 'deploy_updating_version';
+export const DEPLOY_UPDATING_SINCE_KEY = 'deploy_updating_since';
+
+export interface DeployUpdatingStatus {
+  updating: boolean;
+  targetVersion: string | null;
+  since: string | null;
+}
+
 function nowIso(): string {
   return new Date().toISOString();
 }
@@ -146,6 +156,30 @@ export class BotDatabase {
 
   async deleteMeta(key: string): Promise<void> {
     await this.db.prepare('DELETE FROM bot_meta WHERE key = ?').bind(key).run();
+  }
+
+  async getDeployUpdatingStatus(nowMs = Date.now()): Promise<DeployUpdatingStatus> {
+    const [versionRaw, sinceRaw] = await Promise.all([
+      this.getMeta(DEPLOY_UPDATING_VERSION_KEY),
+      this.getMeta(DEPLOY_UPDATING_SINCE_KEY)
+    ]);
+
+    const targetVersion = versionRaw?.trim() || null;
+    const since = sinceRaw?.trim() || null;
+    if (!targetVersion || !since) {
+      return { updating: false, targetVersion: null, since: null };
+    }
+
+    const sinceMs = Date.parse(since);
+    if (
+      Number.isNaN(sinceMs) ||
+      nowMs - sinceMs < -60_000 ||
+      nowMs - sinceMs >= DEPLOY_UPDATING_TTL_MS
+    ) {
+      return { updating: false, targetVersion: null, since: null };
+    }
+
+    return { updating: true, targetVersion, since };
   }
 
   // --- Guild Config ---

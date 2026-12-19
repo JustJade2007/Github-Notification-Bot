@@ -83,9 +83,10 @@ export default {
 
     if (request.method === 'GET' && isStatsPath) {
       const db = new BotDatabase(env.DB);
-      const [stats, discordGuilds] = await Promise.all([
+      const [stats, discordGuilds, deployStatus] = await Promise.all([
         db.getGlobalStats(),
-        getCachedDiscordGuildCount(db, env.DISCORD_TOKEN)
+        getCachedDiscordGuildCount(db, env.DISCORD_TOKEN),
+        db.getDeployUpdatingStatus()
       ]);
       const servers = Math.max(discordGuilds, stats.configuredServers);
       return new Response(
@@ -94,6 +95,8 @@ export default {
           version: BOT_VERSION,
           servers,
           messagesLast24h: stats.notificationsLast24h,
+          updating: deployStatus.updating,
+          updatingToVersion: deployStatus.targetVersion,
           ...stats,
           updatedAt: new Date().toISOString()
         }),
@@ -101,7 +104,8 @@ export default {
           status: 200,
           headers: {
             'Content-Type': 'application/json',
-            ...STATS_CORS_HEADERS
+            ...STATS_CORS_HEADERS,
+            'Cache-Control': deployStatus.updating ? 'no-store' : 'public, max-age=60'
           }
         }
       );
