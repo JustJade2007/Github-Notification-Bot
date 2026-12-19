@@ -13,6 +13,8 @@ try {
 }
 
 const DEFAULT_GATEWAY_URL = 'wss://gateway.discord.gg/?v=10&encoding=json';
+const ALLOWED_GATEWAY_URLS = new Map([['gateway.discord.gg', DEFAULT_GATEWAY_URL]]);
+const ALLOWED_HEARTBEAT_MS = Array.from({ length: 120 }, (_, i) => (i + 1) * 1000);
 const DISCORD_APP_ME_URL = 'https://discord.com/api/v10/applications/@me';
 const USER_AGENT = `DiscordBot (https://github.com/JustJade2007/Github-Notification-Bot, ${packageVersion})`;
 const FATAL_CLOSE_CODES = new Set([4004, 4010, 4011, 4012, 4013, 4014]);
@@ -364,16 +366,9 @@ function buildGatewayUrlForConnect() {
 
   try {
     const parsed = new URL(resumeGatewayUrl);
-    const allowedHosts = new Set(['gateway.discord.gg']);
-
     if (parsed.protocol !== 'wss:') return DEFAULT_GATEWAY_URL;
-    if (!allowedHosts.has(parsed.hostname)) return DEFAULT_GATEWAY_URL;
     if (parsed.pathname && parsed.pathname !== '/') return DEFAULT_GATEWAY_URL;
-
-    parsed.pathname = '/';
-    parsed.search = '?v=10&encoding=json';
-    parsed.hash = '';
-    return parsed.toString();
+    return ALLOWED_GATEWAY_URLS.get(parsed.hostname) ?? DEFAULT_GATEWAY_URL;
   } catch {
     return DEFAULT_GATEWAY_URL;
   }
@@ -401,9 +396,10 @@ function connect() {
     switch (msg.op) {
       case 10: {
         const rawIntervalMs = msg.d?.heartbeat_interval;
-        const intervalMs = Number.isFinite(rawIntervalMs)
-          ? Math.min(120000, Math.max(1000, Math.floor(rawIntervalMs)))
-          : 41250;
+        const clampedSec = Number.isFinite(rawIntervalMs)
+          ? Math.min(120, Math.max(1, Math.round(rawIntervalMs / 1000)))
+          : 41;
+        const intervalMs = ALLOWED_HEARTBEAT_MS[clampedSec - 1] ?? 41250;
         startHeartbeat(intervalMs);
         if (sessionId && seq !== null) {
           sendResume();
