@@ -175,3 +175,14 @@ export interface PendingNotificationEntry {
   lastError: string | null;
   createdAt: string;
 }
+
+export interface GitHubAppInstallation {
+  id: number;
+  guildId: string;
+  installationId: string;
+  accountLogin: string | null;
+  accountType: AccountType | null;
+  installedByUserId: string | null;
+  createdAt: string;
+  updatedAt: string;
+}

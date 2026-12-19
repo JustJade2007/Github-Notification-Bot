@@ -21,9 +21,21 @@ import {
 } from './discord/types.js';
 import { BOT_VERSION, syncDiscordProfileIfNeeded } from './discord/profile.js';
 import { checkEd25519Runtime, verifyDiscordRequest } from './discord/verify.js';
-import { initLogging, type WorkerEnv } from './env.js';
+import {
+  getDefaultPollInterval,
+  getGitHubStateSecret,
+  getMaxAccountsPerGuild,
+  initLogging,
+  type WorkerEnv
+} from './env.js';
 import { GitHubClient } from './github/client.js';
 import { GitHubPoller } from './github/poller.js';
+import {
+  fetchInstallationAccount,
+  processGitHubWebhookEvent,
+  verifyGitHubInstallState,
+  verifyGitHubWebhookSignature
+} from './github/webhook.js';
 import { logger } from './utils/logger.js';
 
 export default {
@@ -56,6 +68,92 @@ export default {
         version: BOT_VERSION,
         ...stats
       });
+    }
+
+    if (request.method === 'GET' && url.pathname === '/github/callback') {
+      const installationId = url.searchParams.get('installation_id')?.trim() ?? '';
+      const state = url.searchParams.get('state')?.trim() ?? '';
+
+      if (!installationId || !state) {
+        return new Response(
+          '<html><body style="font-family:sans-serif;background:#0d1117;color:#e6edf3;padding:2rem"><h2>Missing parameters</h2><p>Missing <code>installation_id</code> or <code>state</code>. Please restart from <code>/setup</code> in Discord.</p></body></html>',
+          { status: 400, headers: { 'Content-Type': 'text/html; charset=utf-8' } }
+        );
+      }
+
+      const verifiedState = await verifyGitHubInstallState(state, getGitHubStateSecret(env));
+      if (!verifiedState) {
+        return new Response(
+          '<html><body style="font-family:sans-serif;background:#0d1117;color:#e6edf3;padding:2rem"><h2>Invalid or expired link</h2><p>Please run <code>/setup</code> in Discord to generate a fresh Connect GitHub link.</p></body></html>',
+          { status: 400, headers: { 'Content-Type': 'text/html; charset=utf-8' } }
+        );
+      }
+
+      const db = new BotDatabase(env.DB);
+      await db.ensureGuildConfig(verifiedState.guildId, getDefaultPollInterval(env));
+
+      const resolved = await fetchInstallationAccount(
+        installationId,
+        env.GITHUB_APP_ID,
+        env.GITHUB_APP_PRIVATE_KEY
+      );
+
+      await db.upsertGitHubAppInstallation({
+        guildId: verifiedState.guildId,
+        installationId,
+        accountLogin: resolved?.login ?? null,
+        accountType: resolved?.accountType ?? null,
+        installedByUserId: verifiedState.userId
+      });
+
+      if (resolved) {
+        const existing = await db.getTrackedAccountByLogin(verifiedState.guildId, resolved.login);
+        if (!existing) {
+          const current = await db.listTrackedAccounts(verifiedState.guildId);
+          if (current.length < getMaxAccountsPerGuild(env)) {
+            await db.addTrackedAccount(verifiedState.guildId, resolved.login, resolved.accountType);
+          }
+        }
+      }
+
+      const accountLabel = resolved ? ` for <strong>${resolved.login}</strong>` : '';
+      return new Response(
+        `<html><body style="font-family:sans-serif;background:#0d1117;color:#e6edf3;padding:2rem"><h2>GitHub App Connected</h2><p>Instant webhook notifications are now linked${accountLabel} (Installation #${installationId}).</p><p>You can close this tab and return to Discord — run <code>/rule create</code> to configure notifications.</p></body></html>`,
+        { status: 200, headers: { 'Content-Type': 'text/html; charset=utf-8' } }
+      );
+    }
+
+    if (request.method === 'POST' && url.pathname === '/github/webhook') {
+      const secret = env.GITHUB_APP_WEBHOOK_SECRET?.trim();
+      if (!secret) {
+        return new Response('GitHub webhook secret not configured', { status: 503 });
+      }
+
+      const rawBody = await request.text();
+      const signature = request.headers.get('X-Hub-Signature-256');
+      const isValidSig = await verifyGitHubWebhookSignature(rawBody, signature, secret);
+      if (!isValidSig) {
+        return new Response('Invalid webhook signature', { status: 401 });
+      }
+
+      let payload: Record<string, unknown>;
+      try {
+        payload = JSON.parse(rawBody) as Record<string, unknown>;
+      } catch {
+        return new Response('Bad Request', { status: 400 });
+      }
+
+      const eventName = request.headers.get('X-GitHub-Event') ?? '';
+      const deliveryId = request.headers.get('X-GitHub-Delivery') ?? `${Date.now()}`;
+      const db = new BotDatabase(env.DB);
+
+      executionCtx.waitUntil(
+        processGitHubWebhookEvent(db, env, eventName, deliveryId, payload).catch((err) => {
+          logger.error('GitHub webhook background processing failed:', err);
+        })
+      );
+
+      return jsonResponse({ status: 'accepted' });
     }
 
     if (request.method !== 'POST') {

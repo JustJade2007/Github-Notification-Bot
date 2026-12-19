@@ -2,6 +2,17 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.2.35] - 2026-12-19
+
+### Added
+- **GitHub App Integration & Instant Push Webhooks (Phase 2)**:
+  - Added D1 migration `migrations/0008_github_app_installations.sql` and `BotDatabase` installation helpers to link GitHub App `installation_id`s to Discord servers.
+  - Added `src/github/webhook.ts` with Web Crypto HMAC-SHA256 `X-Hub-Signature-256` verification, signed 15-minute `state` tokens for `/github/callback`, optional RS256 JWT installation lookup (`GITHUB_APP_ID` + `GITHUB_APP_PRIVATE_KEY`), webhook-to-`GitHubUpdate` parsing, and cross-source deduplication.
+  - Added `POST /github/webhook` (returns `200 OK` immediately and dispatches in `executionCtx.waitUntil`) and `GET /github/callback` routes to `src/worker.ts`.
+  - Added a **Connect GitHub (Instant)** button in `/setup` (`src/commands/ui.ts`, `src/commands/setup.ts`) when `GITHUB_APP_SLUG` is configured.
+  - Extracted shared `dispatchRuleBatch()` into `src/discord/dispatch.ts` so both instant webhooks and the round-robin poller share cached webhook delivery, `404` self-healing, `429`/`5xx` retries, and the `pending_notifications` queue.
+  - Updated `GitHubPoller` to skip routine polling for accounts already covered by an active GitHub App installation while keeping polling active for third-party public repos.
+
 ## [0.2.34] - 2026-12-19
 
 ### Added

@@ -63,6 +63,10 @@ jobs:
       DISCORD_PUBLIC_KEY: ${{ secrets.DISCORD_PUBLIC_KEY }}
       ENCRYPTION_KEY: ${{ secrets.ENCRYPTION_KEY }}
       GH_PAT: ${{ secrets.GH_PAT }}
+      GITHUB_APP_SLUG: ${{ secrets.GITHUB_APP_SLUG }}
+      GITHUB_APP_WEBHOOK_SECRET: ${{ secrets.GITHUB_APP_WEBHOOK_SECRET }}
+      GITHUB_APP_ID: ${{ secrets.GITHUB_APP_ID }}
+      GITHUB_APP_PRIVATE_KEY: ${{ secrets.GITHUB_APP_PRIVATE_KEY }}
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
@@ -166,6 +170,18 @@ jobs:
             printf '%s' "$GH_PAT" | npx wrangler secret put GITHUB_TOKEN --name "$WORKER_NAME"
           else
             npx wrangler secret delete GITHUB_TOKEN --name "$WORKER_NAME" --force || true
+          fi
+          if [ -n "$GITHUB_APP_SLUG" ]; then
+            printf '%s' "$GITHUB_APP_SLUG" | npx wrangler secret put GITHUB_APP_SLUG --name "$WORKER_NAME"
+          fi
+          if [ -n "$GITHUB_APP_WEBHOOK_SECRET" ]; then
+            printf '%s' "$GITHUB_APP_WEBHOOK_SECRET" | npx wrangler secret put GITHUB_APP_WEBHOOK_SECRET --name "$WORKER_NAME"
+          fi
+          if [ -n "$GITHUB_APP_ID" ]; then
+            printf '%s' "$GITHUB_APP_ID" | npx wrangler secret put GITHUB_APP_ID --name "$WORKER_NAME"
+          fi
+          if [ -n "$GITHUB_APP_PRIVATE_KEY" ]; then
+            printf '%s' "$GITHUB_APP_PRIVATE_KEY" | npx wrangler secret put GITHUB_APP_PRIVATE_KEY --name "$WORKER_NAME"
           fi
 
       - name: Register deployed branch in D1

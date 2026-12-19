@@ -22,6 +22,7 @@ Include steps to reproduce, affected files/commands, and potential impact so it 
 
 ### 1. Request Verification & Safe Diagnostics
 - **Ed25519 Signature Verification** (`src/discord/verify.ts`, `src/worker.ts`): Every incoming Discord HTTP Interaction (`POST`) is verified via Web Crypto (`Ed25519` / `NODE-ED25519`) against `DISCORD_PUBLIC_KEY` using `X-Signature-Ed25519` and `X-Signature-Timestamp`. Missing, malformed, or invalid signatures are rejected with `401`.
+- **GitHub Webhook HMAC-SHA256 & Signed Install State** (`src/github/webhook.ts`, `src/worker.ts`): Incoming `POST /github/webhook` requests are verified with Web Crypto HMAC-SHA256 (`X-Hub-Signature-256`) using constant-time comparison against `GITHUB_APP_WEBHOOK_SECRET`. The `/github/callback` install flow uses HMAC-signed, 15-minute expiring `state` tokens bound to `guild_id` and `user_id`.
 - **Non-Sensitive Health, Stats & Profile Sync** (`GET /`, `GET /health`, `GET /stats` in `src/worker.ts`, and `syncDiscordProfileIfNeeded` in `src/discord/profile.ts`): `/health` exposes only boolean configuration readiness flags (`publicKeyConfigured`, `tokenConfigured`, `clientIdConfigured`), Ed25519 runtime diagnostics, version, and branch name; `/stats` and the automated Discord Application profile sync (which runs only on the `release` branch) expose only anonymous aggregate counts (active servers, tracked accounts, tracked repos, active rules, and notifications sent) with no guild IDs, usernames, repository names, or secrets.
 
 ### 2. Encryption at Rest & Secret Redaction

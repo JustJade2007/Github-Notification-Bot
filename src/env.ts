@@ -8,6 +8,10 @@ export interface WorkerEnv {
   DISCORD_PUBLIC_KEY: string;
   ENCRYPTION_KEY?: string;
   GITHUB_TOKEN?: string;
+  GITHUB_APP_SLUG?: string;
+  GITHUB_APP_WEBHOOK_SECRET?: string;
+  GITHUB_APP_ID?: string;
+  GITHUB_APP_PRIVATE_KEY?: string;
   POLL_INTERVAL_SECONDS?: string;
   MAX_ACCOUNTS_PER_GUILD?: string;
   MAX_RULES_PER_GUILD?: string;
@@ -45,6 +49,14 @@ export function getPollSubrequestBudget(env: WorkerEnv): number {
   const parsed = Number.parseInt(env.POLL_SUBREQUEST_BUDGET ?? '38', 10);
   if (Number.isNaN(parsed)) return 38;
   return Math.min(48, Math.max(5, parsed));
+}
+
+export function getGitHubStateSecret(env: WorkerEnv): string {
+  return (
+    env.ENCRYPTION_KEY?.trim() ||
+    env.GITHUB_APP_WEBHOOK_SECRET?.trim() ||
+    `fallback-state-key:${env.DISCORD_CLIENT_ID}`
+  );
 }
 
 export async function getEncryptionKey(env: WorkerEnv): Promise<CryptoKey> {

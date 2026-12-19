@@ -18,7 +18,7 @@ import {
   getSubcommandAndOptions,
   type CommandHandler
 } from './types.js';
-import { buildSetupPanel } from './ui.js';
+import { buildSetupPanel, resolveSetupPanelOptions } from './ui.js';
 
 function resolveChannelId(
   pickedChannelId: string | null,
@@ -55,7 +55,9 @@ export const setupCommand: CommandHandler = {
 
     if (!channelId && !githubLogin && !pollInterval) {
       const accounts = await ctx.db.listTrackedAccounts(guildId);
-      return ephemeralMessage(buildSetupPanel(guildConfig, accounts));
+      const actor = getActorIdentity(interaction);
+      const panelOpts = await resolveSetupPanelOptions(ctx, guildId, actor.userId);
+      return ephemeralMessage(buildSetupPanel(guildConfig, accounts, undefined, panelOpts));
     }
 
     ctx.executionCtx.waitUntil(
