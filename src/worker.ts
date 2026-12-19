@@ -8,6 +8,7 @@ import {
 import { COMMAND_MAP } from './commands/registry.js';
 import {
   autocompleteResult,
+  ephemeralEmbed,
   ephemeralText,
   jsonResponse,
   type CommandContext
@@ -223,6 +224,24 @@ export default {
     }
 
     const db = new BotDatabase(env.DB);
+
+    if ((env.DEPLOY_BRANCH ?? 'release') === 'release') {
+      const deployStatus = await db.getDeployUpdatingStatus();
+      if (deployStatus.updating) {
+        if (interaction.type === InteractionType.APPLICATION_COMMAND_AUTOCOMPLETE) {
+          return autocompleteResult([]);
+        }
+        const versionNote = deployStatus.targetVersion
+          ? ` (updating to **v${deployStatus.targetVersion}**)`
+          : '';
+        return ephemeralEmbed({
+          color: 0xf39c12,
+          title: 'GitHub Notification Bot — Under Maintenance',
+          description: `The bot is currently under maintenance${versionNote}.\n\nPlease try again in about **5 minutes**.`,
+          footer: { text: `GitHub Notification Bot v${BOT_VERSION} • Maintenance Mode` }
+        });
+      }
+    }
 
     const isConfigBranchInteraction =
       interaction.data?.name === 'config' &&
