@@ -10,6 +10,10 @@ All notable changes to this project will be documented in this file.
   - Added DM workspace scoping (`dm:<userId>`) and Worker interaction forwarding so DM users who opt into a beta branch (e.g. `/config branch BETA`) are routed to that branch Worker.
   - Excluded `dm:%` workspaces from `configuredServers` in `BotDatabase.getGlobalStats()` (exposed separately as `dmUsers`) and guarded `release` polling against DM workspaces.
 
+### Fixed
+- **Non-`release` Branch Deploy Workflow** (`.github/workflows/ci-deploy.yml`):
+  - Updated `deploy` job `if:` condition to include `always() && needs.ci.result == 'success'` so `BETA` and feature branches still deploy when `mark-release-updating` is skipped.
+
 ## [1.0.7] - 2026-12-19
 
 ### Fixed
