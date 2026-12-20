@@ -9,7 +9,12 @@ import { channelCommand, pollCommand, setupCommand } from '../src/commands/setup
 import { accountCommand } from '../src/commands/account.js';
 import type { CommandContext } from '../src/commands/types.js';
 import { BotDatabase } from '../src/db/database.js';
-import { InteractionResponseType, InteractionType, type APIInteraction } from '../src/discord/types.js';
+import {
+  InteractionResponseType,
+  InteractionType,
+  type APIInteraction,
+  type APIInteractionOption
+} from '../src/discord/types.js';
 import type { WorkerEnv } from '../src/env.js';
 import { GitHubClient } from '../src/github/client.js';
 import { GitHubPoller } from '../src/github/poller.js';
@@ -117,7 +122,7 @@ function createEnv(d1: D1Database, overrides: Partial<WorkerEnv> = {}): WorkerEn
 function createDmInteraction(
   userId: string,
   name: string,
-  options: APIInteraction['data'] extends infer D ? D extends { options?: infer O } ? O : never : never = []
+  options: APIInteractionOption[] = []
 ): APIInteraction {
   return {
     id: `int-${Date.now()}`,
@@ -148,7 +153,9 @@ describe('Personal DM Notifications (BETA)', () => {
     const github = new GitHubClient();
     vi.spyOn(github, 'validateAccount').mockResolvedValue({
       login: 'JustJade2007',
-      accountType: 'user'
+      accountType: 'user',
+      avatarUrl: 'https://avatars.githubusercontent.com/u/1',
+      htmlUrl: 'https://github.com/JustJade2007'
     });
     vi.spyOn(github, 'fetchRepoDefaultBranch').mockResolvedValue('main');
     vi.spyOn(github, 'fetchRateLimit').mockResolvedValue({
@@ -357,7 +364,7 @@ describe('Personal DM Notifications (BETA)', () => {
           id: '201',
           type: 'PushEvent',
           actor: { login: 'octocat' },
-          repo: { id: 1, name: 'octocat/Test-Repo', url: 'https://api.github.com/repos/octocat/Test-Repo' },
+          repo: { name: 'octocat/Test-Repo', url: 'https://api.github.com/repos/octocat/Test-Repo' },
           payload: {
             ref: 'refs/heads/main',
             size: 1,
@@ -488,7 +495,7 @@ describe('Personal DM Notifications (BETA)', () => {
           id: '202',
           type: 'PushEvent',
           actor: { login: 'octocat' },
-          repo: { id: 1, name: 'octocat/Test-Repo', url: 'https://api.github.com/repos/octocat/Test-Repo' },
+          repo: { name: 'octocat/Test-Repo', url: 'https://api.github.com/repos/octocat/Test-Repo' },
           payload: {
             ref: 'refs/heads/main',
             size: 1,

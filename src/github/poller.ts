@@ -1,5 +1,5 @@
 import type { BotDatabase } from '../db/database.js';
-import { isDmScope } from '../discord/scope.js';
+import { DM_POLL_INTERVAL_SECONDS, isDmScope } from '../discord/scope.js';
 import {
   ALL_EVENT_TYPES,
   ruleMatchesEventType,
@@ -10,7 +10,9 @@ import {
   type TrackedAccount
 } from '../db/types.js';
 import {
+  DiscordDmError,
   DiscordWebhookError,
+  sendDirectMessage,
   sendWebhookNotification,
   type WebhookNotificationPayload
 } from '../discord/api.js';
@@ -213,16 +215,23 @@ export class GitHubPoller {
       const now = Date.now();
       const runningBranch = (this.env.DEPLOY_BRANCH ?? 'release').trim().toLowerCase();
 
-      if (!guildId && isReleaseWorker) {
-        const drained = await this.drainPendingNotifications(encryptionKey, budget, errors);
+      if (!guildId) {
+        const drained = await this.drainPendingNotifications(
+          encryptionKey,
+          budget,
+          errors,
+          isReleaseWorker
+        );
         notificationsSent += drained;
 
-        const lastPruneRaw = await this.db.getMeta('last_seen_prune_at');
-        const lastPruneMs = lastPruneRaw ? Date.parse(lastPruneRaw) : Number.NaN;
-        if (Number.isNaN(lastPruneMs) || now - lastPruneMs >= DAILY_PRUNE_INTERVAL_MS) {
-          await this.db.pruneSeenItems(30);
-          await this.db.pruneExhaustedPendingNotifications(MAX_PENDING_ATTEMPTS);
-          await this.db.setMeta('last_seen_prune_at', new Date(now).toISOString());
+        if (isReleaseWorker) {
+          const lastPruneRaw = await this.db.getMeta('last_seen_prune_at');
+          const lastPruneMs = lastPruneRaw ? Date.parse(lastPruneRaw) : Number.NaN;
+          if (Number.isNaN(lastPruneMs) || now - lastPruneMs >= DAILY_PRUNE_INTERVAL_MS) {
+            await this.db.pruneSeenItems(30);
+            await this.db.pruneExhaustedPendingNotifications(MAX_PENDING_ATTEMPTS);
+            await this.db.setMeta('last_seen_prune_at', new Date(now).toISOString());
+          }
         }
       }
 
@@ -252,7 +261,10 @@ export class GitHubPoller {
           }
         }
 
-        const intervalMs = (guildConfig.pollIntervalSeconds || defaultPollInterval) * 1000;
+        const effectiveIntervalSec = isDmScope(account.guildId)
+          ? DM_POLL_INTERVAL_SECONDS
+          : guildConfig.pollIntervalSeconds || defaultPollInterval;
+        const intervalMs = effectiveIntervalSec * 1000;
         const lastPolledMs = account.lastPolledAt ? Date.parse(account.lastPolledAt) : 0;
         if (!force && lastPolledMs && now - lastPolledMs < intervalMs - 10_000) {
           continue;
@@ -323,7 +335,8 @@ export class GitHubPoller {
   private async drainPendingNotifications(
     encryptionKey: CryptoKey,
     budget: SubrequestBudget,
-    errors: string[]
+    errors: string[],
+    isReleaseWorker = true
   ): Promise<number> {
     const nowIso = new Date().toISOString();
     const due = await this.db.listDuePendingNotifications(
@@ -334,23 +347,37 @@ export class GitHubPoller {
     let sent = 0;
 
     for (const item of due) {
+      if (isReleaseWorker && isDmScope(item.guildId)) continue;
+      if (!isReleaseWorker && !isDmScope(item.guildId)) continue;
       if (!budget.hasRemaining(1)) break;
 
       try {
-        const token = await decryptSecret(item.webhookTokenEnc, encryptionKey);
         const payload = JSON.parse(item.payloadJson) as WebhookNotificationPayload;
-        await sendWebhookNotification(item.webhookId, token, payload, {
-          maxRetries: 1,
-          onSubrequest: () => budget.consume(1)
-        });
+        if (item.webhookId === '__dm__') {
+          await sendDirectMessage(this.env.DISCORD_TOKEN, item.channelId, payload, {
+            maxRetries: 1,
+            onSubrequest: () => budget.consume(1)
+          });
+        } else {
+          const token = await decryptSecret(item.webhookTokenEnc, encryptionKey);
+          await sendWebhookNotification(item.webhookId, token, payload, {
+            maxRetries: 1,
+            onSubrequest: () => budget.consume(1)
+          });
+        }
         await this.db.deletePendingNotification(item.id);
         sent += 1;
       } catch (error) {
         if (error instanceof SubrequestBudgetExceededError) {
           break;
         }
+        if (error instanceof DiscordDmError && error.status === 403) {
+          await this.db.disableAllRulesForGuild(item.guildId);
+          await this.db.deletePendingNotification(item.id);
+          continue;
+        }
         if (
-          error instanceof DiscordWebhookError &&
+          (error instanceof DiscordWebhookError || error instanceof DiscordDmError) &&
           error.status >= 400 &&
           error.status < 500 &&
           error.status !== 429
@@ -398,6 +425,9 @@ export class GitHubPoller {
       } catch (error) {
         logger.warn(`Failed to decrypt guild GitHub token for ${guildConfig.guildId}:`, error);
       }
+    }
+    if (isDmScope(guildConfig.guildId)) {
+      return undefined;
     }
     return this.env.GITHUB_TOKEN?.trim() || undefined;
   }
@@ -461,13 +491,29 @@ export class GitHubPoller {
     encryptionKey: CryptoKey,
     budget: SubrequestBudget
   ): Promise<{ sent: number; detail: string; errors: string[] }> {
+    const isDm = isDmScope(account.guildId);
     const token = await this.resolveToken(guildConfig, encryptionKey);
     const rules = await this.db.listRulesForAccount(account.id);
     const errors: string[] = [];
     let sentCount = 0;
     let matchedCount = 0;
 
-    if (account.baselineInitialized) {
+    if (isDm && !token) {
+      await notifyGuildAdminOfMissingSetup(this.db, this.env, {
+        guildId: account.guildId,
+        context: 'Personal GitHub PAT Required for DM Notifications',
+        errorMessage: `DM polling for "${account.githubLogin}" is paused until you set your own GitHub Personal Access Token.`,
+        dedupeKey: 'setup:missing_pat',
+        nextSteps: buildMissingPatSteps(Boolean(this.env.GITHUB_APP_SLUG?.trim()))
+      });
+      return {
+        sent: 0,
+        detail: `${account.githubLogin}: skipped DM poll (personal GitHub PAT required)`,
+        errors: []
+      };
+    }
+
+    if (account.baselineInitialized && !isDm) {
       if (rules.some((r) => r.enabled && !r.channelId && !guildConfig.defaultChannelId)) {
         await notifyGuildAdminOfMissingSetup(this.db, this.env, {
           guildId: account.guildId,
