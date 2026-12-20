@@ -98,4 +98,16 @@ describe('GitHubClient.fetchAccountEvents 403 & fallback handling', () => {
     expect(thirdCallUrl).toContain('/users/JustJade2007/events/public');
     expect(thirdCallHeaders.Authorization).toBeUndefined();
   });
+
+  it('returns [] without throwing on 404 or 409 in fetchRecentRepoCommits and fetchRepoBranches', async () => {
+    vi.spyOn(globalThis, 'fetch')
+      .mockResolvedValueOnce(new Response('Not Found', { status: 404 }))
+      .mockResolvedValueOnce(new Response(JSON.stringify({ message: 'Git Repository is empty.' }), { status: 409 }))
+      .mockResolvedValueOnce(new Response('Not Found', { status: 404 }));
+
+    const client = new GitHubClient();
+    await expect(client.fetchRecentRepoCommits('JustJade2007/Test-Repo', 'ghp_tok', 'missing')).resolves.toEqual([]);
+    await expect(client.fetchRecentRepoCommits('JustJade2007/Empty-Repo', 'ghp_tok')).resolves.toEqual([]);
+    await expect(client.fetchRepoBranches('JustJade2007/Missing-Repo', 'ghp_tok')).resolves.toEqual([]);
+  });
 });
