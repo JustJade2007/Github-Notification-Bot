@@ -156,6 +156,7 @@ export interface PaginatedResult<T> {
 
 export interface GlobalStats {
   configuredServers: number;
+  dmUsers: number;
   trackedAccounts: number;
   trackedRepos: number;
   activeRules: number;

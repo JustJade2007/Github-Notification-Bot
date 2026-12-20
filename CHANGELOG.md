@@ -2,6 +2,14 @@
 
 All notable changes to this project will be documented in this file.
 
+## [1.0.8] - 2026-12-19
+
+### Added
+- **DM Branch Selection & Routing Support** (`src/discord/scope.ts`, `src/commands/definitions.ts`, `src/commands/config.ts`, `src/worker.ts`):
+  - Enabled Discord Bot DM command contexts (`contexts: [0, 1]`) so users can run `/config branch` directly in DMs with the bot.
+  - Added DM workspace scoping (`dm:<userId>`) and Worker interaction forwarding so DM users who opt into a beta branch (e.g. `/config branch BETA`) are routed to that branch Worker.
+  - Excluded `dm:%` workspaces from `configuredServers` in `BotDatabase.getGlobalStats()` (exposed separately as `dmUsers`) and guarded `release` polling against DM workspaces.
+
 ## [1.0.7] - 2026-12-19
 
 ### Fixed
