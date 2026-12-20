@@ -35,6 +35,7 @@ const sampleGuildConfig: GuildConfig = {
   adminRoleId: null,
   githubTokenEnc: null,
   pollIntervalSeconds: 120,
+  deployBranch: 'release',
   createdAt: '2026-01-01T00:00:00Z',
   updatedAt: '2026-01-01T00:00:00Z'
 };
@@ -155,7 +156,7 @@ describe('interactive Discord UI builders', () => {
         type: 3,
         token: 'tok',
         guild_id: '100',
-        member: { permissions: '32', user: { id: '500', username: 'mod' } },
+        member: { permissions: '32', roles: [], user: { id: '500', username: 'mod' } },
         data: { custom_id: 'ui:setup:set_pat' }
       },
       mockCtx
@@ -175,7 +176,7 @@ describe('interactive Discord UI builders', () => {
         type: 3,
         token: 'tok',
         guild_id: '100',
-        member: { permissions: '8', user: { id: '500', username: 'admin' } },
+        member: { permissions: '8', roles: [], user: { id: '500', username: 'admin' } },
         data: { custom_id: 'ui:setup:set_pat' }
       },
       mockCtx
