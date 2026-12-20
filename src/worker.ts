@@ -18,6 +18,7 @@ import { BotDatabase } from './db/database.js';
 import { appendBetaWipToPayload, setActiveDeployBranch } from './discord/api.js';
 import { notifyGuildAdminOfError, recordLastGuildAdmin } from './discord/errorNotifier.js';
 import { isBotAdmin } from './discord/permissions.js';
+import { resolveInteractionScope } from './discord/scope.js';
 import {
   InteractionResponseType,
   InteractionType,
@@ -247,32 +248,35 @@ export default {
       interaction.data?.name === 'config' &&
       interaction.data?.options?.[0]?.name === 'branch';
 
+    const scope = resolveInteractionScope(interaction);
     if (
       !request.headers.get('X-Routed-Branch') &&
-      interaction.guild_id &&
+      scope &&
       !isConfigBranchInteraction
     ) {
-      const guildCfg = await db.getGuildConfig(interaction.guild_id);
-      if (!guildCfg) {
-        executionCtx.waitUntil(
-          sendWelcomeDmIfNeeded(
-            db,
-            env,
-            interaction.guild_id,
-            interaction.member?.user?.id
-          ).catch(() => undefined)
-        );
-      } else if (interaction.member?.user?.id && isBotAdmin(interaction.member, guildCfg)) {
-        executionCtx.waitUntil(
-          recordLastGuildAdmin(db, interaction.guild_id, interaction.member.user.id).catch(
-            () => undefined
-          )
-        );
+      const guildCfg = await db.getGuildConfig(scope.scopeId);
+      if (!scope.isDm) {
+        if (!guildCfg) {
+          executionCtx.waitUntil(
+            sendWelcomeDmIfNeeded(
+              db,
+              env,
+              scope.scopeId,
+              interaction.member?.user?.id
+            ).catch(() => undefined)
+          );
+        } else if (interaction.member?.user?.id && isBotAdmin(interaction.member, guildCfg)) {
+          executionCtx.waitUntil(
+            recordLastGuildAdmin(db, scope.scopeId, interaction.member.user.id).catch(
+              () => undefined
+            )
+          );
+        }
       }
       if (guildCfg && guildCfg.deployBranch && guildCfg.deployBranch !== 'release') {
         const target = await db.getDeployedBranch(guildCfg.deployBranch);
         if (!target) {
-          await db.setGuildDeployBranch(interaction.guild_id, 'release');
+          await db.setGuildDeployBranch(scope.scopeId, 'release');
         } else {
           try {
             const forwardHeaders: Record<string, string> = {
@@ -283,7 +287,6 @@ export default {
             const ts = request.headers.get('X-Signature-Timestamp');
             if (sig) forwardHeaders['X-Signature-Ed25519'] = sig;
             if (ts) forwardHeaders['X-Signature-Timestamp'] = ts;
-
             const upstream = await fetch(`${target.workerUrl}/interactions`, {
               method: 'POST',
               headers: forwardHeaders,
@@ -306,6 +309,19 @@ export default {
           }
         }
       }
+    }
+
+    if (
+      scope?.isDm &&
+      (env.DEPLOY_BRANCH ?? 'release') === 'release' &&
+      interaction.type === InteractionType.APPLICATION_COMMAND &&
+      ['setup', 'channel', 'poll', 'account', 'rule', 'settings', 'history', 'status'].includes(
+        interaction.data?.name ?? ''
+      )
+    ) {
+      return ephemeralText(
+        'Personal DM notifications are currently in BETA. Run `/config branch BETA` in this DM to opt in!'
+      );
     }
 
     const github = new GitHubClient();

@@ -138,5 +138,7 @@ export interface APICommandOptionDefinition {
 export interface APICommandDefinition {
   name: string;
   description: string;
+  contexts?: number[];
+  integration_types?: number[];
   options?: APICommandOptionDefinition[];
 }

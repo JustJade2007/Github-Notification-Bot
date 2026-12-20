@@ -1,4 +1,5 @@
 import { isBotAdmin, isStrictAdmin } from '../discord/permissions.js';
+import { DM_POLL_INTERVAL_SECONDS, resolveInteractionScope } from '../discord/scope.js';
 import { InteractionResponseType } from '../discord/types.js';
 import { getDefaultPollInterval, getEncryptionKey } from '../env.js';
 import { encryptSecret } from '../utils/crypto.js';
@@ -45,14 +46,70 @@ export const configCommand: CommandHandler = {
   },
 
   async execute(interaction, ctx) {
-    if (!interaction.guild_id) {
-      return ephemeralText('This command can only be used inside a Discord server.');
+    const scope = resolveInteractionScope(interaction);
+    if (!scope) {
+      return ephemeralText('Unable to determine server or DM user scope.');
     }
 
-    const guildId = interaction.guild_id;
-    const guildConfig = await ctx.db.ensureGuildConfig(guildId, getDefaultPollInterval(ctx.env));
+    const scopeId = scope.scopeId;
+    const guildConfig = await ctx.db.ensureGuildConfig(
+      scopeId,
+      scope.isDm ? DM_POLL_INTERVAL_SECONDS : getDefaultPollInterval(ctx.env)
+    );
     const { subcommand, options } = getSubcommandAndOptions(interaction);
     const actor = getActorIdentity(interaction);
+
+    if (scope.isDm) {
+      if (subcommand !== 'branch') {
+        return ephemeralText(
+          'Personal DM notifications are currently in BETA. Run `/config branch BETA` in this DM to opt in!'
+        );
+      }
+
+      const requested = getStringOption(options, 'branch')?.trim();
+      const deployed = await ctx.db.listDeployedBranches();
+      const available = ['release', ...deployed.map((b) => b.branch).filter((b) => b !== 'release')];
+
+      if (!requested) {
+        return ephemeralText(
+          `Your DM bot branch: \`${guildConfig.deployBranch}\`\nAvailable branches: ${available.map((b) => `\`${b}\``).join(', ')}`
+        );
+      }
+
+      if (requested.toLowerCase() === 'release') {
+        await ctx.db.setGuildDeployBranch(scopeId, 'release');
+        await ctx.db.recordAuditLog({
+          guildId: scopeId,
+          userId: actor.userId,
+          userTag: actor.userTag,
+          action: 'DEPLOY_BRANCH_UPDATED',
+          details: 'Switched DM bot branch to release'
+        });
+        return ephemeralText('Your DM bot branch set to **`release`** (default stable).');
+      }
+
+      const target = await ctx.db.getDeployedBranch(requested);
+      if (!target) {
+        return ephemeralText(
+          `Branch \`${requested}\` is not currently deployed.\nAvailable branches: ${available.map((b) => `\`${b}\``).join(', ')}`
+        );
+      }
+
+      await ctx.db.setGuildDeployBranch(scopeId, target.branch);
+      await ctx.db.recordAuditLog({
+        guildId: scopeId,
+        userId: actor.userId,
+        userTag: actor.userTag,
+        action: 'DEPLOY_BRANCH_UPDATED',
+        details: `Switched DM bot branch to ${target.branch}`
+      });
+
+      return ephemeralText(
+        `Your DM bot branch set to **\`${target.branch}\`**. It will automatically revert to \`release\` when that branch is merged or deleted.`
+      );
+    }
+
+    const guildId = scopeId;
 
     if (subcommand === 'poll-interval') {
       if (!isBotAdmin(interaction.member, guildConfig)) {

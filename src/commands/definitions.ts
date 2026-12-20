@@ -5,7 +5,7 @@ import {
   type APICommandDefinition
 } from '../discord/types.js';
 
-export const COMMAND_DEFINITIONS: APICommandDefinition[] = [
+const BASE_COMMAND_DEFINITIONS: APICommandDefinition[] = [
   {
     name: 'setup',
     description: 'Quickly configure default notification channel and first GitHub account',
@@ -573,3 +573,10 @@ export const COMMAND_DEFINITIONS: APICommandDefinition[] = [
     ]
   }
 ];
+
+export const COMMAND_DEFINITIONS: APICommandDefinition[] = BASE_COMMAND_DEFINITIONS.map(
+  (cmd) => ({
+    ...cmd,
+    contexts: cmd.contexts ?? [0, 1]
+  })
+);
