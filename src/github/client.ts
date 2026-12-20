@@ -753,6 +753,9 @@ export class GitHubClient {
   ): Promise<RepoBranchRecord[]> {
     const endpoint = `${GITHUB_API_BASE}/repos/${repoFullName}/branches?per_page=20`;
     const res = await this.fetchWithAuthFallback(endpoint, token);
+    if (res.status === 404 || res.status === 409) {
+      return [];
+    }
     if (!res.ok) {
       throw new Error(
         `GitHub branches API returned ${res.status} for ${repoFullName} (rate remaining: ${this.rateLimit.remaining}/${this.rateLimit.limit})`
@@ -775,6 +778,9 @@ export class GitHubClient {
     const shaQuery = branch ? `&sha=${encodeURIComponent(branch)}` : '';
     const endpoint = `${GITHUB_API_BASE}/repos/${repoFullName}/commits?per_page=5${shaQuery}`;
     const res = await this.fetchWithAuthFallback(endpoint, token);
+    if (res.status === 404 || res.status === 409) {
+      return [];
+    }
     if (!res.ok) {
       throw new Error(
         `GitHub commits API returned ${res.status} for ${repoFullName} (rate remaining: ${this.rateLimit.remaining}/${this.rateLimit.limit})`

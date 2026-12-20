@@ -2,6 +2,12 @@
 
 All notable changes to this project will be documented in this file.
 
+## [1.0.7] - 2026-12-19
+
+### Fixed
+- **Graceful `404`/`409` Handling in Repo Commit & Branch Polling** (`src/github/client.ts`):
+  - Treated HTTP `404` (missing branch or deleted/inaccessible repo) and `409` (empty repository) in `fetchRecentRepoCommits()` and `fetchRepoBranches()` as `[]` instead of throwing errors that triggered false-positive Admin Error Alert DMs.
+
 ## [1.0.6] - 2026-12-19
 
 ### Added
