@@ -377,4 +377,113 @@ describe('Public website stats API (/stats and /api/stats)', () => {
     expect(cmdBody.data.embeds[0]?.description).toContain('v1.0.6');
     expect(cmdBody.data.embeds[0]?.description).toContain('5 minutes');
   });
+
+  it('supports DM /config branch selection, routes DM interactions to BETA, and excludes dm:% from server count', async () => {
+    const sqlite = new Database(':memory:');
+    openDbs.push(sqlite);
+    const d1 = createMockD1(sqlite);
+    const db = new BotDatabase(d1);
+
+    await db.ensureGuildConfig('guild-real-1', 300);
+    await db.upsertDeployedBranch({
+      branch: 'BETA',
+      workerName: 'github-notification-bot-b-beta',
+      workerUrl: 'https://beta-worker.example.com',
+      commitSha: 'abc123'
+    });
+
+    const keyPair = (await crypto.subtle.generateKey('Ed25519', true, ['sign', 'verify'])) as CryptoKeyPair;
+    const pubRaw = new Uint8Array(await crypto.subtle.exportKey('raw', keyPair.publicKey));
+    const pubHex = Array.from(pubRaw)
+      .map((b) => b.toString(16).padStart(2, '0'))
+      .join('');
+
+    const env: WorkerEnv = {
+      ...createEnv(d1),
+      DISCORD_PUBLIC_KEY: pubHex,
+      DEPLOY_BRANCH: 'release'
+    };
+
+    const signInteraction = async (payload: unknown): Promise<Request> => {
+      const timestamp = String(Math.floor(Date.now() / 1000));
+      const body = JSON.stringify(payload);
+      const message = new TextEncoder().encode(timestamp + body);
+      const sig = new Uint8Array(await crypto.subtle.sign('Ed25519', keyPair.privateKey, message));
+      const sigHex = Array.from(sig)
+        .map((b) => b.toString(16).padStart(2, '0'))
+        .join('');
+      return new Request('https://example.com/interactions', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'X-Signature-Ed25519': sigHex,
+          'X-Signature-Timestamp': timestamp
+        },
+        body
+      });
+    };
+
+    const branchRes = await worker.fetch(
+      await signInteraction({
+        id: '10',
+        application_id: '2',
+        type: InteractionType.APPLICATION_COMMAND,
+        token: 't',
+        user: { id: '999888777', username: 'dmtester' },
+        data: {
+          name: 'config',
+          options: [
+            {
+              name: 'branch',
+              type: 1,
+              options: [{ name: 'branch', type: 3, value: 'BETA' }]
+            }
+          ]
+        }
+      }),
+      env,
+      dummyCtx
+    );
+    expect(branchRes.status).toBe(200);
+    const branchBody = (await branchRes.json()) as { data: { content: string } };
+    expect(branchBody.data.content).toContain('BETA');
+
+    const dmCfg = await db.getGuildConfig('dm:999888777');
+    expect(dmCfg?.deployBranch).toBe('BETA');
+
+    const globalStats = await db.getGlobalStats();
+    expect(globalStats.configuredServers).toBe(1);
+    expect(globalStats.dmUsers).toBe(1);
+
+    const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = typeof input === 'string' ? input : input.toString();
+      expect(url).toBe('https://beta-worker.example.com/interactions');
+      expect((init?.headers as Record<string, string>)['X-Routed-Branch']).toBe('BETA');
+      return new Response(
+        JSON.stringify({
+          type: InteractionResponseType.CHANNEL_MESSAGE_WITH_SOURCE,
+          data: { content: 'Handled by BETA', flags: 64 }
+        }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } }
+      );
+    });
+    vi.stubGlobal('fetch', fetchMock);
+
+    const forwardedRes = await worker.fetch(
+      await signInteraction({
+        id: '11',
+        application_id: '2',
+        type: InteractionType.APPLICATION_COMMAND,
+        token: 't',
+        user: { id: '999888777', username: 'dmtester' },
+        data: { name: 'setup' }
+      }),
+      env,
+      dummyCtx
+    );
+    expect(forwardedRes.status).toBe(200);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    const forwardedBody = (await forwardedRes.json()) as { data: { content: string } };
+    expect(forwardedBody.data.content).toBe('Handled by BETA');
+  });
 });

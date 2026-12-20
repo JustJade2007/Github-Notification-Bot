@@ -1,4 +1,5 @@
 import type { BotDatabase } from '../db/database.js';
+import { isDmScope } from '../discord/scope.js';
 import {
   ALL_EVENT_TYPES,
   ruleMatchesEventType,
@@ -234,6 +235,9 @@ export class GitHubPoller {
       const dueAccounts: Array<{ account: TrackedAccount; guildConfig: GuildConfig }> = [];
 
       for (const account of accounts) {
+        if (isReleaseWorker && isDmScope(account.guildId)) {
+          continue;
+        }
         let guildConfig = guildCache.get(account.guildId);
         if (guildConfig === undefined) {
           guildConfig = await this.db.getGuildConfig(account.guildId);

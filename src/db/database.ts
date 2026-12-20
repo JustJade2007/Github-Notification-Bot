@@ -957,6 +957,7 @@ export class BotDatabase {
     const since24h = new Date(nowMs - 24 * 60 * 60 * 1000).toISOString();
     const [
       serversRow,
+      dmUsersRow,
       accountsRow,
       rulesRow,
       notificationsRow,
@@ -964,7 +965,12 @@ export class BotDatabase {
       historyRepos,
       includeRules
     ] = await Promise.all([
-      this.db.prepare('SELECT COUNT(*) AS cnt FROM guild_configs').first<{ cnt: number }>(),
+      this.db
+        .prepare("SELECT COUNT(*) AS cnt FROM guild_configs WHERE guild_id NOT LIKE 'dm:%'")
+        .first<{ cnt: number }>(),
+      this.db
+        .prepare("SELECT COUNT(*) AS cnt FROM guild_configs WHERE guild_id LIKE 'dm:%'")
+        .first<{ cnt: number }>(),
       this.db
         .prepare('SELECT COUNT(DISTINCT LOWER(github_login)) AS cnt FROM tracked_accounts')
         .first<{ cnt: number }>(),
@@ -1011,6 +1017,7 @@ export class BotDatabase {
 
     return {
       configuredServers: serversRow?.cnt ?? 0,
+      dmUsers: dmUsersRow?.cnt ?? 0,
       trackedAccounts: accountsRow?.cnt ?? 0,
       trackedRepos: repoSet.size,
       activeRules: rulesRow?.cnt ?? 0,
