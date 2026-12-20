@@ -6,8 +6,11 @@ import {
   type RepoMode
 } from '../db/types.js';
 import {
+  DiscordDmError,
+  createDmChannel,
   editInteractionResponse,
   ensureChannelWebhook,
+  sendDirectMessage,
   sendWebhookNotification
 } from '../discord/api.js';
 import {
@@ -16,7 +19,11 @@ import {
   renderMessageContent,
   resolveColorHex
 } from '../discord/embeds.js';
-import { isBotAdmin } from '../discord/permissions.js';
+import {
+  DM_POLL_INTERVAL_SECONDS,
+  hasScopeAdminPermission,
+  resolveInteractionScope
+} from '../discord/scope.js';
 import { getDefaultPollInterval, getEncryptionKey, getMaxRulesPerGuild } from '../env.js';
 import { matchRules } from '../rules/matcher.js';
 import { buildSimulatedUpdate, explainRuleMismatch } from '../rules/simulator.js';
@@ -103,14 +110,15 @@ function parseRoleIds(primaryRoleId: string | null, extraRolesRaw: string | null
 export const ruleCommand: CommandHandler = {
   name: 'rule',
   async autocomplete(interaction, ctx) {
-    if (!interaction.guild_id) return autocompleteResult([]);
+    const scope = resolveInteractionScope(interaction);
+    if (!scope) return autocompleteResult([]);
     const { options } = getSubcommandAndOptions(interaction);
     const focused = getFocusedOption(options);
     if (!focused) return autocompleteResult([]);
     const query = focused.value.toLowerCase();
 
     if (focused.name === 'account') {
-      const accounts = await ctx.db.listTrackedAccounts(interaction.guild_id);
+      const accounts = await ctx.db.listTrackedAccounts(scope.scopeId);
       return autocompleteResult(
         accounts
           .filter((a) => a.githubLogin.toLowerCase().includes(query))
@@ -120,7 +128,7 @@ export const ruleCommand: CommandHandler = {
     }
 
     if (focused.name === 'rule') {
-      const rules = await ctx.db.listRulesForGuild(interaction.guild_id);
+      const rules = await ctx.db.listRulesForGuild(scope.scopeId);
       return autocompleteResult(
         rules
           .filter((r) => r.name.toLowerCase().includes(query))
@@ -156,12 +164,17 @@ export const ruleCommand: CommandHandler = {
   },
 
   async execute(interaction, ctx) {
-    if (!interaction.guild_id) {
-      return ephemeralText('This command can only be used inside a Discord server.');
+    const scope = resolveInteractionScope(interaction);
+    if (!scope) {
+      return ephemeralText('Unable to determine server or DM user scope.');
     }
 
-    const guildId = interaction.guild_id;
-    const guildConfig = await ctx.db.ensureGuildConfig(guildId, getDefaultPollInterval(ctx.env));
+    const guildId = scope.scopeId;
+    const isDm = scope.isDm;
+    const guildConfig = await ctx.db.ensureGuildConfig(
+      guildId,
+      isDm ? DM_POLL_INTERVAL_SECONDS : getDefaultPollInterval(ctx.env)
+    );
     const { subcommand, options } = getSubcommandAndOptions(interaction);
 
     if (subcommand === 'list') {
@@ -178,7 +191,11 @@ export const ruleCommand: CommandHandler = {
           .map((r) => {
             const status = r.enabled ? 'Enabled' : 'Disabled';
             const targetChannel = r.channelId ?? guildConfig.defaultChannelId;
-            const channelText = targetChannel ? `<#${targetChannel}>` : 'No channel';
+            const channelText = isDm
+              ? 'Direct Messages'
+              : targetChannel
+                ? `<#${targetChannel}>`
+                : 'No channel';
             const repoText =
               r.repoMode === 'all'
                 ? 'All repos'
@@ -195,17 +212,20 @@ export const ruleCommand: CommandHandler = {
               r.pingCooldownMinutes > 0 ? `${r.pingCooldownMinutes}m` : 'Off';
             const scopeText =
               r.accountScope === 'activity' ? "user's edits" : "user's repos";
+            const deliveryLine = isDm
+              ? `Delivery: ${channelText} • Branches: ${branchText}`
+              : `Channel: ${channelText} • Pings: ${rolesText} (Cooldown: ${cooldownText}) • Branches: ${branchText}`;
             return [
               `**${r.name}** [${status}] — Account: \`${r.accountLogin ?? r.accountId}\` (${scopeText})`,
               `Events: \`${r.events.join(', ')}\` • Repos: ${repoText}`,
-              `Channel: ${channelText} • Pings: ${rolesText} (Cooldown: ${cooldownText}) • Branches: ${branchText}`
+              deliveryLine
             ].join('\n');
           })
           .join('\n\n')
       });
     }
 
-    if (!isBotAdmin(interaction.member, guildConfig)) {
+    if (!hasScopeAdminPermission(interaction, guildConfig)) {
       return ephemeralText(
         'You need Administrator, Manage Server, or the Bot Admin role to modify rules.'
       );
@@ -249,16 +269,18 @@ export const ruleCommand: CommandHandler = {
           branchMode: resolveDefaultBranchMode(explicitBranchMode, branchFilter),
           branchFilter,
           includePrereleases: getBooleanOption(options, 'include_prereleases') ?? false,
-          roleIds: parseRoleIds(
-            getStringOption(options, 'role'),
-            getStringOption(options, 'extra_roles')
-          ),
-          pingCooldownMinutes: getIntegerOption(options, 'ping_cooldown') ?? 30,
-          channelId,
+          roleIds: isDm
+            ? []
+            : parseRoleIds(
+                getStringOption(options, 'role'),
+                getStringOption(options, 'extra_roles')
+              ),
+          pingCooldownMinutes: isDm ? 0 : (getIntegerOption(options, 'ping_cooldown') ?? 30),
+          channelId: isDm ? null : channelId,
           embedColor: rawColor ? resolveColorHex(rawColor) : null,
           showPreviews: getBooleanOption(options, 'show_previews') ?? true,
           messageTemplate: getStringOption(options, 'message_template')?.trim() || null,
-          webhookName: getStringOption(options, 'webhook_name')?.trim() || null,
+          webhookName: isDm ? null : getStringOption(options, 'webhook_name')?.trim() || null,
           imageUrl: getStringOption(options, 'image_url')?.trim() || null,
           enabled: true
         });
@@ -301,8 +323,8 @@ export const ruleCommand: CommandHandler = {
             const includePrereleases = getBooleanOption(options, 'include_prereleases') ?? false;
             const roleId = getStringOption(options, 'role');
             const extraRoles = getStringOption(options, 'extra_roles');
-            const roleIds = parseRoleIds(roleId, extraRoles);
-            const pingCooldownMinutes = getIntegerOption(options, 'ping_cooldown') ?? 30;
+            const roleIds = isDm ? [] : parseRoleIds(roleId, extraRoles);
+            const pingCooldownMinutes = isDm ? 0 : (getIntegerOption(options, 'ping_cooldown') ?? 30);
             const messageTemplate = getStringOption(options, 'message_template')?.trim() || null;
             const rawColor = getStringOption(options, 'color')?.trim() || null;
             let embedColor: string | null = null;
@@ -317,7 +339,7 @@ export const ruleCommand: CommandHandler = {
             }
             const pickedChannel = getStringOption(options, 'channel');
             const rawChannelId = getStringOption(options, 'channel_id')?.trim() || null;
-            const webhookName = getStringOption(options, 'webhook_name')?.trim() || null;
+            const webhookName = isDm ? null : getStringOption(options, 'webhook_name')?.trim() || null;
             const showPreviews = getBooleanOption(options, 'show_previews') ?? true;
             const rawImageUrl = getStringOption(options, 'image_url')?.trim() || null;
             if (rawImageUrl && !rawImageUrl.startsWith('https://')) {
@@ -371,10 +393,12 @@ export const ruleCommand: CommandHandler = {
             let overrideWebhookId: string | null = null;
             let overrideWebhookTokenEnc: string | null = null;
 
-            if (pickedChannel) {
-              overrideChannelId = pickedChannel;
-            } else if (rawChannelId && /^\d{17,22}$/.test(rawChannelId)) {
-              overrideChannelId = rawChannelId;
+            if (!isDm) {
+              if (pickedChannel) {
+                overrideChannelId = pickedChannel;
+              } else if (rawChannelId && /^\d{17,22}$/.test(rawChannelId)) {
+                overrideChannelId = rawChannelId;
+              }
             }
 
             if (overrideChannelId) {
@@ -492,7 +516,9 @@ export const ruleCommand: CommandHandler = {
             const encryptionKey = await getEncryptionKey(ctx.env);
             const ghToken = guildConfig.githubTokenEnc
               ? await decryptSecret(guildConfig.githubTokenEnc, encryptionKey)
-              : ctx.env.GITHUB_TOKEN?.trim() || undefined;
+              : isDm
+                ? undefined
+                : ctx.env.GITHUB_TOKEN?.trim() || undefined;
 
             const fullRepo = repoInput.includes('/') ? repoInput : `${accountLogin}/${repoInput}`;
             const defaultBranch =
@@ -523,9 +549,36 @@ export const ruleCommand: CommandHandler = {
             }
 
             const embeds = buildUpdateEmbeds(simulated, existing);
-            const messageContent = renderMessageContent(simulated, existing);
+            const messageContent = renderMessageContent(simulated, existing, isDm);
 
             if (sendToChannel) {
+              if (isDm) {
+                let dmChannelId = guildConfig.defaultChannelId;
+                if (!dmChannelId) {
+                  dmChannelId = await createDmChannel(ctx.env.DISCORD_TOKEN, scope.userId);
+                  await ctx.db.setDefaultDmChannel(guildId, dmChannelId);
+                }
+                try {
+                  await sendDirectMessage(ctx.env.DISCORD_TOKEN, dmChannelId, {
+                    content: messageContent || undefined,
+                    embeds
+                  });
+                } catch (err) {
+                  if (err instanceof DiscordDmError && err.status === 403) {
+                    await editInteractionResponse(ctx.env.DISCORD_CLIENT_ID, interaction.token, {
+                      content:
+                        '**Result: MATCHED**, but Discord returned 403 (DMs closed or bot blocked). Enable DMs from server members in your Discord privacy settings.'
+                    });
+                    return;
+                  }
+                  throw err;
+                }
+                await editInteractionResponse(ctx.env.DISCORD_CLIENT_ID, interaction.token, {
+                  content: '**Result: MATCHED** — Simulated notification sent to your DMs.'
+                });
+                return;
+              }
+
               const targetChannelId = existing.channelId ?? guildConfig.defaultChannelId;
               if (!targetChannelId) {
                 await editInteractionResponse(ctx.env.DISCORD_CLIENT_ID, interaction.token, {
@@ -623,12 +676,14 @@ export const ruleCommand: CommandHandler = {
               }
             }
             if (includePrereleases !== null) patch.includePrereleases = includePrereleases;
-            if (extraRolesRaw?.trim().toLowerCase() === 'none') {
-              patch.roleIds = [];
-            } else if (roleId || extraRolesRaw !== null) {
-              patch.roleIds = parseRoleIds(roleId, extraRolesRaw);
+            if (!isDm) {
+              if (extraRolesRaw?.trim().toLowerCase() === 'none') {
+                patch.roleIds = [];
+              } else if (roleId || extraRolesRaw !== null) {
+                patch.roleIds = parseRoleIds(roleId, extraRolesRaw);
+              }
+              if (pingCooldown !== null) patch.pingCooldownMinutes = pingCooldown;
             }
-            if (pingCooldown !== null) patch.pingCooldownMinutes = pingCooldown;
             if (templateRaw !== null) {
               patch.messageTemplate =
                 templateRaw.trim().toLowerCase() === 'none' ? null : templateRaw.trim();

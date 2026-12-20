@@ -1,9 +1,16 @@
 import {
+  DiscordDmError,
+  createDmChannel,
   editInteractionResponse,
   ensureChannelWebhook,
+  sendDirectMessage,
   sendWebhookNotification
 } from '../discord/api.js';
-import { isBotAdmin } from '../discord/permissions.js';
+import {
+  DM_POLL_INTERVAL_SECONDS,
+  hasScopeAdminPermission,
+  resolveInteractionScope
+} from '../discord/scope.js';
 import { getDefaultPollInterval, getEncryptionKey, getMaxAccountsPerGuild } from '../env.js';
 import { GitHubPoller } from '../github/poller.js';
 import { decryptSecret } from '../utils/crypto.js';
@@ -34,13 +41,17 @@ function resolveChannelId(
 export const setupCommand: CommandHandler = {
   name: 'setup',
   async execute(interaction, ctx) {
-    if (!interaction.guild_id) {
-      return ephemeralText('This command can only be used inside a Discord server.');
+    const scope = resolveInteractionScope(interaction);
+    if (!scope) {
+      return ephemeralText('Unable to determine server or DM user scope.');
     }
 
-    const guildId = interaction.guild_id;
-    const guildConfig = await ctx.db.ensureGuildConfig(guildId, getDefaultPollInterval(ctx.env));
-    if (!isBotAdmin(interaction.member, guildConfig)) {
+    const guildId = scope.scopeId;
+    const guildConfig = await ctx.db.ensureGuildConfig(
+      guildId,
+      scope.isDm ? DM_POLL_INTERVAL_SECONDS : getDefaultPollInterval(ctx.env)
+    );
+    if (!hasScopeAdminPermission(interaction, guildConfig)) {
       return ephemeralText(
         'You need Administrator, Manage Server, or the Bot Admin role to run `/setup`.'
       );
@@ -67,29 +78,41 @@ export const setupCommand: CommandHandler = {
           const summaryLines: string[] = [];
 
           if (channelId) {
-            const ensured = await ensureChannelWebhook(
-              ctx.env.DISCORD_TOKEN,
-              ctx.env.DISCORD_CLIENT_ID,
-              guildId,
-              channelId,
-              encryptionKey,
-              guildConfig.defaultWebhookId,
-              guildConfig.defaultWebhookTokenEnc
-            );
-            await ctx.db.setDefaultChannelWebhook(
-              guildId,
-              channelId,
-              ensured.webhookId,
-              ensured.webhookTokenEnc
-            );
-            summaryLines.push(
-              `• Default channel set to <#${channelId}> (webhook auto-configured).`
-            );
+            if (scope.isDm) {
+              summaryLines.push(
+                '• Delivery is automatically set to **Direct Messages** (server channels are ignored in DMs).'
+              );
+            } else {
+              const ensured = await ensureChannelWebhook(
+                ctx.env.DISCORD_TOKEN,
+                ctx.env.DISCORD_CLIENT_ID,
+                guildId,
+                channelId,
+                encryptionKey,
+                guildConfig.defaultWebhookId,
+                guildConfig.defaultWebhookTokenEnc
+              );
+              await ctx.db.setDefaultChannelWebhook(
+                guildId,
+                channelId,
+                ensured.webhookId,
+                ensured.webhookTokenEnc
+              );
+              summaryLines.push(
+                `• Default channel set to <#${channelId}> (webhook auto-configured).`
+              );
+            }
           }
 
           if (pollInterval) {
-            await ctx.db.setPollInterval(guildId, pollInterval);
-            summaryLines.push(`• Poll interval set to **${pollInterval}s**.`);
+            if (scope.isDm) {
+              summaryLines.push(
+                '• Poll interval for personal DMs is fixed at **10 minutes (600s)**.'
+              );
+            } else {
+              await ctx.db.setPollInterval(guildId, pollInterval);
+              summaryLines.push(`• Poll interval set to **${pollInterval}s**.`);
+            }
           }
 
           if (githubLogin) {
@@ -103,16 +126,22 @@ export const setupCommand: CommandHandler = {
               const currentAccounts = await ctx.db.listTrackedAccounts(guildId);
               if (currentAccounts.length >= maxAccounts) {
                 summaryLines.push(
-                  `• Skipped adding \`${githubLogin}\`: server reached the maximum of **${maxAccounts}** tracked accounts.`
+                  `• Skipped adding \`${githubLogin}\`: reached the maximum of **${maxAccounts}** tracked accounts.`
                 );
               } else {
                 const token = guildConfig.githubTokenEnc
                   ? await decryptSecret(guildConfig.githubTokenEnc, encryptionKey)
-                  : ctx.env.GITHUB_TOKEN?.trim() || undefined;
+                  : scope.isDm
+                    ? undefined
+                    : ctx.env.GITHUB_TOKEN?.trim() || undefined;
                 const validated = await ctx.github.validateAccount(githubLogin, token);
                 await ctx.db.addTrackedAccount(guildId, validated.login, validated.accountType);
+                const patNote =
+                  scope.isDm && !guildConfig.githubTokenEnc
+                    ? ' (set your personal GitHub PAT in `/setup` before polling begins)'
+                    : ' (baseline will sync silently on next poll)';
                 summaryLines.push(
-                  `• Added GitHub ${validated.accountType} \`${validated.login}\` (baseline will sync silently on next poll).`
+                  `• Added GitHub ${validated.accountType} \`${validated.login}\`${patNote}.`
                 );
               }
             }
@@ -128,7 +157,7 @@ export const setupCommand: CommandHandler = {
           });
 
           await editInteractionResponse(ctx.env.DISCORD_CLIENT_ID, interaction.token, {
-            content: `**Setup Updated**\n${summaryLines.join('\n')}\n\nNext: use \`/rule create\` to choose which events, repos, and role pings to send.`
+            content: `**Setup Updated**\n${summaryLines.join('\n')}\n\nNext: use \`/rule create\` to choose which events and repos to send.`
           });
         } catch (error) {
           const msg = error instanceof Error ? error.message : 'Unexpected error during setup.';
@@ -147,13 +176,17 @@ export const setupCommand: CommandHandler = {
 export const channelCommand: CommandHandler = {
   name: 'channel',
   async execute(interaction, ctx) {
-    if (!interaction.guild_id) {
-      return ephemeralText('This command can only be used inside a Discord server.');
+    const scope = resolveInteractionScope(interaction);
+    if (!scope) {
+      return ephemeralText('Unable to determine server or DM user scope.');
     }
 
-    const guildId = interaction.guild_id;
-    const guildConfig = await ctx.db.ensureGuildConfig(guildId, getDefaultPollInterval(ctx.env));
-    if (!isBotAdmin(interaction.member, guildConfig)) {
+    const guildId = scope.scopeId;
+    const guildConfig = await ctx.db.ensureGuildConfig(
+      guildId,
+      scope.isDm ? DM_POLL_INTERVAL_SECONDS : getDefaultPollInterval(ctx.env)
+    );
+    if (!hasScopeAdminPermission(interaction, guildConfig)) {
       return ephemeralText(
         'You need Administrator, Manage Server, or the Bot Admin role to manage channels.'
       );
@@ -161,9 +194,49 @@ export const channelCommand: CommandHandler = {
 
     const { subcommand, options } = getSubcommandAndOptions(interaction);
 
+    if (scope.isDm && subcommand === 'set') {
+      return ephemeralText(
+        'Personal DM notifications always deliver directly to this DM — no channel or webhook is needed.'
+      );
+    }
+
     ctx.executionCtx.waitUntil(
       (async () => {
         try {
+          if (scope.isDm && subcommand === 'test') {
+            let dmChannelId = guildConfig.defaultChannelId;
+            if (!dmChannelId) {
+              dmChannelId = await createDmChannel(ctx.env.DISCORD_TOKEN, scope.userId);
+              await ctx.db.setDefaultDmChannel(guildId, dmChannelId);
+            }
+            try {
+              await sendDirectMessage(ctx.env.DISCORD_TOKEN, dmChannelId, {
+                embeds: [
+                  {
+                    color: 0x5865f2,
+                    title: 'DM Notification Test Successful',
+                    description:
+                      'GitHub Notification Bot is connected and ready to deliver updates to your DMs.',
+                    timestamp: new Date().toISOString()
+                  }
+                ]
+              });
+            } catch (err) {
+              if (err instanceof DiscordDmError && err.status === 403) {
+                await editInteractionResponse(ctx.env.DISCORD_CLIENT_ID, interaction.token, {
+                  content:
+                    'Could not send a DM (Discord returned 403). Please enable Direct Messages from server members in your Discord privacy settings.'
+                });
+                return;
+              }
+              throw err;
+            }
+            await editInteractionResponse(ctx.env.DISCORD_CLIENT_ID, interaction.token, {
+              content: 'Test notification sent to your DMs.'
+            });
+            return;
+          }
+
           const encryptionKey = await getEncryptionKey(ctx.env);
 
           if (subcommand === 'set') {
@@ -276,18 +349,25 @@ const POLL_COOLDOWN_BYPASS_USER_IDS = new Set(['693889331009552395']);
 export const pollCommand: CommandHandler = {
   name: 'poll',
   async execute(interaction, ctx) {
-    if (!interaction.guild_id) {
-      return ephemeralText('This command can only be used inside a Discord server.');
+    const scope = resolveInteractionScope(interaction);
+    if (!scope) {
+      return ephemeralText('Unable to determine server or DM user scope.');
     }
 
-    const guildId = interaction.guild_id;
+    const guildId = scope.scopeId;
     const guildConfig = await ctx.db.ensureGuildConfig(
       guildId,
-      getDefaultPollInterval(ctx.env)
+      scope.isDm ? DM_POLL_INTERVAL_SECONDS : getDefaultPollInterval(ctx.env)
     );
-    if (!isBotAdmin(interaction.member, guildConfig)) {
+    if (!hasScopeAdminPermission(interaction, guildConfig)) {
       return ephemeralText(
         'You need Administrator, Manage Server, or the Bot Admin role to trigger a poll.'
+      );
+    }
+
+    if (scope.isDm && !guildConfig.githubTokenEnc) {
+      return ephemeralText(
+        'Personal DM polling requires your own GitHub Personal Access Token. Set one via `/setup` or `/config github-token` first.'
       );
     }
 

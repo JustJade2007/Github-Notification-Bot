@@ -1,5 +1,9 @@
 import { editInteractionResponse } from '../discord/api.js';
-import { isBotAdmin } from '../discord/permissions.js';
+import {
+  DM_POLL_INTERVAL_SECONDS,
+  hasScopeAdminPermission,
+  resolveInteractionScope
+} from '../discord/scope.js';
 import { getDefaultPollInterval, getEncryptionKey, getMaxAccountsPerGuild } from '../env.js';
 import { decryptSecret } from '../utils/crypto.js';
 import { logger } from '../utils/logger.js';
@@ -18,12 +22,13 @@ import {
 export const accountCommand: CommandHandler = {
   name: 'account',
   async autocomplete(interaction, ctx) {
-    if (!interaction.guild_id) return autocompleteResult([]);
+    const scope = resolveInteractionScope(interaction);
+    if (!scope) return autocompleteResult([]);
     const { options } = getSubcommandAndOptions(interaction);
     const focused = getFocusedOption(options);
     const query = (focused?.value ?? '').toLowerCase();
 
-    const accounts = await ctx.db.listTrackedAccounts(interaction.guild_id);
+    const accounts = await ctx.db.listTrackedAccounts(scope.scopeId);
     const choices = accounts
       .filter((a) => a.githubLogin.toLowerCase().includes(query))
       .slice(0, 25)
@@ -32,19 +37,25 @@ export const accountCommand: CommandHandler = {
   },
 
   async execute(interaction, ctx) {
-    if (!interaction.guild_id) {
-      return ephemeralText('This command can only be used inside a Discord server.');
+    const scope = resolveInteractionScope(interaction);
+    if (!scope) {
+      return ephemeralText('Unable to determine server or DM user scope.');
     }
 
-    const guildId = interaction.guild_id;
-    const guildConfig = await ctx.db.ensureGuildConfig(guildId, getDefaultPollInterval(ctx.env));
+    const guildId = scope.scopeId;
+    const guildConfig = await ctx.db.ensureGuildConfig(
+      guildId,
+      scope.isDm ? DM_POLL_INTERVAL_SECONDS : getDefaultPollInterval(ctx.env)
+    );
     const { subcommand, options } = getSubcommandAndOptions(interaction);
 
     if (subcommand === 'list') {
       const accounts = await ctx.db.listTrackedAccounts(guildId);
       if (accounts.length === 0) {
         return ephemeralText(
-          'No GitHub accounts are tracked yet. An admin can add one with `/account add`.'
+          scope.isDm
+            ? 'No GitHub accounts are tracked yet. Add one with `/account add` or `/setup`.'
+            : 'No GitHub accounts are tracked yet. An admin can add one with `/account add`.'
         );
       }
 
@@ -60,7 +71,7 @@ export const accountCommand: CommandHandler = {
       });
     }
 
-    if (!isBotAdmin(interaction.member, guildConfig)) {
+    if (!hasScopeAdminPermission(interaction, guildConfig)) {
       return ephemeralText(
         'You need Administrator, Manage Server, or the Bot Admin role to manage accounts.'
       );
@@ -95,7 +106,9 @@ export const accountCommand: CommandHandler = {
             const encryptionKey = await getEncryptionKey(ctx.env);
             const token = guildConfig.githubTokenEnc
               ? await decryptSecret(guildConfig.githubTokenEnc, encryptionKey)
-              : ctx.env.GITHUB_TOKEN?.trim() || undefined;
+              : scope.isDm
+                ? undefined
+                : ctx.env.GITHUB_TOKEN?.trim() || undefined;
 
             const validated = await ctx.github.validateAccount(login, token);
             await ctx.db.addTrackedAccount(guildId, validated.login, validated.accountType);
@@ -109,8 +122,12 @@ export const accountCommand: CommandHandler = {
               details: `Added GitHub ${validated.accountType} "${validated.login}"`
             });
 
+            const patReminder =
+              scope.isDm && !guildConfig.githubTokenEnc
+                ? '\n\n⚠️ Personal DM polling requires your own GitHub PAT — set one in `/setup` or `/config github-token`.'
+                : '';
             await editInteractionResponse(ctx.env.DISCORD_CLIENT_ID, interaction.token, {
-              content: `Added GitHub ${validated.accountType} **${validated.login}**. Next: create a notification rule with \`/rule create\`.`
+              content: `Added GitHub ${validated.accountType} **${validated.login}**. Next: create a notification rule with \`/rule create\`.${patReminder}`
             });
             return;
           }

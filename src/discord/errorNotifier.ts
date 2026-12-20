@@ -4,6 +4,7 @@ import { logger } from '../utils/logger.js';
 import { redactSecrets } from '../utils/redact.js';
 import { normalizeBotToken } from './api.js';
 import { BOT_ICON_RAW_URL, BOT_VERSION, ISSUES_URL } from './profile.js';
+import { getDmUserId, isDmScope } from './scope.js';
 import { ButtonStyle, ComponentType } from './types.js';
 import { findGuildBotInviterId } from './welcome.js';
 
@@ -32,6 +33,9 @@ export async function resolveGuildAdminRecipient(
   clientId: string,
   guildId: string
 ): Promise<string | null> {
+  if (isDmScope(guildId)) {
+    return getDmUserId(guildId);
+  }
   const lastAdminId = await db.getMeta(`last_admin_user_id:${guildId}`);
   if (lastAdminId?.trim()) {
     return lastAdminId.trim();

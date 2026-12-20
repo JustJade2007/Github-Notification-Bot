@@ -254,6 +254,19 @@ export class BotDatabase {
     return (await this.getGuildConfig(guildId))!;
   }
 
+  async setDefaultDmChannel(scopeId: string, dmChannelId: string): Promise<GuildConfig> {
+    await this.ensureGuildConfig(scopeId, 600);
+    await this.db
+      .prepare(
+        `UPDATE guild_configs
+         SET default_channel_id = ?, default_webhook_id = NULL, default_webhook_token_enc = NULL, updated_at = ?
+         WHERE guild_id = ?`
+      )
+      .bind(dmChannelId, nowIso(), scopeId)
+      .run();
+    return (await this.getGuildConfig(scopeId))!;
+  }
+
   async setAdminRole(guildId: string, roleId: string | null): Promise<GuildConfig> {
     await this.ensureGuildConfig(guildId);
     await this.db
@@ -754,6 +767,16 @@ export class BotDatabase {
       .bind(guildId, ruleId)
       .run();
     return (res.meta.changes ?? 0) > 0;
+  }
+
+  async disableAllRulesForGuild(guildId: string): Promise<number> {
+    const res = await this.db
+      .prepare(
+        'UPDATE notification_rules SET enabled = 0, updated_at = ? WHERE guild_id = ? AND enabled = 1'
+      )
+      .bind(nowIso(), guildId)
+      .run();
+    return res.meta.changes ?? 0;
   }
 
   async recordRulePing(ruleId: number, pingedAt = nowIso()): Promise<void> {

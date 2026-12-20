@@ -239,7 +239,7 @@ describe('v0.2.36 Fixes, Beta Branch & Welcome DM', () => {
 
     const betaPayload: { content?: string } = { content: 'Hello' };
     appendBetaWipToPayload(betaPayload, 'BETA');
-    expect(betaPayload.content).toContain('Hello\n\n*P.S. This server is on the `BETA` branch');
+    expect(betaPayload.content).toContain('Hello\n\n*P.S. You are on the `BETA` branch');
 
     const releasePayload: { content?: string } = { content: 'Hello' };
     appendBetaWipToPayload(releasePayload, 'release');

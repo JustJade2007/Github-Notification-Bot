@@ -148,7 +148,7 @@ export function setActiveDeployBranch(branch?: string | null): void {
 export function formatBetaWipNotice(branch?: string | null): string | null {
   const b = branch?.trim();
   if (!b || b === 'release') return null;
-  return `*P.S. This server is on the \`${b}\` branch — features here are a work in progress (WIP).*`;
+  return `*P.S. You are on the \`${b}\` branch — features here are a work in progress (WIP).*`;
 }
 
 export function appendBetaWipToPayload(
@@ -381,6 +381,102 @@ export async function sendWebhookNotification(
       throw new DiscordWebhookError(
         `Webhook send failed (${res.status}): ${text}`,
         res.status,
+        retryAfterMs
+      );
+    }
+
+    const backoffMs =
+      res.status === 429 && retryAfterMs !== undefined
+        ? Math.min(MAX_INLINE_RETRY_WAIT_MS, Math.max(100, retryAfterMs))
+        : Math.min(MAX_INLINE_RETRY_WAIT_MS, 400 * Math.pow(2.5, attempt));
+    await sleep(backoffMs);
+  }
+}
+
+export class DiscordDmError extends Error {
+  constructor(
+    message: string,
+    readonly status: number,
+    readonly code?: number,
+    readonly retryAfterMs?: number
+  ) {
+    super(message);
+    this.name = 'DiscordDmError';
+  }
+}
+
+function parseDiscordErrorCode(bodyText: string): number | undefined {
+  try {
+    const parsed = JSON.parse(bodyText) as { code?: number };
+    return typeof parsed.code === 'number' ? parsed.code : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+export async function createDmChannel(
+  botToken: string,
+  userId: string,
+  onSubrequest?: () => void
+): Promise<string> {
+  onSubrequest?.();
+  const res = await fetch(`${DISCORD_API_BASE}/users/@me/channels`, {
+    method: 'POST',
+    headers: authHeaders(botToken),
+    body: JSON.stringify({ recipient_id: userId })
+  });
+
+  if (!res.ok) {
+    const text = await res.text();
+    throw new DiscordDmError(
+      `Failed to open DM channel (${res.status}): ${text}`,
+      res.status,
+      parseDiscordErrorCode(text),
+      res.status === 429 ? parseRetryAfterMs(res, text) : undefined
+    );
+  }
+
+  const channel = (await res.json()) as { id?: string };
+  if (!channel.id) {
+    throw new DiscordDmError('Discord created a DM channel without returning an id.', 500);
+  }
+  return channel.id;
+}
+
+export async function sendDirectMessage(
+  botToken: string,
+  channelId: string,
+  payload: { content?: string; embeds?: APIEmbed[] },
+  options?: SendWebhookOptions
+): Promise<void> {
+  const maxRetries = options?.maxRetries ?? 2;
+  const sleep = options?.sleep ?? DEFAULT_SLEEP;
+  const body = JSON.stringify({
+    content: payload.content,
+    embeds: payload.embeds
+  });
+
+  for (let attempt = 0; attempt <= maxRetries; attempt++) {
+    options?.onSubrequest?.();
+    const res = await fetch(`${DISCORD_API_BASE}/channels/${channelId}/messages`, {
+      method: 'POST',
+      headers: authHeaders(botToken),
+      body
+    });
+
+    if (res.ok) {
+      return;
+    }
+
+    const text = await res.text();
+    const retryAfterMs = res.status === 429 ? parseRetryAfterMs(res, text) : undefined;
+    const isTransient = res.status === 429 || res.status >= 500;
+
+    if (!isTransient || attempt === maxRetries) {
+      throw new DiscordDmError(
+        `DM send failed (${res.status}): ${text}`,
+        res.status,
+        parseDiscordErrorCode(text),
         retryAfterMs
       );
     }

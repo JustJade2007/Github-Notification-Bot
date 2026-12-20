@@ -10,7 +10,13 @@ import {
 } from '../db/types.js';
 import { editInteractionResponse, ensureChannelWebhook } from '../discord/api.js';
 import { EVENT_LABELS, PRESET_COLORS, resolveColorHex } from '../discord/embeds.js';
-import { isBotAdmin, isStrictAdmin } from '../discord/permissions.js';
+import {
+  DM_POLL_INTERVAL_SECONDS,
+  hasScopeAdminPermission,
+  hasScopeStrictAdminPermission,
+  isDmScope,
+  resolveInteractionScope
+} from '../discord/scope.js';
 import {
   ButtonStyle,
   ChannelType,
@@ -165,8 +171,13 @@ async function resolveGuildGitHubToken(
       const key = await getEncryptionKey(ctx.env);
       return await decryptSecret(guildConfig.githubTokenEnc, key);
     } catch {
-      return ctx.env.GITHUB_TOKEN?.trim() || undefined;
+      return isDmScope(guildConfig.guildId)
+        ? undefined
+        : ctx.env.GITHUB_TOKEN?.trim() || undefined;
     }
+  }
+  if (isDmScope(guildConfig.guildId)) {
+    return undefined;
   }
   return ctx.env.GITHUB_TOKEN?.trim() || undefined;
 }
@@ -227,9 +238,12 @@ export function buildSetupPanel(
   notice?: string,
   options?: SetupPanelOptions
 ): { embeds: APIEmbed[]; components: unknown[] } {
-  const channelValue = guildConfig.defaultChannelId
-    ? `<#${guildConfig.defaultChannelId}> (${guildConfig.defaultWebhookId ? 'Webhook connected' : 'Pending webhook'})`
-    : 'Not configured';
+  const isDm = isDmScope(guildConfig.guildId);
+  const channelValue = isDm
+    ? 'Direct Messages'
+    : guildConfig.defaultChannelId
+      ? `<#${guildConfig.defaultChannelId}> (${guildConfig.defaultWebhookId ? 'Webhook connected' : 'Pending webhook'})`
+      : 'Not configured';
   const accountsValue =
     accounts.length > 0
       ? accounts.map((a) => `\`${a.githubLogin}\` (${a.accountType})`).join(', ')
@@ -237,7 +251,9 @@ export function buildSetupPanel(
 
   const patValue = guildConfig.githubTokenEnc
     ? 'Configured (encrypted • 5,000 req/hr)'
-    : 'Not set (click **Set GitHub PAT** below)';
+    : isDm
+      ? 'Not set (**Required for DM polling** — click **Set GitHub PAT** below)'
+      : 'Not set (click **Set GitHub PAT** below)';
 
   const appValue =
     options?.installedAccounts && options.installedAccounts.length > 0
@@ -247,19 +263,27 @@ export function buildSetupPanel(
         : 'Not configured on host (using scheduled polling).';
 
   const fields: APIEmbed['fields'] = [
-    { name: 'Default Channel', value: channelValue, inline: true },
-    { name: 'Poll Interval', value: `${guildConfig.pollIntervalSeconds}s`, inline: true },
+    { name: isDm ? 'Delivery' : 'Default Channel', value: channelValue, inline: true },
+    {
+      name: 'Poll Interval',
+      value: isDm ? '10 minutes (fixed for DMs)' : `${guildConfig.pollIntervalSeconds}s`,
+      inline: true
+    },
     { name: 'GitHub Token (PAT)', value: patValue, inline: true },
     { name: 'GitHub App (Instant Updates)', value: appValue.slice(0, 1024), inline: false },
     { name: 'Tracked Accounts', value: accountsValue.slice(0, 1024), inline: false }
   ];
 
+  const introText = isDm
+    ? 'Configure your personal GitHub PAT, GitHub App instant updates, and tracked accounts below. Notifications will be sent to your DMs every 10 minutes.'
+    : 'Configure your default channel, poll interval, GitHub PAT, GitHub App instant updates, and tracked accounts below.';
+
   const embed: APIEmbed = {
     color: 0x5865f2,
-    title: 'GitHub Notification Bot — Interactive Setup',
-    description: notice
-      ? `> ${notice}\n\nConfigure your default channel, poll interval, GitHub PAT, GitHub App instant updates, and tracked accounts below.`
-      : 'Configure your default channel, poll interval, GitHub PAT, GitHub App instant updates, and tracked accounts below.',
+    title: isDm
+      ? 'GitHub Notification Bot — Personal DM Setup'
+      : 'GitHub Notification Bot — Interactive Setup',
+    description: notice ? `> ${notice}\n\n${introText}` : introText,
     fields,
     footer: { text: 'Tip: You can also pass arguments directly to /setup for one-shot setup.' }
   };
@@ -347,19 +371,24 @@ export function buildSetupPanel(
     });
   }
 
-  const components = [
-    { type: ComponentType.ACTION_ROW, components: [channelSelect] },
-    {
-      type: ComponentType.ACTION_ROW,
-      components: [
-        {
-          type: ComponentType.STRING_SELECT,
-          custom_id: 'ui:setup:interval',
-          placeholder: 'Select polling interval',
-          options: intervalOptions.slice(0, 25)
-        }
-      ]
-    },
+  const components: unknown[] = [];
+  if (!isDm) {
+    components.push(
+      { type: ComponentType.ACTION_ROW, components: [channelSelect] },
+      {
+        type: ComponentType.ACTION_ROW,
+        components: [
+          {
+            type: ComponentType.STRING_SELECT,
+            custom_id: 'ui:setup:interval',
+            placeholder: 'Select polling interval',
+            options: intervalOptions.slice(0, 25)
+          }
+        ]
+      }
+    );
+  }
+  components.push(
     {
       type: ComponentType.ACTION_ROW,
       components: row3Buttons
@@ -368,7 +397,7 @@ export function buildSetupPanel(
       type: ComponentType.ACTION_ROW,
       components: row4Buttons
     }
-  ];
+  );
 
   return { embeds: [embed], components };
 }
@@ -425,9 +454,14 @@ export function buildRuleBuilderMessage(
       : session.branchMode === 'all'
         ? 'All branches'
         : `${session.branchMode}: \`${session.branchFilter ?? 'none'}\``;
+  const isDm = isDmScope(session.guildId);
   const rolesText =
     session.roleIds.length > 0 ? session.roleIds.map((id) => `<@&${id}>`).join(' ') : 'None';
-  const channelText = session.channelId ? `<#${session.channelId}>` : 'Server default';
+  const channelText = isDm
+    ? 'Direct Messages'
+    : session.channelId
+      ? `<#${session.channelId}>`
+      : 'Server default';
   const eventsText =
     session.events.length === ALL_EVENT_TYPES.length
       ? `All (${ALL_EVENT_TYPES.length} events)`
@@ -475,11 +509,15 @@ export function buildRuleBuilderMessage(
       { name: 'Events', value: eventsText.slice(0, 1024), inline: false },
       { name: 'Repositories', value: repoText.slice(0, 1024), inline: true },
       { name: 'Branches', value: branchText.slice(0, 1024), inline: true },
-      { name: 'Role Pings', value: rolesText.slice(0, 1024), inline: true },
-      { name: 'Channel', value: channelText, inline: true },
+      ...(isDm
+        ? []
+        : [{ name: 'Role Pings', value: rolesText.slice(0, 1024), inline: true }]),
+      { name: isDm ? 'Delivery' : 'Channel', value: channelText, inline: true },
       {
         name: 'Options',
-        value: `Pre-releases: **${session.includePrereleases ? 'ON' : 'OFF'}** • Previews: **${session.showPreviews ? 'ON' : 'OFF'}** • Ping Cooldown: **${session.pingCooldownMinutes > 0 ? `${session.pingCooldownMinutes}m` : 'Off'}** • Color: \`${session.embedColor ?? 'Event Default'}\``,
+        value: isDm
+          ? `Pre-releases: **${session.includePrereleases ? 'ON' : 'OFF'}** • Previews: **${session.showPreviews ? 'ON' : 'OFF'}** • Color: \`${session.embedColor ?? 'Event Default'}\``
+          : `Pre-releases: **${session.includePrereleases ? 'ON' : 'OFF'}** • Previews: **${session.showPreviews ? 'ON' : 'OFF'}** • Ping Cooldown: **${session.pingCooldownMinutes > 0 ? `${session.pingCooldownMinutes}m` : 'Off'}** • Color: \`${session.embedColor ?? 'Event Default'}\``,
         inline: true
       }
     ],
@@ -676,30 +714,32 @@ export function buildRuleBuilderMessage(
       ]
     });
   } else if (session.tab === 'style') {
-    const roleSelect: Record<string, unknown> = {
-      type: ComponentType.ROLE_SELECT,
-      custom_id: `ui:rule:${sid}:roles`,
-      placeholder: 'Select roles to ping (optional)',
-      min_values: 0,
-      max_values: 5
-    };
-    if (session.roleIds.length > 0) {
-      roleSelect.default_values = session.roleIds.slice(0, 5).map((id) => ({ id, type: 'role' }));
-    }
-    components.push({ type: ComponentType.ACTION_ROW, components: [roleSelect] });
+    if (!isDm) {
+      const roleSelect: Record<string, unknown> = {
+        type: ComponentType.ROLE_SELECT,
+        custom_id: `ui:rule:${sid}:roles`,
+        placeholder: 'Select roles to ping (optional)',
+        min_values: 0,
+        max_values: 5
+      };
+      if (session.roleIds.length > 0) {
+        roleSelect.default_values = session.roleIds.slice(0, 5).map((id) => ({ id, type: 'role' }));
+      }
+      components.push({ type: ComponentType.ACTION_ROW, components: [roleSelect] });
 
-    const channelSelect: Record<string, unknown> = {
-      type: ComponentType.CHANNEL_SELECT,
-      custom_id: `ui:rule:${sid}:channel`,
-      placeholder: 'Override channel (optional — uses server default)',
-      channel_types: [ChannelType.GUILD_TEXT],
-      min_values: 0,
-      max_values: 1
-    };
-    if (session.channelId) {
-      channelSelect.default_values = [{ id: session.channelId, type: 'channel' }];
+      const channelSelect: Record<string, unknown> = {
+        type: ComponentType.CHANNEL_SELECT,
+        custom_id: `ui:rule:${sid}:channel`,
+        placeholder: 'Override channel (optional — uses server default)',
+        channel_types: [ChannelType.GUILD_TEXT],
+        min_values: 0,
+        max_values: 1
+      };
+      if (session.channelId) {
+        channelSelect.default_values = [{ id: session.channelId, type: 'channel' }];
+      }
+      components.push({ type: ComponentType.ACTION_ROW, components: [channelSelect] });
     }
-    components.push({ type: ComponentType.ACTION_ROW, components: [channelSelect] });
 
     const colorOptions = [
       {
@@ -778,7 +818,8 @@ export async function startRuleBuilder(
   draft: RuleBuilderDraft,
   asUpdate = false
 ): Promise<Response> {
-  const guildId = interaction.guild_id!;
+  const scope = resolveInteractionScope(interaction);
+  const guildId = scope?.scopeId ?? interaction.guild_id!;
   const actor = getActorIdentity(interaction);
   const accounts = await ctx.db.listTrackedAccounts(guildId);
 
@@ -808,7 +849,8 @@ export async function startRulePicker(
   interaction: APIInteraction,
   ctx: CommandContext
 ): Promise<Response> {
-  const guildId = interaction.guild_id!;
+  const scope = resolveInteractionScope(interaction);
+  const guildId = scope?.scopeId ?? interaction.guild_id!;
   const rules = await ctx.db.listRulesForGuild(guildId);
   if (rules.length === 0) {
     return ephemeralText(
@@ -859,13 +901,17 @@ export async function handleUiComponent(
   interaction: APIInteraction,
   ctx: CommandContext
 ): Promise<Response> {
-  if (!interaction.guild_id) {
-    return ephemeralText('This UI can only be used inside a Discord server.');
+  const scope = resolveInteractionScope(interaction);
+  if (!scope) {
+    return ephemeralText('Unable to determine server or DM user scope.');
   }
 
-  const guildId = interaction.guild_id;
-  const guildConfig = await ctx.db.ensureGuildConfig(guildId, getDefaultPollInterval(ctx.env));
-  if (!isBotAdmin(interaction.member, guildConfig)) {
+  const guildId = scope.scopeId;
+  const guildConfig = await ctx.db.ensureGuildConfig(
+    guildId,
+    scope.isDm ? DM_POLL_INTERVAL_SECONDS : getDefaultPollInterval(ctx.env)
+  );
+  if (!hasScopeAdminPermission(interaction, guildConfig)) {
     return ephemeralText(
       'You need Administrator, Manage Server, or the Bot Admin role to use this UI.'
     );
@@ -896,7 +942,7 @@ export async function handleUiComponent(
     }
 
     if (customId === 'ui:setup:set_pat') {
-      if (!isStrictAdmin(interaction.member)) {
+      if (!hasScopeStrictAdminPermission(interaction)) {
         return ephemeralText(
           'Only a Discord **Administrator** can configure the server GitHub Personal Access Token.'
         );
@@ -920,7 +966,7 @@ export async function handleUiComponent(
     }
 
     if (customId === 'ui:setup:clear_pat') {
-      if (!isStrictAdmin(interaction.member)) {
+      if (!hasScopeStrictAdminPermission(interaction)) {
         return ephemeralText(
           'Only a Discord **Administrator** can clear the server GitHub Personal Access Token.'
         );
@@ -1154,7 +1200,7 @@ export async function handleUiComponent(
     }
 
     if (action === 'modal' && arg === 'text') {
-      return modalResponse(`ui:rule:${sid}:modal_text`, 'Rule Name & Text Options', [
+      const textModalRows: unknown[] = [
         {
           type: ComponentType.ACTION_ROW,
           components: [
@@ -1179,13 +1225,17 @@ export async function handleUiComponent(
               label: 'Message Template (optional)',
               style: 2,
               value: session.messageTemplate ?? '',
-              placeholder: '{roles} {event} in {repo} ({url})',
+              placeholder: scope.isDm
+                ? '{event} in {repo} ({url})'
+                : '{roles} {event} in {repo} ({url})',
               required: false,
               max_length: 500
             }
           ]
-        },
-        {
+        }
+      ];
+      if (!scope.isDm) {
+        textModalRows.push({
           type: ComponentType.ACTION_ROW,
           components: [
             {
@@ -1199,23 +1249,25 @@ export async function handleUiComponent(
               max_length: 80
             }
           ]
-        },
-        {
-          type: ComponentType.ACTION_ROW,
-          components: [
-            {
-              type: ComponentType.TEXT_INPUT,
-              custom_id: 'image_url',
-              label: 'Banner Image URL (optional https://)',
-              style: 1,
-              value: session.imageUrl ?? '',
-              placeholder: 'https://example.com/banner.png',
-              required: false,
-              max_length: 300
-            }
-          ]
-        },
-        {
+        });
+      }
+      textModalRows.push({
+        type: ComponentType.ACTION_ROW,
+        components: [
+          {
+            type: ComponentType.TEXT_INPUT,
+            custom_id: 'image_url',
+            label: 'Banner Image URL (optional https://)',
+            style: 1,
+            value: session.imageUrl ?? '',
+            placeholder: 'https://example.com/banner.png',
+            required: false,
+            max_length: 300
+          }
+        ]
+      });
+      if (!scope.isDm) {
+        textModalRows.push({
           type: ComponentType.ACTION_ROW,
           components: [
             {
@@ -1229,8 +1281,9 @@ export async function handleUiComponent(
               max_length: 4
             }
           ]
-        }
-      ]);
+        });
+      }
+      return modalResponse(`ui:rule:${sid}:modal_text`, 'Rule Name & Text Options', textModalRows);
     }
 
     if (action === 'modal' && arg === 'filters') {
@@ -1614,13 +1667,17 @@ export async function handleUiModal(
   interaction: APIInteraction,
   ctx: CommandContext
 ): Promise<Response> {
-  if (!interaction.guild_id) {
-    return ephemeralText('This modal can only be used inside a Discord server.');
+  const scope = resolveInteractionScope(interaction);
+  if (!scope) {
+    return ephemeralText('Unable to determine server or DM user scope.');
   }
 
-  const guildId = interaction.guild_id;
-  const guildConfig = await ctx.db.ensureGuildConfig(guildId, getDefaultPollInterval(ctx.env));
-  if (!isBotAdmin(interaction.member, guildConfig)) {
+  const guildId = scope.scopeId;
+  const guildConfig = await ctx.db.ensureGuildConfig(
+    guildId,
+    scope.isDm ? DM_POLL_INTERVAL_SECONDS : getDefaultPollInterval(ctx.env)
+  );
+  if (!hasScopeAdminPermission(interaction, guildConfig)) {
     return ephemeralText('You need Bot Admin permissions to submit this form.');
   }
 
@@ -1629,7 +1686,7 @@ export async function handleUiModal(
   const actor = getActorIdentity(interaction);
 
   if (customId === SETUP_PAT_MODAL_ID) {
-    if (!isStrictAdmin(interaction.member)) {
+    if (!hasScopeStrictAdminPermission(interaction)) {
       return ephemeralText(
         'Only a Discord **Administrator** can configure the server GitHub Personal Access Token.'
       );
