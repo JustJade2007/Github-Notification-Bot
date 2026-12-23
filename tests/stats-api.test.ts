@@ -486,4 +486,49 @@ describe('Public website stats API (/stats and /api/stats)', () => {
     const forwardedBody = (await forwardedRes.json()) as { data: { content: string } };
     expect(forwardedBody.data.content).toBe('Handled by BETA');
   });
+
+  it('exposes betaAvailable, betaBranch, and betaVersion on /stats from D1 or /health fallback', async () => {
+    const sqlite = new Database(':memory:');
+    openDbs.push(sqlite);
+    const d1 = createMockD1(sqlite);
+    const db = new BotDatabase(d1);
+    const env = createEnv(d1);
+
+    const emptyRes = await worker.fetch(new Request('https://example.com/stats'), env, dummyCtx);
+    const emptyBody = (await emptyRes.json()) as {
+      betaAvailable: boolean;
+      betaBranch: string | null;
+      betaVersion: string | null;
+    };
+    expect(emptyBody.betaAvailable).toBe(false);
+    expect(emptyBody.betaBranch).toBeNull();
+    expect(emptyBody.betaVersion).toBeNull();
+
+    await db.upsertDeployedBranch({
+      branch: 'BETA',
+      workerName: 'github-notification-bot-b-beta',
+      workerUrl: 'https://beta-worker.example.com',
+      commitSha: 'def999'
+    });
+
+    const healthFetch = vi.fn(async (input: RequestInfo | URL) => {
+      const url = typeof input === 'string' ? input : input.toString();
+      if (url === 'https://beta-worker.example.com/health') {
+        return new Response(JSON.stringify({ status: 'ok', version: '1.0.11' }), { status: 200 });
+      }
+      return new Response('{}', { status: 200 });
+    });
+    vi.stubGlobal('fetch', healthFetch);
+
+    const fallbackRes = await worker.fetch(new Request('https://example.com/stats'), env, dummyCtx);
+    const fallbackBody = (await fallbackRes.json()) as {
+      betaAvailable: boolean;
+      betaBranch: string | null;
+      betaVersion: string | null;
+    };
+    expect(fallbackBody.betaAvailable).toBe(true);
+    expect(fallbackBody.betaBranch).toBe('BETA');
+    expect(fallbackBody.betaVersion).toBe('1.0.11');
+    expect(await db.getMeta('deployed_branch_version:BETA')).toBe('1.0.11');
+  });
 });

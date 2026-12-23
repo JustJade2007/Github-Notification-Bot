@@ -174,11 +174,24 @@ export function formatRoleMentions(roleIds: string[]): string {
   return roleIds.map((id) => `<@&${id}>`).join(' ');
 }
 
+export function formatUserMentions(userIds: string[]): string {
+  if (userIds.length === 0) return '';
+  return userIds.map((id) => `<@${id}>`).join(' ');
+}
+
+export function formatPingMentions(roleIds: string[], userIds: string[] = []): string {
+  return [formatRoleMentions(roleIds), formatUserMentions(userIds)]
+    .filter(Boolean)
+    .join(' ');
+}
+
 export function shouldPingRoles(
-  rule: Pick<NotificationRule, 'roleIds' | 'pingCooldownMinutes' | 'lastPingAt'>,
+  rule: Pick<NotificationRule, 'roleIds' | 'pingCooldownMinutes' | 'lastPingAt'> & {
+    userIds?: string[];
+  },
   nowMs = Date.now()
 ): boolean {
-  if (rule.roleIds.length === 0) return false;
+  if (rule.roleIds.length === 0 && (rule.userIds?.length ?? 0) === 0) return false;
   if (rule.pingCooldownMinutes <= 0 || !rule.lastPingAt) return true;
   const lastMs = Date.parse(rule.lastPingAt);
   if (Number.isNaN(lastMs)) return true;
@@ -226,12 +239,20 @@ export function renderMessageContent(
   rule: NotificationRule,
   suppressRolePings = false
 ): string {
-  const roles = suppressRolePings ? '' : formatRoleMentions(rule.roleIds);
+  const userIds = rule.userIds ?? [];
+  const roleMentions = suppressRolePings ? '' : formatRoleMentions(rule.roleIds);
+  const userMentions = suppressRolePings ? '' : formatUserMentions(userIds);
+  const allPings = suppressRolePings ? '' : formatPingMentions(rule.roleIds, userIds);
+
   if (!rule.messageTemplate || rule.messageTemplate.trim().length === 0) {
-    return roles;
+    return allPings;
   }
 
   const displayAuthor = resolveDisplayAuthor(update);
+  const hasUsersToken = rule.messageTemplate.includes('{users}');
+  const hasRolesToken = rule.messageTemplate.includes('{roles}');
+  const hasPingsToken = rule.messageTemplate.includes('{pings}');
+
   const replaced = rule.messageTemplate
     .replaceAll('{repo}', update.repoFullName)
     .replaceAll('{account}', update.accountLogin)
@@ -239,11 +260,13 @@ export function renderMessageContent(
     .replaceAll('{branch}', update.branch ?? 'N/A')
     .replaceAll('{author}', displayAuthor.authorName)
     .replaceAll('{tag}', update.tag ?? 'N/A')
-    .replaceAll('{roles}', roles)
+    .replaceAll('{pings}', allPings)
+    .replaceAll('{users}', userMentions)
+    .replaceAll('{roles}', hasUsersToken ? roleMentions : allPings)
     .replaceAll('{url}', update.url);
 
-  if (roles && !rule.messageTemplate.includes('{roles}')) {
-    return `${roles} ${replaced}`.replace(/\s{2,}/g, ' ').trim();
+  if (allPings && !hasRolesToken && !hasUsersToken && !hasPingsToken) {
+    return `${allPings} ${replaced}`.replace(/\s{2,}/g, ' ').trim();
   }
   return replaced.replace(/\s{2,}/g, ' ').trim();
 }

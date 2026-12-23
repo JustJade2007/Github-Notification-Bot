@@ -19,6 +19,7 @@ function makeRule(overrides: Partial<NotificationRule> = {}): NotificationRule {
     branchFilter: null,
     includePrereleases: false,
     roleIds: [],
+    userIds: [],
     pingCooldownMinutes: 30,
     lastPingAt: null,
     messageTemplate: null,

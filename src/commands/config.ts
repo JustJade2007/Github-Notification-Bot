@@ -1,5 +1,9 @@
 import { isBotAdmin, isStrictAdmin } from '../discord/permissions.js';
-import { DM_POLL_INTERVAL_SECONDS, resolveInteractionScope } from '../discord/scope.js';
+import {
+  DM_POLL_INTERVAL_SECONDS,
+  hasScopeStrictAdminPermission,
+  resolveInteractionScope
+} from '../discord/scope.js';
 import { InteractionResponseType } from '../discord/types.js';
 import { getDefaultPollInterval, getEncryptionKey } from '../env.js';
 import { encryptSecret } from '../utils/crypto.js';
@@ -60,53 +64,104 @@ export const configCommand: CommandHandler = {
     const actor = getActorIdentity(interaction);
 
     if (scope.isDm) {
-      if (subcommand !== 'branch') {
-        return ephemeralText(
-          'Personal DM notifications are currently in BETA. Run `/config branch BETA` in this DM to opt in!'
-        );
-      }
+      if (subcommand === 'branch') {
+        const requested = getStringOption(options, 'branch')?.trim();
+        const deployed = await ctx.db.listDeployedBranches();
+        const available = [
+          'release',
+          ...deployed.map((b) => b.branch).filter((b) => b !== 'release')
+        ];
 
-      const requested = getStringOption(options, 'branch')?.trim();
-      const deployed = await ctx.db.listDeployedBranches();
-      const available = ['release', ...deployed.map((b) => b.branch).filter((b) => b !== 'release')];
+        if (!requested) {
+          return ephemeralText(
+            `Your DM bot branch: \`${guildConfig.deployBranch}\`\nAvailable branches: ${available.map((b) => `\`${b}\``).join(', ')}`
+          );
+        }
 
-      if (!requested) {
-        return ephemeralText(
-          `Your DM bot branch: \`${guildConfig.deployBranch}\`\nAvailable branches: ${available.map((b) => `\`${b}\``).join(', ')}`
-        );
-      }
+        if (requested.toLowerCase() === 'release') {
+          await ctx.db.setGuildDeployBranch(scopeId, 'release');
+          await ctx.db.recordAuditLog({
+            guildId: scopeId,
+            userId: actor.userId,
+            userTag: actor.userTag,
+            action: 'DEPLOY_BRANCH_UPDATED',
+            details: 'Switched DM bot branch to release'
+          });
+          return ephemeralText('Your DM bot branch set to **`release`** (default stable).');
+        }
 
-      if (requested.toLowerCase() === 'release') {
-        await ctx.db.setGuildDeployBranch(scopeId, 'release');
+        const target = await ctx.db.getDeployedBranch(requested);
+        if (!target) {
+          return ephemeralText(
+            `Branch \`${requested}\` is not currently deployed.\nAvailable branches: ${available.map((b) => `\`${b}\``).join(', ')}`
+          );
+        }
+
+        await ctx.db.setGuildDeployBranch(scopeId, target.branch);
         await ctx.db.recordAuditLog({
           guildId: scopeId,
           userId: actor.userId,
           userTag: actor.userTag,
           action: 'DEPLOY_BRANCH_UPDATED',
-          details: 'Switched DM bot branch to release'
+          details: `Switched DM bot branch to ${target.branch}`
         });
-        return ephemeralText('Your DM bot branch set to **`release`** (default stable).');
-      }
 
-      const target = await ctx.db.getDeployedBranch(requested);
-      if (!target) {
         return ephemeralText(
-          `Branch \`${requested}\` is not currently deployed.\nAvailable branches: ${available.map((b) => `\`${b}\``).join(', ')}`
+          `Your DM bot branch set to **\`${target.branch}\`**. It will automatically revert to \`release\` when that branch is merged or deleted.`
         );
       }
 
-      await ctx.db.setGuildDeployBranch(scopeId, target.branch);
-      await ctx.db.recordAuditLog({
-        guildId: scopeId,
-        userId: actor.userId,
-        userTag: actor.userTag,
-        action: 'DEPLOY_BRANCH_UPDATED',
-        details: `Switched DM bot branch to ${target.branch}`
-      });
+      if (subcommand === 'poll-interval') {
+        return ephemeralText(
+          'Personal DM polling is fixed at **10 minutes (600 seconds)** to protect rate limits.'
+        );
+      }
 
-      return ephemeralText(
-        `Your DM bot branch set to **\`${target.branch}\`**. It will automatically revert to \`release\` when that branch is merged or deleted.`
-      );
+      if (subcommand === 'admin-role') {
+        return ephemeralText('Bot Admin roles only apply in Discord servers.');
+      }
+
+      if (subcommand === 'github-token') {
+        const clear = getBooleanOption(options, 'clear') ?? false;
+        if (clear) {
+          await ctx.db.setGuildGithubToken(scopeId, null);
+          await ctx.db.recordAuditLog({
+            guildId: scopeId,
+            userId: actor.userId,
+            userTag: actor.userTag,
+            action: 'GITHUB_TOKEN_CLEARED',
+            details: 'Cleared personal DM GitHub Personal Access Token'
+          });
+          return ephemeralText(
+            'Cleared your stored GitHub PAT. Note: DM polling is paused until you set a personal GitHub PAT again.'
+          );
+        }
+
+        return jsonResponse({
+          type: InteractionResponseType.MODAL,
+          data: {
+            custom_id: GITHUB_TOKEN_MODAL_ID,
+            title: 'Configure Personal GitHub PAT',
+            components: [
+              {
+                type: 1,
+                components: [
+                  {
+                    type: 4,
+                    custom_id: GITHUB_TOKEN_INPUT_ID,
+                    label: 'GitHub PAT (encrypted at rest, never shown)',
+                    style: 1,
+                    placeholder: 'ghp_... or github_pat_...',
+                    required: true
+                  }
+                ]
+              }
+            ]
+          }
+        });
+      }
+
+      return ephemeralText('Unknown config subcommand.');
     }
 
     const guildId = scopeId;
@@ -243,11 +298,12 @@ export const configCommand: CommandHandler = {
   },
 
   async handleModal(interaction, ctx) {
-    if (!interaction.guild_id || interaction.data?.custom_id !== GITHUB_TOKEN_MODAL_ID) {
+    const scope = resolveInteractionScope(interaction);
+    if (!scope || interaction.data?.custom_id !== GITHUB_TOKEN_MODAL_ID) {
       return ephemeralText('Invalid modal submission.');
     }
 
-    if (!isStrictAdmin(interaction.member)) {
+    if (!hasScopeStrictAdminPermission(interaction)) {
       return ephemeralText('Only a Discord Administrator can set the GitHub token.');
     }
 
@@ -262,15 +318,21 @@ export const configCommand: CommandHandler = {
 
     const encryptionKey = await getEncryptionKey(ctx.env);
     const encrypted = await encryptSecret(tokenValue, encryptionKey);
-    await ctx.db.setGuildGithubToken(interaction.guild_id, encrypted);
+    await ctx.db.ensureGuildConfig(
+      scope.scopeId,
+      scope.isDm ? DM_POLL_INTERVAL_SECONDS : getDefaultPollInterval(ctx.env)
+    );
+    await ctx.db.setGuildGithubToken(scope.scopeId, encrypted);
 
     const actor = getActorIdentity(interaction);
     await ctx.db.recordAuditLog({
-      guildId: interaction.guild_id,
+      guildId: scope.scopeId,
       userId: actor.userId,
       userTag: actor.userTag,
       action: 'GITHUB_TOKEN_SET',
-      details: 'Updated server GitHub Personal Access Token (value redacted)'
+      details: scope.isDm
+        ? 'Updated personal DM GitHub Personal Access Token (value redacted)'
+        : 'Updated server GitHub Personal Access Token (value redacted)'
     });
 
     return ephemeralText(

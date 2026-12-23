@@ -46,7 +46,10 @@ const stats = {
   activeRules: 0,
   notificationsSent: 0,
   updating: false,
-  updatingToVersion: null
+  updatingToVersion: null,
+  betaAvailable: false,
+  betaBranch: null,
+  betaVersion: null
 };
 
 let ws = null;
@@ -106,6 +109,12 @@ function buildActivities() {
       }`,
       type: 3
     });
+  }
+  if (stats.betaAvailable && stats.betaBranch) {
+    const betaLabel = stats.betaVersion
+      ? `Beta v${stats.betaVersion} available • /config branch ${stats.betaBranch}`
+      : `Beta (${stats.betaBranch}) available • /config branch ${stats.betaBranch}`;
+    list.push({ name: betaLabel, type: 4, state: betaLabel });
   }
 
   list.push({ name: `v${ver} • /help`, type: 2 });
@@ -175,6 +184,15 @@ async function refreshStats() {
       stats.updatingToVersion =
         typeof data?.updatingToVersion === 'string' && data.updatingToVersion.trim()
           ? data.updatingToVersion.trim()
+          : null;
+      stats.betaAvailable = Boolean(data?.betaAvailable);
+      stats.betaBranch =
+        typeof data?.betaBranch === 'string' && data.betaBranch.trim()
+          ? data.betaBranch.trim()
+          : null;
+      stats.betaVersion =
+        typeof data?.betaVersion === 'string' && data.betaVersion.trim()
+          ? data.betaVersion.trim()
           : null;
       if (
         ws &&

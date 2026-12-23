@@ -1,7 +1,11 @@
 import type { EventType } from '../db/types.js';
 import { editInteractionResponse, fetchCurrentApplication } from '../discord/api.js';
 import { PRESET_COLORS } from '../discord/embeds.js';
-import { isBotAdmin } from '../discord/permissions.js';
+import {
+  DM_POLL_INTERVAL_SECONDS,
+  hasScopeAdminPermission,
+  resolveInteractionScope
+} from '../discord/scope.js';
 import {
   BOT_BANNER_RAW_URL,
   BOT_ICON_RAW_URL,
@@ -44,56 +48,87 @@ import {
 export const settingsCommand: CommandHandler = {
   name: 'settings',
   async execute(interaction, ctx) {
-    if (!interaction.guild_id) {
-      return ephemeralText('This command can only be used inside a Discord server.');
+    const scope = resolveInteractionScope(interaction);
+    if (!scope) {
+      return ephemeralText('Unable to determine server or DM user scope.');
     }
 
-    const guildId = interaction.guild_id;
-    const cfg = await ctx.db.ensureGuildConfig(guildId, getDefaultPollInterval(ctx.env));
+    const guildId = scope.scopeId;
+    const cfg = await ctx.db.ensureGuildConfig(
+      guildId,
+      scope.isDm ? DM_POLL_INTERVAL_SECONDS : getDefaultPollInterval(ctx.env)
+    );
     const accounts = await ctx.db.listTrackedAccounts(guildId);
     const rules = await ctx.db.listRulesForGuild(guildId);
     const enabledRules = rules.filter((r) => r.enabled).length;
 
     const tokenStatus = cfg.githubTokenEnc
-      ? 'Configured (Server PAT)'
-      : ctx.env.GITHUB_TOKEN
-        ? 'Host Default PAT'
-        : 'Public Repos Only';
+      ? scope.isDm
+        ? 'Personal PAT Configured'
+        : 'Configured (Server PAT)'
+      : scope.isDm
+        ? 'Not Set (Required for DM polling)'
+        : ctx.env.GITHUB_TOKEN
+          ? 'Host Default PAT'
+          : 'Public Repos Only';
 
     const webhookStatus =
       cfg.defaultChannelId && cfg.defaultWebhookId ? 'Connected' : 'Not configured';
 
+    const fields: APIEmbed['fields'] = scope.isDm
+      ? [
+          { name: 'Delivery', value: 'Direct Messages', inline: true },
+          { name: 'Poll Interval', value: '600s (fixed for DMs)', inline: true },
+          { name: 'GitHub Auth', value: tokenStatus, inline: true },
+          {
+            name: 'Rules',
+            value: `${enabledRules} enabled / ${rules.length} total`,
+            inline: true
+          },
+          { name: 'Bot Branch', value: `\`${cfg.deployBranch}\``, inline: true },
+          {
+            name: 'Tracked Accounts',
+            value:
+              accounts.length > 0
+                ? accounts.map((a) => `\`${a.githubLogin}\` (${a.accountType})`).join(', ')
+                : 'None'
+          }
+        ]
+      : [
+          {
+            name: 'Default Channel',
+            value: cfg.defaultChannelId ? `<#${cfg.defaultChannelId}>` : 'Not set',
+            inline: true
+          },
+          { name: 'Webhook Status', value: webhookStatus, inline: true },
+          { name: 'Poll Interval', value: `${cfg.pollIntervalSeconds}s`, inline: true },
+          {
+            name: 'Bot Admin Role',
+            value: cfg.adminRoleId ? `<@&${cfg.adminRoleId}>` : 'None (Manage Server / Admin)',
+            inline: true
+          },
+          { name: 'GitHub Auth', value: tokenStatus, inline: true },
+          {
+            name: 'Rules',
+            value: `${enabledRules} enabled / ${rules.length} total`,
+            inline: true
+          },
+          { name: 'Bot Branch', value: `\`${cfg.deployBranch}\``, inline: true },
+          {
+            name: 'Tracked Accounts',
+            value:
+              accounts.length > 0
+                ? accounts.map((a) => `\`${a.githubLogin}\` (${a.accountType})`).join(', ')
+                : 'None'
+          }
+        ];
+
     return ephemeralEmbed({
       color: 0x5865f2,
-      title: 'GitHub Notification Bot — Settings',
-      fields: [
-        {
-          name: 'Default Channel',
-          value: cfg.defaultChannelId ? `<#${cfg.defaultChannelId}>` : 'Not set',
-          inline: true
-        },
-        { name: 'Webhook Status', value: webhookStatus, inline: true },
-        { name: 'Poll Interval', value: `${cfg.pollIntervalSeconds}s`, inline: true },
-        {
-          name: 'Bot Admin Role',
-          value: cfg.adminRoleId ? `<@&${cfg.adminRoleId}>` : 'None (Manage Server / Admin)',
-          inline: true
-        },
-        { name: 'GitHub Auth', value: tokenStatus, inline: true },
-        {
-          name: 'Rules',
-          value: `${enabledRules} enabled / ${rules.length} total`,
-          inline: true
-        },
-        { name: 'Bot Branch', value: `\`${cfg.deployBranch}\``, inline: true },
-        {
-          name: 'Tracked Accounts',
-          value:
-            accounts.length > 0
-              ? accounts.map((a) => `\`${a.githubLogin}\` (${a.accountType})`).join(', ')
-              : 'None'
-        }
-      ],
+      title: scope.isDm
+        ? 'GitHub Notification Bot — DM Settings'
+        : 'GitHub Notification Bot — Settings',
+      fields,
       footer: { text: 'Webhook URLs and tokens are encrypted and never displayed.' }
     });
   }
@@ -102,11 +137,12 @@ export const settingsCommand: CommandHandler = {
 export const historyCommand: CommandHandler = {
   name: 'history',
   async execute(interaction, ctx) {
-    if (!interaction.guild_id) {
-      return ephemeralText('This command can only be used inside a Discord server.');
+    const scope = resolveInteractionScope(interaction);
+    if (!scope) {
+      return ephemeralText('Unable to determine server or DM user scope.');
     }
 
-    const guildId = interaction.guild_id;
+    const guildId = scope.scopeId;
     const { subcommand, options } = getSubcommandAndOptions(interaction);
     const page = getIntegerOption(options, 'page') ?? 1;
 
@@ -131,7 +167,8 @@ export const historyCommand: CommandHandler = {
           .map((item) => {
             const ts = Math.floor(Date.parse(item.sentAt) / 1000);
             const link = item.url ? `[${item.summary}](${item.url})` : item.summary;
-            return `• <t:${ts}:R> [\`${item.eventType}\`] **${item.repoName}** — ${link} (<#${item.channelId}>)`;
+            const target = scope.isDm ? 'DM' : `<#${item.channelId}>`;
+            return `• <t:${ts}:R> [\`${item.eventType}\`] **${item.repoName}** — ${link} (${target})`;
           })
           .join('\n'),
         footer: {
@@ -141,8 +178,11 @@ export const historyCommand: CommandHandler = {
     }
 
     if (subcommand === 'changes') {
-      const guildConfig = await ctx.db.ensureGuildConfig(guildId, getDefaultPollInterval(ctx.env));
-      if (!isBotAdmin(interaction.member, guildConfig)) {
+      const guildConfig = await ctx.db.ensureGuildConfig(
+        guildId,
+        scope.isDm ? DM_POLL_INTERVAL_SECONDS : getDefaultPollInterval(ctx.env)
+      );
+      if (!hasScopeAdminPermission(interaction, guildConfig)) {
         return ephemeralText(
           'You need Administrator, Manage Server, or the Bot Admin role to view configuration change history.'
         );
@@ -181,24 +221,21 @@ async function buildStatusPayload(
   const lastCycle = await ctx.db.getMeta('last_poll_cycle_at');
   const lastStatus = await ctx.db.getMeta('last_poll_status');
 
-  const accounts = interaction.guild_id
-    ? await ctx.db.listTrackedAccounts(interaction.guild_id)
-    : null;
-  const guildConfig = interaction.guild_id
-    ? await ctx.db.getGuildConfig(interaction.guild_id)
-    : null;
+  const scope = resolveInteractionScope(interaction);
+  const accounts = scope ? await ctx.db.listTrackedAccounts(scope.scopeId) : null;
+  const guildConfig = scope ? await ctx.db.getGuildConfig(scope.scopeId) : null;
 
   let token: string | undefined;
-  let tokenSource = 'Public / No PAT';
+  let tokenSource = scope?.isDm ? 'Personal PAT Required (Not Set)' : 'Public / No PAT';
   if (guildConfig?.githubTokenEnc) {
     try {
       const key = await getEncryptionKey(ctx.env);
       token = await decryptSecret(guildConfig.githubTokenEnc, key);
-      tokenSource = 'Server PAT';
+      tokenSource = scope?.isDm ? 'Personal PAT' : 'Server PAT';
     } catch {
-      tokenSource = 'Server PAT (decrypt error)';
+      tokenSource = scope?.isDm ? 'Personal PAT (decrypt error)' : 'Server PAT (decrypt error)';
     }
-  } else if (ctx.env.GITHUB_TOKEN?.trim()) {
+  } else if (!scope?.isDm && ctx.env.GITHUB_TOKEN?.trim()) {
     token = ctx.env.GITHUB_TOKEN.trim();
     tokenSource = 'Host PAT';
   }
@@ -233,11 +270,11 @@ async function buildStatusPayload(
         title: 'GitHub Notification Bot — Status',
         fields: [
           { name: 'Version', value: `v${BOT_VERSION}`, inline: true },
-          { name: 'Server Branch', value: branchText, inline: true },
+          { name: scope?.isDm ? 'DM Branch' : 'Server Branch', value: branchText, inline: true },
           { name: 'Runtime', value: 'Cloudflare Workers + D1', inline: true },
           {
             name: 'Tracked Accounts',
-            value: accounts !== null ? `${accounts.length}` : 'N/A (run in a server)',
+            value: accounts !== null ? `${accounts.length}` : 'N/A',
             inline: true
           },
           {
@@ -483,7 +520,9 @@ export const helpCommand: CommandHandler = {
           '• `{branch}` — Branch name (or `N/A`)',
           '• `{author}` — GitHub actor login',
           '• `{tag}` — Release tag (or `N/A`)',
-          '• `{roles}` — Mentioned Discord roles configured on the rule',
+          '• `{roles}` — Mentioned Discord roles configured on the rule (includes users if `{users}` is omitted)',
+          '• `{users}` — Mentioned Discord users configured on the rule',
+          '• `{pings}` — Combined Discord roles & users configured on the rule',
           '• `{url}` — Direct link to the commit/release/PR/issue'
         ].join('\n'),
         footer: {
@@ -537,13 +576,17 @@ export const helpCommand: CommandHandler = {
     }
 
     if (topic === 'repos') {
-      if (!interaction.guild_id) {
-        return ephemeralText('Run `/help topic:Visible Repositories` inside a Discord server.');
+      const scope = resolveInteractionScope(interaction);
+      if (!scope) {
+        return ephemeralText('Unable to determine server or DM user scope.');
       }
 
-      const guildId = interaction.guild_id;
-      const guildConfig = await ctx.db.ensureGuildConfig(guildId, getDefaultPollInterval(ctx.env));
-      if (!isBotAdmin(interaction.member, guildConfig)) {
+      const guildId = scope.scopeId;
+      const guildConfig = await ctx.db.ensureGuildConfig(
+        guildId,
+        scope.isDm ? DM_POLL_INTERVAL_SECONDS : getDefaultPollInterval(ctx.env)
+      );
+      if (!hasScopeAdminPermission(interaction, guildConfig)) {
         return ephemeralText(
           'You need Administrator, Manage Server, or the Bot Admin role to inspect visible repositories.'
         );
@@ -552,7 +595,9 @@ export const helpCommand: CommandHandler = {
 
       if (accounts.length === 0) {
         return ephemeralText(
-          'No GitHub accounts are tracked in this server yet. An admin can add one with `/account add`.'
+          scope.isDm
+            ? 'No GitHub accounts are tracked yet. Add one with `/account add` or `/setup`.'
+            : 'No GitHub accounts are tracked in this server yet. An admin can add one with `/account add`.'
         );
       }
 
@@ -562,7 +607,9 @@ export const helpCommand: CommandHandler = {
             const encryptionKey = await getEncryptionKey(ctx.env);
             const token = guildConfig.githubTokenEnc
               ? await decryptSecret(guildConfig.githubTokenEnc, encryptionKey)
-              : ctx.env.GITHUB_TOKEN?.trim() || undefined;
+              : scope.isDm
+                ? undefined
+                : ctx.env.GITHUB_TOKEN?.trim() || undefined;
 
             const fields: Array<{ name: string; value: string; inline?: boolean }> = [];
             for (const account of accounts.slice(0, 3)) {
@@ -625,7 +672,7 @@ export const helpCommand: CommandHandler = {
       color: 0x5865f2,
       title: 'GitHub Notification Bot — Help',
       description:
-        'Use `/help topic:...` for detailed guides on **Event Types**, **Visible Repositories**, **Message Templates**, **Preset Colors**, and **Permissions**.',
+        'Use `/help topic:...` for detailed guides on **Event Types**, **Visible Repositories**, **Message Templates**, **Preset Colors**, and **Permissions**.\n\n**Personal DM Notifications (BETA):** DM the bot `/config branch BETA` to opt in, then use `/setup`, `/account`, `/rule`, and `/poll` directly in DMs (requires your own GitHub PAT; polls every 10 minutes).',
       fields: [
         {
           name: 'Admin Commands',

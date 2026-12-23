@@ -55,6 +55,52 @@ const STATS_CORS_HEADERS: Record<string, string> = {
   'Cache-Control': 'public, max-age=60'
 };
 
+interface ActiveBetaInfo {
+  betaAvailable: boolean;
+  betaBranch: string | null;
+  betaVersion: string | null;
+}
+
+async function resolveActiveBetaInfo(db: BotDatabase): Promise<ActiveBetaInfo> {
+  try {
+    const deployed = await db.listDeployedBranches();
+    const candidates = deployed.filter((b) => b.branch.trim().toLowerCase() !== 'release');
+    if (candidates.length === 0) {
+      return { betaAvailable: false, betaBranch: null, betaVersion: null };
+    }
+
+    const beta =
+      candidates.find((b) => b.branch.trim().toLowerCase() === 'beta') ?? candidates[0]!;
+    const metaKey = `deployed_branch_version:${beta.branch}`;
+    let betaVersion = (await db.getMeta(metaKey))?.trim() || null;
+
+    if (!betaVersion && beta.workerUrl) {
+      try {
+        const res = await fetch(`${beta.workerUrl.replace(/\/+$/, '')}/health`, {
+          signal: AbortSignal.timeout(3000)
+        });
+        if (res.ok) {
+          const data = (await res.json()) as { version?: unknown };
+          if (typeof data.version === 'string' && data.version.trim()) {
+            betaVersion = data.version.trim();
+            await db.setMeta(metaKey, betaVersion).catch(() => undefined);
+          }
+        }
+      } catch {
+        // Best-effort health lookup only
+      }
+    }
+
+    return {
+      betaAvailable: true,
+      betaBranch: beta.branch,
+      betaVersion
+    };
+  } catch {
+    return { betaAvailable: false, betaBranch: null, betaVersion: null };
+  }
+}
+
 export default {
   async fetch(
     request: Request,
@@ -85,10 +131,11 @@ export default {
 
     if (request.method === 'GET' && isStatsPath) {
       const db = new BotDatabase(env.DB);
-      const [stats, discordGuilds, deployStatus] = await Promise.all([
+      const [stats, discordGuilds, deployStatus, betaInfo] = await Promise.all([
         db.getGlobalStats(),
         getCachedDiscordGuildCount(db, env.DISCORD_TOKEN),
-        db.getDeployUpdatingStatus()
+        db.getDeployUpdatingStatus(),
+        resolveActiveBetaInfo(db)
       ]);
       const servers = Math.max(discordGuilds, stats.configuredServers);
       return new Response(
@@ -99,6 +146,7 @@ export default {
           messagesLast24h: stats.notificationsLast24h,
           updating: deployStatus.updating,
           updatingToVersion: deployStatus.targetVersion,
+          ...betaInfo,
           ...stats,
           updatedAt: new Date().toISOString()
         }),

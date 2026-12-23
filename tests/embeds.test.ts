@@ -6,6 +6,7 @@ import {
   buildUpdateEmbed,
   buildUpdateEmbeds,
   extractFirstImageUrl,
+  formatPingMentions,
   renderMessageContent,
   resolveColorHex,
   shouldPingRoles
@@ -26,6 +27,7 @@ const baseRule: NotificationRule = {
   branchFilter: null,
   includePrereleases: true,
   roleIds: ['999'],
+  userIds: [],
   pingCooldownMinutes: 30,
   lastPingAt: null,
   messageTemplate: '{roles} New {event} on {repo} ({tag})',
@@ -381,6 +383,51 @@ describe('embeds & templates', () => {
     };
     expect(renderMessageContent(update, templatedRule, true)).toBe(
       'Streamers-Overlay released v0.1.12'
+    );
+  });
+
+  it('formats user-only, role-only, and mixed pings with {roles}, {users}, and {pings}', () => {
+    expect(formatPingMentions(['111'], ['222', '333'])).toBe('<@&111> <@222> <@333>');
+    expect(formatPingMentions([], ['222'])).toBe('<@222>');
+
+    expect(shouldPingRoles({ roleIds: [], userIds: ['222'], pingCooldownMinutes: 30, lastPingAt: null })).toBe(true);
+    expect(shouldPingRoles({ roleIds: [], userIds: [], pingCooldownMinutes: 30, lastPingAt: null })).toBe(false);
+
+    const update: GitHubUpdate = {
+      itemKey: 'push:1',
+      eventType: 'commits',
+      accountLogin: 'octocat',
+      repoFullName: 'octocat/bot',
+      repoShortName: 'bot',
+      repoUrl: 'https://github.com/octocat/bot',
+      title: 'Push',
+      description: 'desc',
+      url: 'https://github.com/octocat/bot',
+      authorLogin: 'octocat',
+      authorAvatarUrl: null,
+      authorUrl: null,
+      branch: 'main',
+      tag: null,
+      isPrerelease: false,
+      timestamp: '2026-12-23T00:00:00Z'
+    };
+
+    const userOnlyRule: NotificationRule = {
+      ...baseRule,
+      roleIds: [],
+      userIds: ['222'],
+      messageTemplate: null
+    };
+    expect(renderMessageContent(update, userOnlyRule)).toBe('<@222>');
+
+    const mixedTemplateRule: NotificationRule = {
+      ...baseRule,
+      roleIds: ['111'],
+      userIds: ['222'],
+      messageTemplate: '{users} & {roles} -> {pings} in {repo}'
+    };
+    expect(renderMessageContent(update, mixedTemplateRule)).toBe(
+      '<@222> & <@&111> -> <@&111> <@222> in octocat/bot'
     );
   });
 });

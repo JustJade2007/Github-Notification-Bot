@@ -7,14 +7,18 @@ import { decryptSecret } from '../utils/crypto.js';
 import { logger } from '../utils/logger.js';
 import { redactSecrets } from '../utils/redact.js';
 import {
+  DiscordDmError,
   DiscordWebhookError,
   appendBetaWipToPayload,
+  createDmChannel,
   ensureChannelWebhook,
+  sendDirectMessage,
   sendWebhookNotification,
   type WebhookNotificationPayload
 } from './api.js';
 import { buildUpdateEmbeds, renderMessageContent, shouldPingRoles } from './embeds.js';
 import { notifyGuildAdminOfError } from './errorNotifier.js';
+import { getDmUserId, isDmScope } from './scope.js';
 
 const MAX_EMBEDS_PER_MESSAGE = 10;
 
@@ -95,6 +99,10 @@ export async function dispatchRuleBatch(params: DispatchRuleBatchParams): Promis
   const { db, env, updates, rule, guildConfig, encryptionKey, budget, errors } = params;
   if (updates.length === 0) return 0;
 
+  if (isDmScope(rule.guildId)) {
+    return dispatchDmRuleBatch(params);
+  }
+
   const targetChannelId = rule.channelId ?? guildConfig.defaultChannelId;
   if (!targetChannelId) {
     const msg = `Rule "${rule.name}": no channel configured.`;
@@ -142,7 +150,8 @@ export async function dispatchRuleBatch(params: DispatchRuleBatchParams): Promis
         content: i === 0 ? content || undefined : undefined,
         embeds: chunk,
         username: rule.webhookName ?? undefined,
-        roleIds: i === 0 && pingRoles ? rule.roleIds : []
+        roleIds: i === 0 && pingRoles ? rule.roleIds : [],
+        userIds: i === 0 && pingRoles ? (rule.userIds ?? []) : []
       };
       if (i === 0 && guildConfig.deployBranch && guildConfig.deployBranch !== 'release') {
         appendBetaWipToPayload(payload, guildConfig.deployBranch);
@@ -245,6 +254,122 @@ export async function dispatchRuleBatch(params: DispatchRuleBatchParams): Promis
       errorMessage: msg,
       dedupeKey: `rule:${rule.id}`
     });
+    return 0;
+  }
+}
+
+async function dispatchDmRuleBatch(params: DispatchRuleBatchParams): Promise<number> {
+  const { db, env, updates, rule, guildConfig, budget, errors } = params;
+  const userId = getDmUserId(rule.guildId);
+  if (!userId) {
+    errors.push(`Rule "${rule.name}": invalid DM user scope.`);
+    return 0;
+  }
+
+  try {
+    let dmChannelId = guildConfig.defaultChannelId;
+    if (!dmChannelId) {
+      dmChannelId = await createDmChannel(env.DISCORD_TOKEN, userId, () => budget.consume(1));
+      await db.setDefaultDmChannel(rule.guildId, dmChannelId);
+      guildConfig.defaultChannelId = dmChannelId;
+    }
+
+    const embeds = updates.flatMap((u) => buildUpdateEmbeds(u, rule));
+    const content = renderMessageContent(updates[0]!, rule, true);
+
+    let messagesSent = 0;
+    let queuedCount = 0;
+
+    for (let i = 0; i < embeds.length; i += MAX_EMBEDS_PER_MESSAGE) {
+      const chunk = embeds.slice(i, i + MAX_EMBEDS_PER_MESSAGE);
+      const payload: { content?: string; embeds: typeof chunk } = {
+        content: i === 0 ? content || undefined : undefined,
+        embeds: chunk
+      };
+      if (i === 0 && guildConfig.deployBranch && guildConfig.deployBranch !== 'release') {
+        appendBetaWipToPayload(payload, guildConfig.deployBranch);
+      }
+
+      try {
+        await sendDirectMessage(env.DISCORD_TOKEN, dmChannelId, payload, {
+          onSubrequest: () => budget.consume(1)
+        });
+        messagesSent += 1;
+      } catch (sendErr) {
+        if (sendErr instanceof SubrequestBudgetExceededError) {
+          throw sendErr;
+        }
+
+        if (sendErr instanceof DiscordDmError && sendErr.status === 403) {
+          await db.disableAllRulesForGuild(rule.guildId);
+          logger.warn(`Auto-disabled DM rules for ${rule.guildId} due to Discord 403 (DMs closed or bot blocked).`);
+          return messagesSent;
+        }
+
+        if (sendErr instanceof DiscordDmError && sendErr.status === 404) {
+          dmChannelId = await createDmChannel(env.DISCORD_TOKEN, userId, () => budget.consume(1));
+          await db.setDefaultDmChannel(rule.guildId, dmChannelId);
+          guildConfig.defaultChannelId = dmChannelId;
+
+          await sendDirectMessage(env.DISCORD_TOKEN, dmChannelId, payload, {
+            onSubrequest: () => budget.consume(1)
+          });
+          messagesSent += 1;
+          continue;
+        }
+
+        const isTransient =
+          !(sendErr instanceof DiscordDmError) ||
+          sendErr.status === 429 ||
+          sendErr.status >= 500;
+        if (isTransient) {
+          const errMsg = redactSecrets(
+            sendErr instanceof Error ? sendErr.message : String(sendErr)
+          );
+          await db.enqueuePendingNotification({
+            guildId: rule.guildId,
+            ruleId: rule.id,
+            channelId: dmChannelId,
+            webhookId: '__dm__',
+            webhookTokenEnc: '',
+            payloadJson: JSON.stringify(payload),
+            nextRetryAt: new Date(Date.now() + 2 * 60_000).toISOString(),
+            lastError: errMsg
+          });
+          queuedCount += 1;
+          logger.warn(
+            `Queued failed DM delivery for rule "${rule.name}" in ${rule.guildId}: ${errMsg}`
+          );
+          continue;
+        }
+
+        throw sendErr;
+      }
+    }
+
+    if (messagesSent > 0 || queuedCount > 0) {
+      for (const update of updates) {
+        await db.recordNotification({
+          guildId: rule.guildId,
+          ruleId: rule.id,
+          accountLogin: update.accountLogin,
+          repoName: update.repoFullName,
+          eventType: update.eventType,
+          summary: update.title,
+          url: update.url,
+          channelId: dmChannelId
+        });
+      }
+    }
+
+    return messagesSent;
+  } catch (error) {
+    if (error instanceof SubrequestBudgetExceededError) {
+      throw error;
+    }
+    const msg = redactSecrets(error instanceof Error ? error.message : String(error));
+    errors.push(`Rule "${rule.name}" DM error: ${msg}`);
+    logger.error(`Failed dispatching DM for rule "${rule.name}" in ${rule.guildId}:`, error);
     return 0;
   }
 }

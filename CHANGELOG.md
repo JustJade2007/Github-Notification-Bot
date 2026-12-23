@@ -2,6 +2,35 @@
 
 All notable changes to this project will be documented in this file.
 
+## [1.0.11] - 2026-12-23
+
+### Added
+- **Beta Availability in Presence Activity Loop** (`src/worker.ts`, `scripts/presence.mjs`, `.github/workflows/ci-deploy.yml`):
+  - Exposed `betaAvailable`, `betaBranch`, and `betaVersion` on `GET /stats` and `GET /api/stats` (reading `deployed_branches` + `deployed_branch_version:<branch>` in `bot_meta`, with `/health` fallback).
+  - Updated CI branch registration/cleanup to store and remove `deployed_branch_version:<branch>` in `bot_meta`.
+  - Added a rotating custom activity in `scripts/presence.mjs` (`Beta v<version> available • /config branch <branch>`) whenever a beta branch is actively deployed.
+
+## [1.0.10] - 2026-12-23
+
+### Added
+- **Per-Rule Discord User Pings & Mixed User/Role Mentions** (`migrations/0010_rule_user_pings.sql`, `src/discord/embeds.ts`, `src/discord/api.ts`, `src/commands/rule.ts`, `src/commands/ui.ts`):
+  - Added `user_ids` support to `notification_rules`, enabling server rules to ping specific Discord users (via `/rule create` / `/rule edit` `user` picker or `extra_users` supporting `@mentions`, user IDs, or typed usernames like `JustJade07` via Discord Guild Member Search), multiple users, roles, or any mix of users and roles.
+  - Replaced the Role-only select in the interactive Rule Builder (`Style` tab) with a `MENTIONABLE_SELECT` (`ui:rule:<sid>:pings`) supporting both users and roles.
+  - Added `{users}` and `{pings}` message template placeholders and restricted webhook `allowed_mentions` strictly to the rule's configured `roleIds` and `userIds`.
+
+## [1.0.9] - 2026-12-19
+
+### Added
+- **Personal DM Notification Rules (BETA)** (`src/discord/api.ts`, `src/discord/dispatch.ts`, `src/github/poller.ts`, `src/commands/*.ts`):
+  - Adapted `/setup`, `/account`, `/rule`, `/config`, `/poll`, `/channel`, `/settings`, `/history`, `/status`, and `/help` to work directly inside Bot DMs (`dm:<userId>` scope), hiding server-only controls (channels, webhooks, role pings, admin roles) while preserving full filtering and embed customization.
+  - Added Discord Bot DM delivery (`createDmChannel`, `sendDirectMessage`) with automatic rule pausing (`disableAllRulesForGuild`) when Discord returns `403` (DMs closed or bot blocked), plus `pending_notifications` retry support via `__dm__`.
+  - Enforced personal GitHub PAT requirement (no fallback to host `GITHUB_TOKEN`) and a fixed **10-minute (600s)** polling interval for DM workspaces.
+  - Excluded DM workspaces from server counts in `/stats` (`servers`, `configuredServers`), exposed `dmUsers`, and included DM notifications in `messagesLast24h` and `notificationsSent`.
+
+### Fixed
+- **Non-`release` Branch Deploy Workflow** (`.github/workflows/ci-deploy.yml`):
+  - Updated `deploy` job `if:` condition to include `always() && needs.ci.result == 'success'` so `BETA` and feature branches still deploy when `mark-release-updating` is skipped.
+
 ## [1.0.8] - 2026-12-19
 
 ### Added
