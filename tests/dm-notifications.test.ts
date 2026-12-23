@@ -528,4 +528,61 @@ describe('Personal DM Notifications (BETA)', () => {
     const reloaded = await db.getRuleById(rule.id);
     expect(reloaded?.enabled).toBe(false);
   });
+
+  it('allows DM /setup directly on the release branch without requiring /config branch BETA', async () => {
+    const sqlite = new Database(':memory:');
+    openDbs.push(sqlite);
+    const d1 = createMockD1(sqlite);
+    const db = new BotDatabase(d1);
+
+    const keyPair = (await crypto.subtle.generateKey('Ed25519', true, ['sign', 'verify'])) as CryptoKeyPair;
+    const pubRaw = new Uint8Array(await crypto.subtle.exportKey('raw', keyPair.publicKey));
+    const pubHex = Array.from(pubRaw)
+      .map((b) => b.toString(16).padStart(2, '0'))
+      .join('');
+
+    const env = createEnv(d1, {
+      DISCORD_PUBLIC_KEY: pubHex,
+      DEPLOY_BRANCH: 'release'
+    });
+
+    const timestamp = String(Math.floor(Date.now() / 1000));
+    const body = JSON.stringify({
+      id: 'int-release-dm',
+      application_id: 'client-123',
+      type: InteractionType.APPLICATION_COMMAND,
+      token: 'interaction-token',
+      user: { id: '777888999', username: 'releasedmuser' },
+      data: { name: 'setup', options: [] }
+    });
+    const message = new TextEncoder().encode(timestamp + body);
+    const sig = new Uint8Array(await crypto.subtle.sign('Ed25519', keyPair.privateKey, message));
+    const sigHex = Array.from(sig)
+      .map((b) => b.toString(16).padStart(2, '0'))
+      .join('');
+
+    const req = new Request('https://example.com/interactions', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'X-Signature-Ed25519': sigHex,
+        'X-Signature-Timestamp': timestamp
+      },
+      body
+    });
+
+    const dummyCtx = {
+      waitUntil: () => undefined,
+      passThroughOnException: () => undefined
+    } as unknown as ExecutionContext;
+
+    const res = await worker.fetch(req, env, dummyCtx);
+    expect(res.status).toBe(200);
+    const json = (await res.json()) as {
+      data: { content?: string; embeds?: Array<{ title: string }> };
+    };
+    expect(json.data.content ?? '').not.toContain('currently in BETA');
+    expect(json.data.embeds?.[0]?.title).toContain('Personal DM Setup');
+    expect(await db.getGuildConfig('dm:777888999')).not.toBeNull();
+  });
 });

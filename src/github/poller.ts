@@ -213,14 +213,15 @@ export class GitHubPoller {
     try {
       const encryptionKey = await getEncryptionKey(this.env);
       const now = Date.now();
-      const runningBranch = (this.env.DEPLOY_BRANCH ?? 'release').trim().toLowerCase();
+      const guildCache = new Map<string, GuildConfig | null>();
 
       if (!guildId) {
         const drained = await this.drainPendingNotifications(
           encryptionKey,
           budget,
           errors,
-          isReleaseWorker
+          runningBranch,
+          guildCache
         );
         notificationsSent += drained;
 
@@ -240,13 +241,9 @@ export class GitHubPoller {
         : await this.db.listTrackedAccounts();
       const defaultPollInterval = getDefaultPollInterval(this.env);
 
-      const guildCache = new Map<string, GuildConfig | null>();
       const dueAccounts: Array<{ account: TrackedAccount; guildConfig: GuildConfig }> = [];
 
       for (const account of accounts) {
-        if (isReleaseWorker && isDmScope(account.guildId)) {
-          continue;
-        }
         let guildConfig = guildCache.get(account.guildId);
         if (guildConfig === undefined) {
           guildConfig = await this.db.getGuildConfig(account.guildId);
@@ -336,7 +333,8 @@ export class GitHubPoller {
     encryptionKey: CryptoKey,
     budget: SubrequestBudget,
     errors: string[],
-    isReleaseWorker = true
+    runningBranch: string,
+    guildCache: Map<string, GuildConfig | null>
   ): Promise<number> {
     const nowIso = new Date().toISOString();
     const due = await this.db.listDuePendingNotifications(
@@ -347,8 +345,13 @@ export class GitHubPoller {
     let sent = 0;
 
     for (const item of due) {
-      if (isReleaseWorker && isDmScope(item.guildId)) continue;
-      if (!isReleaseWorker && !isDmScope(item.guildId)) continue;
+      let guildConfig = guildCache.get(item.guildId);
+      if (guildConfig === undefined) {
+        guildConfig = await this.db.getGuildConfig(item.guildId);
+        guildCache.set(item.guildId, guildConfig);
+      }
+      const guildBranch = (guildConfig?.deployBranch ?? 'release').trim().toLowerCase();
+      if (guildBranch !== runningBranch) continue;
       if (!budget.hasRemaining(1)) break;
 
       try {
