@@ -359,19 +359,6 @@ export default {
       }
     }
 
-    if (
-      scope?.isDm &&
-      (env.DEPLOY_BRANCH ?? 'release') === 'release' &&
-      interaction.type === InteractionType.APPLICATION_COMMAND &&
-      ['setup', 'channel', 'poll', 'account', 'rule', 'settings', 'history', 'status'].includes(
-        interaction.data?.name ?? ''
-      )
-    ) {
-      return ephemeralText(
-        'Personal DM notifications are currently in BETA. Run `/config branch BETA` in this DM to opt in!'
-      );
-    }
-
     const github = new GitHubClient();
     const ctx: CommandContext = { db, github, env, executionCtx };
 

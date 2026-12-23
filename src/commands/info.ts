@@ -672,7 +672,7 @@ export const helpCommand: CommandHandler = {
       color: 0x5865f2,
       title: 'GitHub Notification Bot — Help',
       description:
-        'Use `/help topic:...` for detailed guides on **Event Types**, **Visible Repositories**, **Message Templates**, **Preset Colors**, and **Permissions**.\n\n**Personal DM Notifications (BETA):** DM the bot `/config branch BETA` to opt in, then use `/setup`, `/account`, `/rule`, and `/poll` directly in DMs (requires your own GitHub PAT; polls every 10 minutes).',
+        'Use `/help topic:...` for detailed guides on **Event Types**, **Visible Repositories**, **Message Templates**, **Preset Colors**, and **Permissions**.\n\n**Personal DM Notifications:** Use `/setup`, `/account`, `/rule`, and `/poll` directly in DMs (requires your own GitHub PAT; polls every 10 minutes).',
       fields: [
         {
           name: 'Admin Commands',
