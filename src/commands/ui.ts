@@ -9,7 +9,12 @@ import {
   type TrackedAccount
 } from '../db/types.js';
 import { editInteractionResponse, ensureChannelWebhook } from '../discord/api.js';
-import { EVENT_LABELS, PRESET_COLORS, resolveColorHex } from '../discord/embeds.js';
+import {
+  EVENT_LABELS,
+  formatPingMentions,
+  PRESET_COLORS,
+  resolveColorHex
+} from '../discord/embeds.js';
 import {
   DM_POLL_INTERVAL_SECONDS,
   hasScopeAdminPermission,
@@ -92,6 +97,7 @@ export interface RuleBuilderDraft {
   branchFilter: string | null;
   includePrereleases: boolean;
   roleIds: string[];
+  userIds: string[];
   pingCooldownMinutes: number;
   channelId: string | null;
   embedColor: string | null;
@@ -196,6 +202,7 @@ export function ruleToDraft(rule: NotificationRule): RuleBuilderDraft {
     branchFilter: rule.branchFilter,
     includePrereleases: rule.includePrereleases,
     roleIds: [...rule.roleIds],
+    userIds: [...(rule.userIds ?? [])],
     pingCooldownMinutes: rule.pingCooldownMinutes,
     channelId: rule.channelId,
     embedColor: rule.embedColor,
@@ -455,8 +462,7 @@ export function buildRuleBuilderMessage(
         ? 'All branches'
         : `${session.branchMode}: \`${session.branchFilter ?? 'none'}\``;
   const isDm = isDmScope(session.guildId);
-  const rolesText =
-    session.roleIds.length > 0 ? session.roleIds.map((id) => `<@&${id}>`).join(' ') : 'None';
+  const pingsText = formatPingMentions(session.roleIds, session.userIds) || 'None';
   const channelText = isDm
     ? 'Direct Messages'
     : session.channelId
@@ -511,7 +517,7 @@ export function buildRuleBuilderMessage(
       { name: 'Branches', value: branchText.slice(0, 1024), inline: true },
       ...(isDm
         ? []
-        : [{ name: 'Role Pings', value: rolesText.slice(0, 1024), inline: true }]),
+        : [{ name: 'Pings', value: pingsText.slice(0, 1024), inline: true }]),
       { name: isDm ? 'Delivery' : 'Channel', value: channelText, inline: true },
       {
         name: 'Options',
@@ -715,17 +721,22 @@ export function buildRuleBuilderMessage(
     });
   } else if (session.tab === 'style') {
     if (!isDm) {
-      const roleSelect: Record<string, unknown> = {
-        type: ComponentType.ROLE_SELECT,
-        custom_id: `ui:rule:${sid}:roles`,
-        placeholder: 'Select roles to ping (optional)',
+      const defaultPings = [
+        ...session.userIds.map((id) => ({ id, type: 'user' })),
+        ...session.roleIds.map((id) => ({ id, type: 'role' }))
+      ].slice(0, 10);
+
+      const pingSelect: Record<string, unknown> = {
+        type: ComponentType.MENTIONABLE_SELECT,
+        custom_id: `ui:rule:${sid}:pings`,
+        placeholder: 'Select users & roles to ping (optional)',
         min_values: 0,
-        max_values: 5
+        max_values: 10
       };
-      if (session.roleIds.length > 0) {
-        roleSelect.default_values = session.roleIds.slice(0, 5).map((id) => ({ id, type: 'role' }));
+      if (defaultPings.length > 0) {
+        pingSelect.default_values = defaultPings;
       }
-      components.push({ type: ComponentType.ACTION_ROW, components: [roleSelect] });
+      components.push({ type: ComponentType.ACTION_ROW, components: [pingSelect] });
 
       const channelSelect: Record<string, unknown> = {
         type: ComponentType.CHANNEL_SELECT,
@@ -1028,6 +1039,7 @@ export async function handleUiComponent(
           branchFilter: null,
           includePrereleases: false,
           roleIds: [],
+          userIds: [],
           pingCooldownMinutes: 30,
           channelId: null,
           embedColor: null,
@@ -1436,6 +1448,21 @@ export async function handleUiComponent(
       return updateMessage(buildRuleBuilderMessage(session, accounts));
     }
 
+    if (action === 'pings') {
+      const resolvedUsers = interaction.data?.resolved?.users;
+      const resolvedRoles = interaction.data?.resolved?.roles;
+      if (resolvedUsers || resolvedRoles) {
+        session.userIds = values.filter((id) => Boolean(resolvedUsers?.[id]));
+        session.roleIds = values.filter((id) => Boolean(resolvedRoles?.[id]));
+      } else {
+        const existingUsers = new Set(session.userIds);
+        session.userIds = values.filter((id) => existingUsers.has(id));
+        session.roleIds = values.filter((id) => !existingUsers.has(id));
+      }
+      await saveSession(ctx, session);
+      return updateMessage(buildRuleBuilderMessage(session, accounts));
+    }
+
     if (action === 'roles') {
       session.roleIds = values;
       await saveSession(ctx, session);
@@ -1565,6 +1592,7 @@ export async function handleUiComponent(
                 branchFilter: session.branchFilter,
                 includePrereleases: session.includePrereleases,
                 roleIds: session.roleIds,
+                userIds: session.userIds,
                 pingCooldownMinutes: session.pingCooldownMinutes,
                 messageTemplate: session.messageTemplate,
                 embedColor: session.embedColor,
@@ -1614,6 +1642,7 @@ export async function handleUiComponent(
               branchFilter: session.branchFilter,
               includePrereleases: session.includePrereleases,
               roleIds: session.roleIds,
+              userIds: session.userIds,
               pingCooldownMinutes: session.pingCooldownMinutes,
               messageTemplate: session.messageTemplate,
               embedColor: session.embedColor,

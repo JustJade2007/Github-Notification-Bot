@@ -520,7 +520,9 @@ export const helpCommand: CommandHandler = {
           '• `{branch}` — Branch name (or `N/A`)',
           '• `{author}` — GitHub actor login',
           '• `{tag}` — Release tag (or `N/A`)',
-          '• `{roles}` — Mentioned Discord roles configured on the rule',
+          '• `{roles}` — Mentioned Discord roles configured on the rule (includes users if `{users}` is omitted)',
+          '• `{users}` — Mentioned Discord users configured on the rule',
+          '• `{pings}` — Combined Discord roles & users configured on the rule',
           '• `{url}` — Direct link to the commit/release/PR/issue'
         ].join('\n'),
         footer: {

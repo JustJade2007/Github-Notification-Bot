@@ -10,11 +10,13 @@ import {
   createDmChannel,
   editInteractionResponse,
   ensureChannelWebhook,
+  searchGuildMembers,
   sendDirectMessage,
   sendWebhookNotification
 } from '../discord/api.js';
 import {
   buildUpdateEmbeds,
+  formatPingMentions,
   PRESET_COLORS,
   renderMessageContent,
   resolveColorHex
@@ -104,6 +106,51 @@ function parseRoleIds(primaryRoleId: string | null, extraRolesRaw: string | null
       }
     }
   }
+  return [...ids];
+}
+
+async function resolveUserIds(
+  primaryUserId: string | null,
+  extraUsersRaw: string | null,
+  botToken: string,
+  guildId: string
+): Promise<string[]> {
+  const ids = new Set<string>();
+  if (primaryUserId) ids.add(primaryUserId);
+  if (!extraUsersRaw) return [...ids];
+
+  const tokens = extraUsersRaw
+    .split(',')
+    .map((part) => part.trim())
+    .filter(Boolean);
+
+  for (const rawToken of tokens) {
+    const strippedMention = rawToken.replace(/^<@!?(\d{17,22})>$/, '$1').trim();
+    if (/^\d{17,22}$/.test(strippedMention)) {
+      ids.add(strippedMention);
+      continue;
+    }
+
+    const query = rawToken.replace(/^@/, '').trim();
+    if (!query) continue;
+
+    const members = await searchGuildMembers(botToken, guildId, query, 5);
+    if (members.length === 0) continue;
+
+    const lower = query.toLowerCase();
+    const exactMatch = members.find((m) => {
+      const username = m.user?.username?.toLowerCase();
+      const globalName = m.user?.global_name?.toLowerCase();
+      const nick = m.nick?.toLowerCase();
+      return username === lower || globalName === lower || nick === lower;
+    });
+
+    const chosen = exactMatch ?? (members.length === 1 ? members[0] : undefined);
+    if (chosen?.user?.id) {
+      ids.add(chosen.user.id);
+    }
+  }
+
   return [...ids];
 }
 
@@ -200,8 +247,7 @@ export const ruleCommand: CommandHandler = {
               r.repoMode === 'all'
                 ? 'All repos'
                 : `${r.repoMode}: ${r.repoList.join(', ') || 'none'}`;
-            const rolesText =
-              r.roleIds.length > 0 ? r.roleIds.map((id) => `<@&${id}>`).join(' ') : 'None';
+            const pingsText = formatPingMentions(r.roleIds, r.userIds ?? []) || 'None';
             const branchText =
               r.branchMode === 'default'
                 ? 'primary branch'
@@ -214,7 +260,7 @@ export const ruleCommand: CommandHandler = {
               r.accountScope === 'activity' ? "user's edits" : "user's repos";
             const deliveryLine = isDm
               ? `Delivery: ${channelText} • Branches: ${branchText}`
-              : `Channel: ${channelText} • Pings: ${rolesText} (Cooldown: ${cooldownText}) • Branches: ${branchText}`;
+              : `Channel: ${channelText} • Pings: ${pingsText} (Cooldown: ${cooldownText}) • Branches: ${branchText}`;
             return [
               `**${r.name}** [${status}] — Account: \`${r.accountLogin ?? r.accountId}\` (${scopeText})`,
               `Events: \`${r.events.join(', ')}\` • Repos: ${repoText}`,
@@ -275,6 +321,14 @@ export const ruleCommand: CommandHandler = {
                 getStringOption(options, 'role'),
                 getStringOption(options, 'extra_roles')
               ),
+          userIds: isDm
+            ? []
+            : await resolveUserIds(
+                getStringOption(options, 'user'),
+                getStringOption(options, 'extra_users'),
+                ctx.env.DISCORD_TOKEN,
+                guildId
+              ),
           pingCooldownMinutes: isDm ? 0 : (getIntegerOption(options, 'ping_cooldown') ?? 30),
           channelId: isDm ? null : channelId,
           embedColor: rawColor ? resolveColorHex(rawColor) : null,
@@ -324,6 +378,11 @@ export const ruleCommand: CommandHandler = {
             const roleId = getStringOption(options, 'role');
             const extraRoles = getStringOption(options, 'extra_roles');
             const roleIds = isDm ? [] : parseRoleIds(roleId, extraRoles);
+            const userIdOpt = getStringOption(options, 'user');
+            const extraUsers = getStringOption(options, 'extra_users');
+            const userIds = isDm
+              ? []
+              : await resolveUserIds(userIdOpt, extraUsers, ctx.env.DISCORD_TOKEN, guildId);
             const pingCooldownMinutes = isDm ? 0 : (getIntegerOption(options, 'ping_cooldown') ?? 30);
             const messageTemplate = getStringOption(options, 'message_template')?.trim() || null;
             const rawColor = getStringOption(options, 'color')?.trim() || null;
@@ -429,6 +488,7 @@ export const ruleCommand: CommandHandler = {
               branchFilter,
               includePrereleases,
               roleIds,
+              userIds,
               pingCooldownMinutes,
               messageTemplate,
               embedColor,
@@ -615,7 +675,8 @@ export const ruleCommand: CommandHandler = {
                 content: messageContent || undefined,
                 embeds,
                 username: existing.webhookName ?? undefined,
-                roleIds: existing.roleIds
+                roleIds: existing.roleIds,
+                userIds: existing.userIds ?? []
               });
 
               await editInteractionResponse(ctx.env.DISCORD_CLIENT_ID, interaction.token, {
@@ -641,6 +702,8 @@ export const ruleCommand: CommandHandler = {
             const includePrereleases = getBooleanOption(options, 'include_prereleases');
             const roleId = getStringOption(options, 'role');
             const extraRolesRaw = getStringOption(options, 'extra_roles');
+            const userIdOpt = getStringOption(options, 'user');
+            const extraUsersRaw = getStringOption(options, 'extra_users');
             const pingCooldown = getIntegerOption(options, 'ping_cooldown');
             const templateRaw = getStringOption(options, 'message_template');
             const colorRaw = getStringOption(options, 'color');
@@ -681,6 +744,16 @@ export const ruleCommand: CommandHandler = {
                 patch.roleIds = [];
               } else if (roleId || extraRolesRaw !== null) {
                 patch.roleIds = parseRoleIds(roleId, extraRolesRaw);
+              }
+              if (extraUsersRaw?.trim().toLowerCase() === 'none') {
+                patch.userIds = [];
+              } else if (userIdOpt || extraUsersRaw !== null) {
+                patch.userIds = await resolveUserIds(
+                  userIdOpt,
+                  extraUsersRaw,
+                  ctx.env.DISCORD_TOKEN,
+                  guildId
+                );
               }
               if (pingCooldown !== null) patch.pingCooldownMinutes = pingCooldown;
             }

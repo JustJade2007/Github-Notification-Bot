@@ -2,6 +2,14 @@
 
 All notable changes to this project will be documented in this file.
 
+## [1.0.10] - 2026-12-23
+
+### Added
+- **Per-Rule Discord User Pings & Mixed User/Role Mentions** (`migrations/0010_rule_user_pings.sql`, `src/discord/embeds.ts`, `src/discord/api.ts`, `src/commands/rule.ts`, `src/commands/ui.ts`):
+  - Added `user_ids` support to `notification_rules`, enabling server rules to ping specific Discord users (via `/rule create` / `/rule edit` `user` picker or `extra_users` supporting `@mentions`, user IDs, or typed usernames like `JustJade07` via Discord Guild Member Search), multiple users, roles, or any mix of users and roles.
+  - Replaced the Role-only select in the interactive Rule Builder (`Style` tab) with a `MENTIONABLE_SELECT` (`ui:rule:<sid>:pings`) supporting both users and roles.
+  - Added `{users}` and `{pings}` message template placeholders and restricted webhook `allowed_mentions` strictly to the rule's configured `roleIds` and `userIds`.
+
 ## [1.0.9] - 2026-12-19
 
 ### Added

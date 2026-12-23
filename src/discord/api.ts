@@ -212,6 +212,7 @@ export interface WebhookNotificationPayload {
   embeds: APIEmbed[];
   username?: string;
   roleIds?: string[];
+  userIds?: string[];
 }
 
 export interface SendWebhookOptions {
@@ -357,7 +358,8 @@ export async function sendWebhookNotification(
     embeds: payload.embeds,
     username: sanitizeWebhookName(payload.username),
     allowed_mentions: {
-      roles: payload.roleIds ?? []
+      roles: payload.roleIds ?? [],
+      users: payload.userIds ?? []
     }
   });
 
@@ -486,5 +488,40 @@ export async function sendDirectMessage(
         ? Math.min(MAX_INLINE_RETRY_WAIT_MS, Math.max(100, retryAfterMs))
         : Math.min(MAX_INLINE_RETRY_WAIT_MS, 400 * Math.pow(2.5, attempt));
     await sleep(backoffMs);
+  }
+}
+
+export interface DiscordGuildMemberSearchResult {
+  user?: {
+    id: string;
+    username: string;
+    global_name?: string | null;
+  };
+  nick?: string | null;
+}
+
+export async function searchGuildMembers(
+  botToken: string,
+  guildId: string,
+  query: string,
+  limit = 5
+): Promise<DiscordGuildMemberSearchResult[]> {
+  const cleanQuery = query.trim();
+  if (!botToken?.trim() || !guildId || !cleanQuery) {
+    return [];
+  }
+
+  try {
+    const res = await fetch(
+      `${DISCORD_API_BASE}/guilds/${guildId}/members/search?query=${encodeURIComponent(cleanQuery)}&limit=${limit}`,
+      { headers: authHeaders(botToken) }
+    );
+    if (!res.ok) {
+      return [];
+    }
+    const data = (await res.json()) as unknown;
+    return Array.isArray(data) ? (data as DiscordGuildMemberSearchResult[]) : [];
+  } catch {
+    return [];
   }
 }

@@ -9,7 +9,7 @@ describe('parseChangelog', () => {
     const entries = parseChangelog(markdown);
 
     expect(entries.length).toBeGreaterThanOrEqual(5);
-    expect(entries[0]?.version).toBe('1.0.9');
+    expect(entries[0]?.version).toBe('1.0.10');
     expect(entries.some((e) => e.version === '0.1.0')).toBe(true);
     expect(entries[0]?.body.length).toBeGreaterThan(0);
   });

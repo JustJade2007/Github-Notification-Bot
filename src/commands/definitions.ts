@@ -183,9 +183,19 @@ const BASE_COMMAND_DEFINITIONS: APICommandDefinition[] = [
             description: 'Additional role IDs or @mentions'
           },
           {
+            type: Opt.USER,
+            name: 'user',
+            description: 'User to ping when this rule triggers'
+          },
+          {
+            type: Opt.STRING,
+            name: 'extra_users',
+            description: 'Additional users to ping (@mentions, IDs, or usernames, e.g. JustJade07)'
+          },
+          {
             type: Opt.INTEGER,
             name: 'ping_cooldown',
-            description: 'Minutes between role pings (default 30, 0 = no cooldown)',
+            description: 'Minutes between role/user pings (default 30, 0 = no cooldown)',
             min_value: 0,
             max_value: 1440
           },
@@ -193,7 +203,7 @@ const BASE_COMMAND_DEFINITIONS: APICommandDefinition[] = [
             type: Opt.STRING,
             name: 'message_template',
             description:
-              'Custom message ({repo}, {account}, {event}, {branch}, {author}, {tag}, {roles}, {url})'
+              'Custom message ({repo}, {account}, {event}, {branch}, {author}, {roles}, {users}, {pings}, {url})'
           },
           {
             type: Opt.STRING,
@@ -301,9 +311,19 @@ const BASE_COMMAND_DEFINITIONS: APICommandDefinition[] = [
             description: 'Additional role IDs (use "none" to clear all)'
           },
           {
+            type: Opt.USER,
+            name: 'user',
+            description: 'Primary user to ping'
+          },
+          {
+            type: Opt.STRING,
+            name: 'extra_users',
+            description: 'Additional users to ping (@mentions, IDs, usernames, or "none" to clear)'
+          },
+          {
             type: Opt.INTEGER,
             name: 'ping_cooldown',
-            description: 'Minutes between role pings (default 30, 0 = no cooldown)',
+            description: 'Minutes between role/user pings (default 30, 0 = no cooldown)',
             min_value: 0,
             max_value: 1440
           },

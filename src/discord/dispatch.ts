@@ -150,7 +150,8 @@ export async function dispatchRuleBatch(params: DispatchRuleBatchParams): Promis
         content: i === 0 ? content || undefined : undefined,
         embeds: chunk,
         username: rule.webhookName ?? undefined,
-        roleIds: i === 0 && pingRoles ? rule.roleIds : []
+        roleIds: i === 0 && pingRoles ? rule.roleIds : [],
+        userIds: i === 0 && pingRoles ? (rule.userIds ?? []) : []
       };
       if (i === 0 && guildConfig.deployBranch && guildConfig.deployBranch !== 'release') {
         appendBetaWipToPayload(payload, guildConfig.deployBranch);

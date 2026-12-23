@@ -41,7 +41,7 @@ Include steps to reproduce, affected files/commands, and potential impact so it 
 ### 4. SQL Safety, Mention Controls & Privacy
 - **Parameterized D1 Queries** (`src/db/database.ts`): All Cloudflare D1 queries use prepared statements with `.bind(...)` parameters to prevent SQL injection.
 - **Controlled Mentions & Webhook Safety** (`src/discord/api.ts`, `src/discord/embeds.ts`):
-  - `sendWebhookNotification()` restricts `allowed_mentions` strictly to configured `roleIds` (never `@everyone` or `@here`) and enforces per-rule `ping_cooldown_minutes` (default `30` minutes) to prevent mention spam.
+  - `sendWebhookNotification()` restricts `allowed_mentions` strictly to configured `roleIds` and `userIds` (never `@everyone` or `@here`) and enforces per-rule `ping_cooldown_minutes` (default `30` minutes) to prevent mention spam.
   - `sanitizeWebhookName()` strips Discord-restricted substrings (`discord`, `clyde`, `everyone`, `here`) and enforces length limits.
   - Custom rule banner URLs (`image_url`) are validated to require `https://`.
 - **Private Repository Privacy** (`src/discord/embeds.ts`): `buildGitHubPreviewUrl()` suppresses GitHub OpenGraph social preview URLs when `update.isPrivate` is `true` and omits previews for deleted repositories/issues.

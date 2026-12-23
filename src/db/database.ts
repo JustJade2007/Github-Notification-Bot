@@ -65,6 +65,7 @@ interface NotificationRuleRow {
   branch_filter: string | null;
   include_prereleases: number;
   role_ids: string;
+  user_ids?: string;
   ping_cooldown_minutes: number;
   last_ping_at: string | null;
   message_template: string | null;
@@ -515,6 +516,7 @@ export class BotDatabase {
       branchFilter: row.branch_filter,
       includePrereleases: row.include_prereleases === 1,
       roleIds: safeJsonArray<string>(row.role_ids),
+      userIds: safeJsonArray<string>(row.user_ids ?? '[]'),
       pingCooldownMinutes: row.ping_cooldown_minutes ?? 30,
       lastPingAt: row.last_ping_at ?? null,
       messageTemplate: row.message_template,
@@ -543,6 +545,7 @@ export class BotDatabase {
     branchFilter?: string | null;
     includePrereleases?: boolean;
     roleIds?: string[];
+    userIds?: string[];
     pingCooldownMinutes?: number;
     messageTemplate?: string | null;
     embedColor?: string | null;
@@ -558,10 +561,10 @@ export class BotDatabase {
       .prepare(
         `INSERT INTO notification_rules (
           guild_id, account_id, account_scope, name, repo_mode, repo_list, events,
-          branch_mode, branch_filter, include_prereleases, role_ids, ping_cooldown_minutes,
+          branch_mode, branch_filter, include_prereleases, role_ids, user_ids, ping_cooldown_minutes,
           message_template, embed_color, show_previews, image_url, webhook_name,
           channel_id, webhook_id, webhook_token_enc, enabled, created_at, updated_at
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?)`
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?)`
       )
       .bind(
         input.guildId,
@@ -575,6 +578,7 @@ export class BotDatabase {
         input.branchFilter ?? null,
         input.includePrereleases ? 1 : 0,
         JSON.stringify(input.roleIds ?? []),
+        JSON.stringify(input.userIds ?? []),
         input.pingCooldownMinutes ?? 30,
         input.messageTemplate ?? null,
         input.embedColor ?? null,
@@ -658,6 +662,7 @@ export class BotDatabase {
       branchFilter: string | null;
       includePrereleases: boolean;
       roleIds: string[];
+      userIds: string[];
       pingCooldownMinutes: number;
       messageTemplate: string | null;
       embedColor: string | null;
@@ -708,6 +713,10 @@ export class BotDatabase {
     if (patch.roleIds !== undefined) {
       sets.push('role_ids = ?');
       values.push(JSON.stringify(patch.roleIds));
+    }
+    if (patch.userIds !== undefined) {
+      sets.push('user_ids = ?');
+      values.push(JSON.stringify(patch.userIds));
     }
     if (patch.pingCooldownMinutes !== undefined) {
       sets.push('ping_cooldown_minutes = ?');

@@ -21,7 +21,9 @@ export const ComponentType = {
   BUTTON: 2,
   STRING_SELECT: 3,
   TEXT_INPUT: 4,
+  USER_SELECT: 5,
   ROLE_SELECT: 6,
+  MENTIONABLE_SELECT: 7,
   CHANNEL_SELECT: 8
 } as const;
 
@@ -110,6 +112,10 @@ export interface APIInteraction {
     custom_id?: string;
     component_type?: number;
     values?: string[];
+    resolved?: {
+      users?: Record<string, { id: string; username?: string }>;
+      roles?: Record<string, { id: string; name?: string }>;
+    };
     options?: APIInteractionOption[];
     components?: Array<{
       type: number;

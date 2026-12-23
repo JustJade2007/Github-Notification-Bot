@@ -100,6 +100,7 @@ export interface NotificationRule {
   branchFilter: string | null;
   includePrereleases: boolean;
   roleIds: string[];
+  userIds: string[];
   pingCooldownMinutes: number;
   lastPingAt: string | null;
   messageTemplate: string | null;
