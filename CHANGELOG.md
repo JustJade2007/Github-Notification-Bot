@@ -2,6 +2,14 @@
 
 All notable changes to this project will be documented in this file.
 
+## [1.0.11] - 2026-12-23
+
+### Added
+- **Beta Availability in Presence Activity Loop** (`src/worker.ts`, `scripts/presence.mjs`, `.github/workflows/ci-deploy.yml`):
+  - Exposed `betaAvailable`, `betaBranch`, and `betaVersion` on `GET /stats` and `GET /api/stats` (reading `deployed_branches` + `deployed_branch_version:<branch>` in `bot_meta`, with `/health` fallback).
+  - Updated CI branch registration/cleanup to store and remove `deployed_branch_version:<branch>` in `bot_meta`.
+  - Added a rotating custom activity in `scripts/presence.mjs` (`Beta v<version> available • /config branch <branch>`) whenever a beta branch is actively deployed.
+
 ## [1.0.10] - 2026-12-23
 
 ### Added
