@@ -2,6 +2,15 @@
 
 All notable changes to this project will be documented in this file.
 
+## [1.0.9] - 2026-12-19
+
+### Added
+- **Personal DM Notification Rules (BETA)** (`src/discord/api.ts`, `src/discord/dispatch.ts`, `src/github/poller.ts`, `src/commands/*.ts`):
+  - Adapted `/setup`, `/account`, `/rule`, `/config`, `/poll`, `/channel`, `/settings`, `/history`, `/status`, and `/help` to work directly inside Bot DMs (`dm:<userId>` scope), hiding server-only controls (channels, webhooks, role pings, admin roles) while preserving full filtering and embed customization.
+  - Added Discord Bot DM delivery (`createDmChannel`, `sendDirectMessage`) with automatic rule pausing (`disableAllRulesForGuild`) when Discord returns `403` (DMs closed or bot blocked), plus `pending_notifications` retry support via `__dm__`.
+  - Enforced personal GitHub PAT requirement (no fallback to host `GITHUB_TOKEN`) and a fixed **10-minute (600s)** polling interval for DM workspaces.
+  - Excluded DM workspaces from server counts in `/stats` (`servers`, `configuredServers`), exposed `dmUsers`, and included DM notifications in `messagesLast24h` and `notificationsSent`.
+
 ### Fixed
 - **Non-`release` Branch Deploy Workflow** (`.github/workflows/ci-deploy.yml`):
   - Updated `deploy` job `if:` condition to include `always() && needs.ci.result == 'success'` so `BETA` and feature branches still deploy when `mark-release-updating` is skipped.
