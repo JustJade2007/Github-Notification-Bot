@@ -1,0 +1,499 @@
+import fs from 'node:fs';
+import path from 'node:path';
+import type { D1Database, D1PreparedStatement, D1Result, ExecutionContext } from '@cloudflare/workers-types';
+import Database from 'better-sqlite3';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { configCommand } from '../src/commands/config.js';
+import { devCommand } from '../src/commands/dev.js';
+import { handleDevComponent, parseReminderTime } from '../src/commands/devUi.js';
+import { ruleCommand } from '../src/commands/rule.js';
+import { setupCommand } from '../src/commands/setup.js';
+import type { CommandContext } from '../src/commands/types.js';
+import { BotDatabase } from '../src/db/database.js';
+import { DevDatabase } from '../src/db/devDatabase.js';
+import { computeChannelPermissions, isBotAdmin, isBotDeveloper } from '../src/discord/permissions.js';
+import {
+  InteractionResponseType,
+  InteractionType,
+  type APIInteraction
+} from '../src/discord/types.js';
+import type { WorkerEnv } from '../src/env.js';
+import { getEncryptionKey } from '../src/env.js';
+import { GitHubClient, SubrequestBudget } from '../src/github/client.js';
+import { DeveloperPoller } from '../src/github/devPoller.js';
+import { encryptSecret } from '../src/utils/crypto.js';
+
+function createMockD1(sqlite: Database.Database): D1Database {
+  const migrationsDir = path.resolve(process.cwd(), 'migrations');
+  const migrationFiles = fs
+    .readdirSync(migrationsDir)
+    .filter((f) => f.endsWith('.sql'))
+    .sort();
+  sqlite.pragma('foreign_keys = ON');
+  for (const file of migrationFiles) {
+    sqlite.exec(fs.readFileSync(path.join(migrationsDir, file), 'utf8'));
+  }
+
+  const makeStatement = (sql: string, params: unknown[] = []): D1PreparedStatement => {
+    const stmt = sqlite.prepare(sql);
+    return {
+      bind(...values: unknown[]) {
+        return makeStatement(sql, values);
+      },
+      async first<T = unknown>(colName?: string): Promise<T | null> {
+        const row = stmt.get(...params) as Record<string, unknown> | undefined;
+        if (!row) return null;
+        if (colName) return (row[colName] as T) ?? null;
+        return row as T;
+      },
+      async all<T = unknown>(): Promise<D1Result<T>> {
+        const results = stmt.all(...params) as T[];
+        return {
+          results,
+          success: true,
+          meta: {
+            duration: 0,
+            size_after: 0,
+            rows_read: results.length,
+            rows_written: 0,
+            last_row_id: 0,
+            changed_db: false,
+            changes: 0
+          }
+        };
+      },
+      async run<T = unknown>(): Promise<D1Result<T>> {
+        const info = stmt.run(...params);
+        return {
+          results: [] as T[],
+          success: true,
+          meta: {
+            duration: 0,
+            size_after: 0,
+            rows_read: 0,
+            rows_written: info.changes,
+            last_row_id: Number(info.lastInsertRowid ?? 0),
+            changed_db: info.changes > 0,
+            changes: info.changes
+          }
+        };
+      },
+      async raw<T = unknown[]>(): Promise<T[]> {
+        return stmt.raw().all(...params) as T[];
+      }
+    } as unknown as D1PreparedStatement;
+  };
+
+  return {
+    prepare: (sql: string) => makeStatement(sql),
+    async batch<T = unknown>(statements: D1PreparedStatement[]) {
+      return Promise.all(statements.map((s) => s.all<T>()));
+    },
+    async exec(sql: string) {
+      sqlite.exec(sql);
+      return { count: 1, duration: 0 };
+    },
+    async dump() {
+      return new ArrayBuffer(0);
+    }
+  } as unknown as D1Database;
+}
+
+function makeEnv(): WorkerEnv {
+  return {
+    DB: {} as D1Database,
+    DISCORD_TOKEN: 'bot-token',
+    DISCORD_CLIENT_ID: 'client-123',
+    DISCORD_PUBLIC_KEY: '0'.repeat(64),
+    ENCRYPTION_KEY: 'test-encryption-key-32-bytes-long!!',
+    DEPLOY_BRANCH: 'BETA'
+  };
+}
+
+function makeExecutionCtx(): ExecutionContext {
+  return {
+    waitUntil: () => undefined,
+    passThroughOnException: () => undefined
+  } as unknown as ExecutionContext;
+}
+
+describe('Developer Mode (BETA)', () => {
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  it('enforces Developer Role vs Admin boundaries and blocks non-admins from /rule or extra pings', async () => {
+    const sqlite = new Database(':memory:');
+    const d1 = createMockD1(sqlite);
+    const db = new BotDatabase(d1);
+    const env = makeEnv();
+    const ctx: CommandContext = {
+      db,
+      github: new GitHubClient(),
+      env,
+      executionCtx: makeExecutionCtx()
+    };
+
+    const cfg = await db.setDevRole('guild-1', 'dev-role-1');
+    const devMember = { user: { id: 'dev-user-1', username: 'dev' }, roles: ['dev-role-1'], permissions: '0' };
+    const plainMember = { user: { id: 'plain-1', username: 'plain' }, roles: [], permissions: '0' };
+    const adminMember = { user: { id: 'admin-1', username: 'admin' }, roles: [], permissions: String(1n << 3n) };
+
+    expect(isBotDeveloper(devMember, cfg)).toBe(true);
+    expect(isBotAdmin(devMember, cfg)).toBe(false);
+    expect(isBotDeveloper(plainMember, cfg)).toBe(false);
+    expect(isBotDeveloper(adminMember, cfg)).toBe(true);
+
+    // Developer cannot create server rules
+    const ruleRes = await ruleCommand.execute(
+      {
+        id: 'i-1',
+        application_id: 'app',
+        type: InteractionType.APPLICATION_COMMAND,
+        token: 'tok',
+        guild_id: 'guild-1',
+        member: devMember,
+        data: { id: 'cmd', name: 'rule', options: [{ type: 1, name: 'create', options: [] }] }
+      } as APIInteraction,
+      ctx
+    );
+    const ruleJson = (await ruleRes.json()) as { data?: { content?: string } };
+    expect(ruleJson.data?.content).toContain('Administrator');
+
+    // Developer cannot edit another developer's extra pings
+    const pingRes = await handleDevComponent(
+      {
+        id: 'i-2',
+        application_id: 'app',
+        type: InteractionType.MESSAGE_COMPONENT,
+        token: 'tok',
+        guild_id: 'guild-1',
+        member: devMember,
+        data: {
+          id: 'c',
+          name: 'dev',
+          custom_id: 'dev:cfg:admin:pings:other-user',
+          values: ['other-user-2']
+        }
+      } as APIInteraction,
+      ctx
+    );
+    const pingJson = (await pingRes.json()) as { data?: { content?: string } };
+    expect(pingJson.data?.content).toContain('Only Server Admins');
+
+    // Admin CAN edit another developer's extra pings
+    const adminPingRes = await handleDevComponent(
+      {
+        id: 'i-3',
+        application_id: 'app',
+        type: InteractionType.MESSAGE_COMPONENT,
+        token: 'tok',
+        guild_id: 'guild-1',
+        member: adminMember,
+        data: {
+          id: 'c',
+          name: 'dev',
+          custom_id: 'dev:cfg:admin:pings:dev-user-1',
+          values: ['extra-user-1'],
+          resolved: { users: { 'extra-user-1': { id: 'extra-user-1', username: 'extra' } } }
+        }
+      } as APIInteraction,
+      ctx
+    );
+    expect(adminPingRes.status).toBe(200);
+    const devDb = new DevDatabase(d1);
+    const saved = await devDb.getServerSettings('guild-1', 'dev-user-1');
+    expect(saved?.extraPingUserIds).toEqual(['extra-user-1']);
+
+    // /config dev-role works for admin
+    const cfgRes = await configCommand.execute(
+      {
+        id: 'i-4',
+        application_id: 'app',
+        type: InteractionType.APPLICATION_COMMAND,
+        token: 'tok',
+        guild_id: 'guild-1',
+        member: adminMember,
+        data: {
+          id: 'cmd',
+          name: 'config',
+          options: [{ type: 1, name: 'dev-role', options: [{ type: 8, name: 'role', value: 'dev-role-2' }] }]
+        }
+      } as APIInteraction,
+      ctx
+    );
+    const cfgJson = (await cfgRes.json()) as { data?: { content?: string } };
+    expect(cfgJson.data?.content).toContain('dev-role-2');
+    sqlite.close();
+  });
+
+  it('computes Discord channel permissions accurately for writable vs read-only channels', () => {
+    const VIEW = 1n << 10n;
+    const SEND = 1n << 11n;
+    const guildRoles = [
+      { id: 'g1', permissions: String(VIEW | SEND) },
+      { id: 'dev', permissions: '0' }
+    ];
+
+    // @everyone denied SEND_MESSAGES -> blocked
+    const readOnly = computeChannelPermissions({
+      guildId: 'g1',
+      userId: 'u1',
+      memberRoles: ['dev'],
+      guildRoles,
+      overwrites: [{ id: 'g1', type: 0, allow: '0', deny: String(SEND) }]
+    });
+    expect(readOnly.canView).toBe(true);
+    expect(readOnly.canSend).toBe(false);
+
+    // Role overwrite grants SEND_MESSAGES -> allowed
+    const writableForRole = computeChannelPermissions({
+      guildId: 'g1',
+      userId: 'u1',
+      memberRoles: ['dev'],
+      guildRoles,
+      overwrites: [
+        { id: 'g1', type: 0, allow: '0', deny: String(SEND) },
+        { id: 'dev', type: 0, allow: String(SEND), deny: '0' }
+      ]
+    });
+    expect(writableForRole.canView).toBe(true);
+    expect(writableForRole.canSend).toBe(true);
+  });
+
+  it('supports Personal & Shared todo lists, 6 stages, milestones, auto-complete, and reminder parsing', async () => {
+    const sqlite = new Database(':memory:');
+    const d1 = createMockD1(sqlite);
+    const devDb = new DevDatabase(d1);
+
+    const personal = await devDb.createTodoList({
+      ownerUserId: 'u1',
+      guildId: null,
+      visibility: 'personal',
+      repoFullName: 'JustJade2007/Test',
+      name: 'Sprint'
+    });
+    const shared = await devDb.createTodoList({
+      ownerUserId: 'u2',
+      guildId: 'g1',
+      visibility: 'shared',
+      repoFullName: null,
+      name: 'Team Tasks'
+    });
+
+    const u1ListsInServer = await devDb.listAccessibleTodoLists('u1', 'g1');
+    expect(u1ListsInServer.map((l) => l.id)).toEqual([personal.id, shared.id]);
+
+    const ms = await devDb.createMilestone({
+      ownerUserId: 'u1',
+      guildId: null,
+      visibility: 'personal',
+      repoFullName: 'JustJade2007/Test',
+      title: 'v1.1.0',
+      dueAt: '2027-01-15T12:00:00.000Z'
+    });
+
+    const todo = await devDb.createTodo({
+      listId: personal.id,
+      milestoneId: ms.id,
+      creatorUserId: 'u1',
+      title: 'Fix auth edge case',
+      stage: 'in_progress',
+      linkedRepo: 'JustJade2007/Test',
+      linkedPrNumber: 42,
+      autoCompleteOnClose: true
+    });
+    expect(todo.stage).toBe('in_progress');
+
+    const completedCount = await devDb.autoCompleteTodosByLink('u1', 'JustJade2007/Test', 42, 'pr');
+    expect(completedCount).toBe(1);
+    const updated = await devDb.getTodo(todo.id);
+    expect(updated?.stage).toBe('completed');
+
+    const beforeDue = parseReminderTime('24h before due', 'UTC', ms.dueAt);
+    expect(beforeDue).toBe('2027-01-14T12:00:00.000Z');
+
+    const abs = parseReminderTime('2027-02-01 09:30', 'UTC');
+    expect(abs).toBe('2027-02-01T09:30:00.000Z');
+    sqlite.close();
+  });
+
+  it('caches GraphQL dashboard (1 API call), polls account alerts excluding self, and delivers reminders with Snooze', async () => {
+    const sqlite = new Database(':memory:');
+    const d1 = createMockD1(sqlite);
+    const db = new BotDatabase(d1);
+    const devDb = new DevDatabase(d1);
+    const env = makeEnv();
+
+    const encryptionKey = await getEncryptionKey(env);
+    const patEnc = await encryptSecret('ghp_devtoken123', encryptionKey);
+    const devUserId = '111111111111111111';
+    const extraAdminId = '222222222222222222';
+    await devDb.upsertProfile(devUserId, {
+      enabled: true,
+      githubLogin: 'JustJade2007',
+      githubTokenEnc: patEnc,
+      notifySecurityAlerts: true
+    });
+    await devDb.upsertServerSettings('guild-1', devUserId, {
+      enabled: true,
+      defaultChannelId: 'chan-dev-1',
+      extraPingUserIds: [extraAdminId]
+    });
+    await devDb.createReminder({
+      userId: devUserId,
+      guildId: 'guild-1',
+      channelId: 'chan-dev-1',
+      title: 'Tag release',
+      remindAt: '2020-01-01T00:00:00.000Z',
+      repeatMode: 'daily'
+    });
+
+    const discordPosts: Array<{ url: string; body: Record<string, unknown> }> = [];
+    let graphqlCalls = 0;
+
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
+      const url = typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url;
+      if (url === 'https://api.github.com/graphql') {
+        graphqlCalls += 1;
+        return new Response(
+          JSON.stringify({
+            data: {
+              viewer: {
+                login: 'JustJade2007',
+                repositories: {
+                  nodes: [
+                    {
+                      nameWithOwner: 'JustJade2007/Test',
+                      url: 'https://github.com/JustJade2007/Test',
+                      isPrivate: false,
+                      defaultBranchRef: { name: 'main' },
+                      issues: { totalCount: 2 },
+                      pullRequests: { totalCount: 1 },
+                      milestones: { nodes: [] }
+                    }
+                  ]
+                }
+              },
+              assignedIssues: { nodes: [] },
+              assignedPrs: { nodes: [] },
+              reviewRequestedPrs: { nodes: [] }
+            }
+          }),
+          { status: 200 }
+        );
+      }
+      if (url.includes('/notifications?')) {
+        return new Response(JSON.stringify([]), { status: 200, headers: { etag: '"n1"' } });
+      }
+      if (url.includes('/repos/JustJade2007/Test/events')) {
+        return new Response(
+          JSON.stringify([
+            {
+              id: 'ev-self',
+              type: 'PushEvent',
+              created_at: new Date().toISOString(),
+              actor: { login: 'JustJade2007' },
+              payload: { ref: 'refs/heads/main', commits: [{ message: 'self' }] }
+            },
+            {
+              id: 'ev-other',
+              type: 'PushEvent',
+              created_at: new Date().toISOString(),
+              actor: { login: 'contributor99' },
+              payload: { ref: 'refs/heads/main', commits: [{ message: 'fix' }] }
+            }
+          ]),
+          { status: 200 }
+        );
+      }
+      if (url.includes('/actions/runs')) {
+        return new Response(JSON.stringify({ workflow_runs: [] }), { status: 200 });
+      }
+      if (url.includes('/dependabot/alerts')) {
+        return new Response(JSON.stringify({ message: 'Forbidden' }), { status: 403 });
+      }
+      if (url.includes('discord.com/api/v10/channels/chan-dev-1/messages')) {
+        discordPosts.push({ url, body: JSON.parse(String(init?.body ?? '{}')) as Record<string, unknown> });
+        return new Response(JSON.stringify({ id: 'msg-1' }), { status: 200 });
+      }
+      return new Response('{}', { status: 200 });
+    });
+
+    const ctx: CommandContext = {
+      db,
+      github: new GitHubClient(),
+      env,
+      executionCtx: makeExecutionCtx()
+    };
+
+    // Open dashboard twice: GraphQL should only be called once due to 10-min D1 cache
+    await devCommand.execute(
+      {
+        id: 'i-dash-1',
+        application_id: 'app',
+        type: InteractionType.APPLICATION_COMMAND,
+        token: 'tok',
+        user: { id: devUserId, username: 'dev' },
+        data: { id: 'cmd', name: 'dev', options: [{ type: 1, name: 'dashboard', options: [] }] }
+      } as APIInteraction,
+      ctx
+    );
+    await devCommand.execute(
+      {
+        id: 'i-dash-2',
+        application_id: 'app',
+        type: InteractionType.APPLICATION_COMMAND,
+        token: 'tok',
+        user: { id: devUserId, username: 'dev' },
+        data: { id: 'cmd', name: 'dev', options: [{ type: 1, name: 'dashboard', options: [] }] }
+      } as APIInteraction,
+      ctx
+    );
+    expect(graphqlCalls).toBe(1);
+
+    // Run DeveloperPoller
+    const devPoller = new DeveloperPoller(db, devDb, env);
+    const summary = await devPoller.runDevPollCycle(new SubrequestBudget(40), { force: true });
+    expect(summary.remindersSent).toBe(1);
+    expect(summary.devNotificationsSent).toBe(1); // Only contributor99, self excluded!
+
+    // Reminder advanced by daily recurrence
+    const rems = await devDb.listRemindersForUser(devUserId, 'guild-1');
+    expect(rems[0]?.status).toBe('pending');
+    expect(Date.parse(rems[0]!.remindAt)).toBeGreaterThan(Date.now());
+
+    // Dependabot 403 set securityScopeMissing gracefully without error
+    const updatedProfile = await devDb.getProfile(devUserId);
+    expect(updatedProfile?.securityScopeMissing).toBe(true);
+    expect(summary.errors).toEqual([]);
+
+    // Pings included devUserId + extraAdminId
+    expect(discordPosts.some((p) => String(p.body.content).includes(`<@${devUserId}>`))).toBe(true);
+    expect(discordPosts.some((p) => String(p.body.content).includes(`<@${extraAdminId}>`))).toBe(true);
+
+    // DM /setup shows Enable Developer Mode button
+    const setupRes = await setupCommand.execute(
+      {
+        id: 'i-setup-dm',
+        application_id: 'app',
+        type: InteractionType.APPLICATION_COMMAND,
+        token: 'tok',
+        user: { id: devUserId, username: 'dev' },
+        data: { id: 'cmd', name: 'setup', options: [] }
+      } as APIInteraction,
+      ctx
+    );
+    const setupJson = (await setupRes.json()) as {
+      type: number;
+      data?: { components?: Array<{ components?: Array<{ custom_id?: string }> }> };
+    };
+    expect(setupJson.type).toBe(InteractionResponseType.CHANNEL_MESSAGE_WITH_SOURCE);
+    const allIds = (setupJson.data?.components ?? [])
+      .flatMap((r) => r.components ?? [])
+      .map((c) => c.custom_id);
+    expect(allIds).toContain('dev:setup:open');
+
+    sqlite.close();
+  });
+});

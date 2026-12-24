@@ -1,5 +1,5 @@
 import type { GuildConfig } from '../db/types.js';
-import { isBotAdmin, isStrictAdmin } from './permissions.js';
+import { isBotAdmin, isBotDeveloper, isStrictAdmin } from './permissions.js';
 import type { APIInteraction } from './types.js';
 
 export const DM_SCOPE_PREFIX = 'dm:';
@@ -59,4 +59,14 @@ export function hasScopeStrictAdminPermission(interaction: APIInteraction): bool
     return Boolean(interaction.user?.id);
   }
   return isStrictAdmin(interaction.member);
+}
+
+export function hasScopeDeveloperPermission(
+  interaction: APIInteraction,
+  guildConfig: GuildConfig | null
+): boolean {
+  if (!interaction.guild_id) {
+    return Boolean(interaction.user?.id);
+  }
+  return isBotDeveloper(interaction.member, guildConfig);
 }

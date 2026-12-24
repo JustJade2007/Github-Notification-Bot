@@ -1,4 +1,5 @@
 import type { BotDatabase } from '../db/database.js';
+import { DevDatabase } from '../db/devDatabase.js';
 import { DM_POLL_INTERVAL_SECONDS, isDmScope } from '../discord/scope.js';
 import {
   ALL_EVENT_TYPES,
@@ -37,6 +38,7 @@ import {
   SubrequestBudget,
   SubrequestBudgetExceededError
 } from './client.js';
+import { DeveloperPoller } from './devPoller.js';
 import { parseGitHubEvent, parseWorkflowRun } from './events.js';
 import type { CommitSummary, ContributorInfo, GitHubUpdate } from './types.js';
 
@@ -188,6 +190,7 @@ export function mergeRuleUpdates(updates: GitHubUpdate[]): GitHubUpdate[] {
 export interface PollCycleOptions {
   force?: boolean;
   guildId?: string;
+  userId?: string;
 }
 
 export class GitHubPoller {
@@ -299,6 +302,23 @@ export class GitHubPoller {
           }
           throw err;
         }
+      }
+
+      if (budget.hasRemaining(2)) {
+        const devDb = new DevDatabase(this.db.rawDb);
+        const devPoller = new DeveloperPoller(this.db, devDb, this.env);
+        const devSummary = await devPoller.runDevPollCycle(budget, {
+          force,
+          guildId: guildId === '__dev_only__' ? undefined : guildId,
+          userId: typeof options === 'object' ? options.userId : undefined
+        });
+        notificationsSent += devSummary.devNotificationsSent + devSummary.remindersSent;
+        if (devSummary.profilesPolled > 0 || devSummary.remindersSent > 0 || devSummary.devNotificationsSent > 0) {
+          details.push(
+            `dev(${devSummary.profilesPolled} profiles, ${devSummary.devNotificationsSent} alerts, ${devSummary.remindersSent} reminders)`
+          );
+        }
+        errors.push(...devSummary.errors);
       }
 
       if (!guildId && isReleaseWorker) {

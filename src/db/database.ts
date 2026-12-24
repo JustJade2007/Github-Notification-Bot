@@ -24,6 +24,7 @@ interface GuildConfigRow {
   default_webhook_id: string | null;
   default_webhook_token_enc: string | null;
   admin_role_id: string | null;
+  dev_role_id?: string | null;
   github_token_enc: string | null;
   poll_interval_seconds: number;
   deploy_branch?: string;
@@ -135,6 +136,10 @@ function safeJsonArray<T>(raw: string): T[] {
 export class BotDatabase {
   constructor(private readonly db: D1Database) {}
 
+  get rawDb(): D1Database {
+    return this.db;
+  }
+
   // --- Bot Meta ---
 
   async getMeta(key: string): Promise<string | null> {
@@ -192,6 +197,7 @@ export class BotDatabase {
       defaultWebhookId: row.default_webhook_id,
       defaultWebhookTokenEnc: row.default_webhook_token_enc,
       adminRoleId: row.admin_role_id,
+      devRoleId: row.dev_role_id ?? null,
       githubTokenEnc: row.github_token_enc,
       pollIntervalSeconds: row.poll_interval_seconds,
       deployBranch: row.deploy_branch ?? 'release',
@@ -272,6 +278,15 @@ export class BotDatabase {
     await this.ensureGuildConfig(guildId);
     await this.db
       .prepare('UPDATE guild_configs SET admin_role_id = ?, updated_at = ? WHERE guild_id = ?')
+      .bind(roleId, nowIso(), guildId)
+      .run();
+    return (await this.getGuildConfig(guildId))!;
+  }
+
+  async setDevRole(guildId: string, roleId: string | null): Promise<GuildConfig> {
+    await this.ensureGuildConfig(guildId);
+    await this.db
+      .prepare('UPDATE guild_configs SET dev_role_id = ?, updated_at = ? WHERE guild_id = ?')
       .bind(roleId, nowIso(), guildId)
       .run();
     return (await this.getGuildConfig(guildId))!;

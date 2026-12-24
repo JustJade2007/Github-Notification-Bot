@@ -1,4 +1,5 @@
 import { GITHUB_TOKEN_MODAL_ID, configCommand } from './commands/config.js';
+import { handleDevComponent, handleDevModal } from './commands/devUi.js';
 import {
   ABOUT_REFRESH_BUTTON_ID,
   STATUS_REFRESH_BUTTON_ID,
@@ -383,12 +384,18 @@ export default {
           if (interaction.data?.custom_id?.startsWith('ui:')) {
             return await handleUiComponent(interaction, ctx);
           }
+          if (interaction.data?.custom_id?.startsWith('dev:')) {
+            return await handleDevComponent(interaction, ctx);
+          }
           return ephemeralText('Unsupported component interaction.');
         }
 
         if (interaction.type === InteractionType.MODAL_SUBMIT) {
           if (interaction.data?.custom_id?.startsWith('ui:')) {
             return await handleUiModal(interaction, ctx);
+          }
+          if (interaction.data?.custom_id?.startsWith('dev:')) {
+            return await handleDevModal(interaction, ctx);
           }
           if (
             interaction.data?.custom_id === GITHUB_TOKEN_MODAL_ID &&

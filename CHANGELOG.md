@@ -2,6 +2,16 @@
 
 All notable changes to this project will be documented in this file.
 
+## [1.0.13] - 2026-12-23
+
+### Added
+- **Developer Mode (`BETA`)** (`migrations/0011_developer_mode.sql`, `src/db/devDatabase.ts`, `src/github/devClient.ts`, `src/github/devPoller.ts`, `src/commands/dev.ts`, `src/commands/devUi.ts`):
+  - **Developer Dashboard (`/dev dashboard`)**: 4-tab interactive UI (`Pending Tasks`, `PRs & Issues` with type/repo filters, `Repos`, `Milestones`) powered by a single D1-cached (10-minute TTL) GitHub GraphQL query plus a manual Refresh button.
+  - **Todo Lists & Hybrid Milestones (`/dev todo`)**: Personal and Server-Shared todo lists (repository-scoped or General), 6 built-in stages (`Backlog`, `Todo`, `In Progress`, `In Review`, `Blocked`, `Completed`), GitHub commit/PR/issue/milestone linking with optional auto-complete on PR/issue close, and combined GitHub + bot-local milestone progress tracking.
+  - **Reminders & Due Dates (`/dev reminder`)**: Standalone or todo/milestone-linked reminders supporting timezone-aware absolute timestamps, relative presets (`+2h`, `24h before due`), `once`/`daily`/`weekly` recurrence, and interactive `Snooze` / `Dismiss` buttons.
+  - **Personal Account Notifications**: ETag-cached polling for owned repo changes by others (excluding self), issue/PR updates by others, review requests & `@mentions`, failed CI workflows, and Dependabot security alerts (gracefully skipped if PAT lacks scope).
+  - **DM Startup & Server Developer Role Controls**: Added **Enable Developer Mode** to the DM `/setup` startup panel, `/config dev-role` for Server Admins, Discord channel-chat permission verification (`VIEW_CHANNEL` + `SEND_MESSAGES`) before saving server channels, automatic self-pings with DM fallback, and Admin-only management of extra developer pings.
+
 ## [1.0.12] - 2026-12-23
 
 ### Added

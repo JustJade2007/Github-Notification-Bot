@@ -67,6 +67,7 @@ export interface GuildConfig {
   defaultWebhookId: string | null;
   defaultWebhookTokenEnc: string | null;
   adminRoleId: string | null;
+  devRoleId: string | null;
   githubTokenEnc: string | null;
   pollIntervalSeconds: number;
   deployBranch: string;
@@ -188,4 +189,173 @@ export interface GitHubAppInstallation {
   installedByUserId: string | null;
   createdAt: string;
   updatedAt: string;
+}
+
+export type TodoStage =
+  | 'backlog'
+  | 'todo'
+  | 'in_progress'
+  | 'in_review'
+  | 'blocked'
+  | 'completed';
+
+export const ALL_TODO_STAGES: readonly TodoStage[] = [
+  'backlog',
+  'todo',
+  'in_progress',
+  'in_review',
+  'blocked',
+  'completed'
+] as const;
+
+export type TodoPriority = 'low' | 'normal' | 'high' | 'urgent';
+export type DevVisibility = 'personal' | 'shared';
+export type ReminderRepeatMode = 'once' | 'daily' | 'weekly';
+export type ReminderStatus = 'pending' | 'sent' | 'snoozed' | 'dismissed';
+export type DevNotificationCategory =
+  | 'owned_repo_changes'
+  | 'issue_pr_updates'
+  | 'review_mentions'
+  | 'ci_failures'
+  | 'security_alerts';
+
+export interface DevProfile {
+  userId: string;
+  enabled: boolean;
+  githubLogin: string | null;
+  githubTokenEnc: string | null;
+  timezone: string;
+  notifyOwnedRepoChanges: boolean;
+  notifyIssuePrUpdates: boolean;
+  notifyReviewMentions: boolean;
+  notifyCiFailures: boolean;
+  notifySecurityAlerts: boolean;
+  notificationsEtag: string | null;
+  notificationsLastModified: string | null;
+  repoEventsEtags: Record<string, string>;
+  lastNotificationAt: string | null;
+  lastPolledAt: string | null;
+  dashboardCacheJson: string | null;
+  dashboardCachedAt: string | null;
+  dmChannelId: string | null;
+  securityScopeMissing: boolean;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface DevServerSettings {
+  guildId: string;
+  userId: string;
+  enabled: boolean;
+  defaultChannelId: string | null;
+  categoryChannels: Partial<Record<DevNotificationCategory, string>>;
+  extraPingUserIds: string[];
+  extraPingRoleIds: string[];
+  updatedAt: string;
+}
+
+export interface DevTodoList {
+  id: number;
+  ownerUserId: string;
+  guildId: string | null;
+  visibility: DevVisibility;
+  repoFullName: string | null;
+  name: string;
+  description: string | null;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface DevMilestone {
+  id: number;
+  ownerUserId: string;
+  guildId: string | null;
+  visibility: DevVisibility;
+  repoFullName: string | null;
+  githubMilestoneNumber: number | null;
+  title: string;
+  description: string | null;
+  dueAt: string | null;
+  state: 'open' | 'closed';
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface DevTodo {
+  id: number;
+  listId: number;
+  milestoneId: number | null;
+  creatorUserId: string;
+  assigneeUserId: string | null;
+  title: string;
+  notes: string | null;
+  stage: TodoStage;
+  priority: TodoPriority;
+  dueAt: string | null;
+  linkedRepo: string | null;
+  linkedIssueNumber: number | null;
+  linkedPrNumber: number | null;
+  linkedCommitSha: string | null;
+  autoCompleteOnClose: boolean;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface DevReminder {
+  id: number;
+  userId: string;
+  guildId: string | null;
+  channelId: string | null;
+  todoId: number | null;
+  milestoneId: number | null;
+  title: string;
+  message: string | null;
+  remindAt: string;
+  repeatMode: ReminderRepeatMode;
+  status: ReminderStatus;
+  lastSentAt: string | null;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface DevDashboardRepo {
+  nameWithOwner: string;
+  url: string;
+  isPrivate: boolean;
+  defaultBranch: string | null;
+  openIssues: number;
+  openPrs: number;
+}
+
+export interface DevDashboardWorkItem {
+  kind: 'issue' | 'pr';
+  number: number;
+  title: string;
+  url: string;
+  repoFullName: string;
+  updatedAt: string;
+  isDraft?: boolean;
+  reviewDecision?: string | null;
+  labels: string[];
+  milestoneTitle?: string | null;
+}
+
+export interface DevDashboardGitHubMilestone {
+  repoFullName: string;
+  number: number;
+  title: string;
+  url: string;
+  dueOn: string | null;
+  openIssues: number;
+  closedIssues: number;
+}
+
+export interface DevDashboardSnapshot {
+  login: string;
+  fetchedAt: string;
+  repos: DevDashboardRepo[];
+  assignedIssues: DevDashboardWorkItem[];
+  assignedPrs: DevDashboardWorkItem[];
+  reviewRequestedPrs: DevDashboardWorkItem[];
+  githubMilestones: DevDashboardGitHubMilestone[];
 }
