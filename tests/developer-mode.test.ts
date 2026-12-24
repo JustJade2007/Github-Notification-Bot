@@ -1097,4 +1097,109 @@ describe('Developer Mode (BETA)', () => {
 
     sqlite.close();
   });
+
+  it('renders overview stats, active/authored PRs with CI status, and in-progress issues in dashboard', async () => {
+    const sqlite = new Database(':memory:');
+    const d1 = createMockD1(sqlite);
+    const db = new BotDatabase(d1);
+    const devDb = new DevDatabase(d1);
+    const env = makeEnv();
+    const ctx: CommandContext = {
+      db,
+      github: new GitHubClient(),
+      env,
+      executionCtx: makeExecutionCtx()
+    };
+
+    const userId = '111111111111111111';
+    await devDb.upsertProfile(userId, {
+      enabled: true,
+      githubLogin: 'JustJade2007',
+      githubTokenEnc: 'enc-dummy'
+    });
+    await devDb.updateDashboardCache(userId, {
+      login: 'JustJade2007',
+      fetchedAt: new Date().toISOString(),
+      repos: [
+        {
+          nameWithOwner: 'JustJade2007/Github-Notification-Bot',
+          url: 'https://github.com/JustJade2007/Github-Notification-Bot',
+          isPrivate: false,
+          defaultBranch: 'release',
+          openIssues: 3,
+          openPrs: 2,
+          primaryLanguage: 'TypeScript',
+          pushedAt: new Date().toISOString()
+        }
+      ],
+      assignedIssues: [],
+      activeIssues: [
+        {
+          kind: 'issue',
+          number: 88,
+          title: 'Add metrics exporter',
+          url: 'https://github.com/JustJade2007/Github-Notification-Bot/issues/88',
+          repoFullName: 'JustJade2007/Github-Notification-Bot',
+          updatedAt: new Date().toISOString(),
+          isInProgress: true,
+          commentCount: 4,
+          labels: ['in progress', 'enhancement']
+        }
+      ],
+      assignedPrs: [],
+      authoredPrs: [
+        {
+          kind: 'pr',
+          number: 91,
+          title: 'feat: developer dashboard',
+          url: 'https://github.com/JustJade2007/Github-Notification-Bot/pull/91',
+          repoFullName: 'JustJade2007/Github-Notification-Bot',
+          updatedAt: new Date().toISOString(),
+          isDraft: false,
+          ciState: 'SUCCESS',
+          reviewDecision: 'APPROVED',
+          commentCount: 2,
+          labels: ['beta']
+        }
+      ],
+      reviewRequestedPrs: [],
+      githubMilestones: []
+    });
+    const refreshedProfile = (await devDb.getProfile(userId))!;
+
+    const overview = await buildDevDashboard({
+      ctx,
+      devDb,
+      profile: refreshedProfile,
+      guildId: null,
+      tab: 'tasks'
+    });
+    expect(overview.embeds[0]?.fields?.some((f) => f.name === 'Active PRs' && f.value.includes('**1** open'))).toBe(true);
+    expect(overview.embeds[0]?.description).toContain('feat: developer dashboard');
+    expect(overview.embeds[0]?.description).toContain('In-Progress Issues');
+    expect(overview.embeds[0]?.description).toContain('Add metrics exporter');
+
+    const prsTab = await buildDevDashboard({
+      ctx,
+      devDb,
+      profile: refreshedProfile,
+      guildId: null,
+      tab: 'prs_issues',
+      filterType: 'in_progress_issues'
+    });
+    expect(prsTab.embeds[0]?.description).toContain('🚧 Issue (In Progress)');
+    expect(prsTab.embeds[0]?.description).toContain('💬 4');
+    expect(prsTab.components.length).toBeLessThanOrEqual(5);
+
+    const reposTab = await buildDevDashboard({
+      ctx,
+      devDb,
+      profile: refreshedProfile,
+      guildId: null,
+      tab: 'repos'
+    });
+    expect(reposTab.embeds[0]?.description).toContain('TypeScript');
+
+    sqlite.close();
+  });
 });

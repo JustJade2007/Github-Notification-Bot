@@ -2,6 +2,13 @@
 
 All notable changes to this project will be documented in this file.
 
+## [1.0.22] - 2026-12-23
+
+### Added
+- **Richer Developer Dashboard** (`src/github/devClient.ts`, `src/commands/devUi.ts`, `src/db/types.ts`):
+  - Added `authoredPrs` (active PRs opened by you), `activeIssues` (open issues involving you, flagging `in progress`/`wip` labels), CI check-rollup badges (`✅`/`❌`/`⏳`), review decision status, comment counts, and repo language + last-pushed timestamps to the single GraphQL dashboard query.
+  - Added live summary fields (`Pending Tasks`, `Active PRs`, `Issues & Reminders`) plus Active PR and In-Progress Issue previews to the Dashboard overview tab, and new `Active / Authored PRs` and `In-Progress Issues` filters on the `PRs & Issues` tab.
+
 ## [1.0.21] - 2026-12-23
 
 ### Added

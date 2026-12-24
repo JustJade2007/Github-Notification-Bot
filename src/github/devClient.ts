@@ -62,6 +62,8 @@ query DeveloperDashboard {
         nameWithOwner
         url
         isPrivate
+        pushedAt
+        primaryLanguage { name }
         defaultBranchRef { name }
         issues(states: OPEN) { totalCount }
         pullRequests(states: OPEN) { totalCount }
@@ -85,6 +87,21 @@ query DeveloperDashboard {
         title
         url
         updatedAt
+        comments { totalCount }
+        repository { nameWithOwner }
+        labels(first: 5) { nodes { name } }
+        milestone { title dueOn }
+      }
+    }
+  }
+  activeIssues: search(query: "is:open is:issue involves:@me sort:updated-desc", type: ISSUE, first: 25) {
+    nodes {
+      ... on Issue {
+        number
+        title
+        url
+        updatedAt
+        comments { totalCount }
         repository { nameWithOwner }
         labels(first: 5) { nodes { name } }
         milestone { title dueOn }
@@ -100,6 +117,25 @@ query DeveloperDashboard {
         updatedAt
         isDraft
         reviewDecision
+        comments { totalCount }
+        commits(last: 1) { nodes { commit { statusCheckRollup { state } } } }
+        repository { nameWithOwner }
+        labels(first: 5) { nodes { name } }
+        milestone { title dueOn }
+      }
+    }
+  }
+  authoredPrs: search(query: "is:open is:pr author:@me sort:updated-desc", type: ISSUE, first: 25) {
+    nodes {
+      ... on PullRequest {
+        number
+        title
+        url
+        updatedAt
+        isDraft
+        reviewDecision
+        comments { totalCount }
+        commits(last: 1) { nodes { commit { statusCheckRollup { state } } } }
         repository { nameWithOwner }
         labels(first: 5) { nodes { name } }
         milestone { title dueOn }
@@ -115,6 +151,8 @@ query DeveloperDashboard {
         updatedAt
         isDraft
         reviewDecision
+        comments { totalCount }
+        commits(last: 1) { nodes { commit { statusCheckRollup { state } } } }
         repository { nameWithOwner }
         labels(first: 5) { nodes { name } }
         milestone { title dueOn }
@@ -137,6 +175,8 @@ interface GraphQlRepoNode {
   nameWithOwner: string;
   url: string;
   isPrivate: boolean;
+  pushedAt?: string | null;
+  primaryLanguage?: { name: string } | null;
   defaultBranchRef?: { name: string } | null;
   issues?: { totalCount: number };
   pullRequests?: { totalCount: number };
@@ -150,10 +190,14 @@ interface GraphQlWorkNode {
   updatedAt?: string;
   isDraft?: boolean;
   reviewDecision?: string | null;
+  comments?: { totalCount: number };
+  commits?: { nodes?: Array<{ commit?: { statusCheckRollup?: { state?: string } | null } } | null> };
   repository?: { nameWithOwner: string };
   labels?: { nodes: Array<{ name: string } | null> };
   milestone?: { title: string; dueOn?: string | null } | null;
 }
+
+const IN_PROGRESS_LABEL_RE = /in[-_\s]?progress|wip|doing|active/i;
 
 function mapWorkNodes(
   nodes: Array<GraphQlWorkNode | null> | undefined,
@@ -162,6 +206,10 @@ function mapWorkNodes(
   const items: DevDashboardWorkItem[] = [];
   for (const n of nodes ?? []) {
     if (!n?.number || !n.title || !n.url || !n.repository?.nameWithOwner) continue;
+    const labels = (n.labels?.nodes ?? [])
+      .map((l) => l?.name)
+      .filter((x): x is string => Boolean(x));
+    const ciState = n.commits?.nodes?.[0]?.commit?.statusCheckRollup?.state ?? null;
     items.push({
       kind,
       number: n.number,
@@ -171,7 +219,10 @@ function mapWorkNodes(
       updatedAt: n.updatedAt ?? new Date().toISOString(),
       isDraft: n.isDraft,
       reviewDecision: n.reviewDecision ?? null,
-      labels: (n.labels?.nodes ?? []).map((l) => l?.name).filter((x): x is string => Boolean(x)),
+      ciState,
+      commentCount: n.comments?.totalCount ?? 0,
+      isInProgress: labels.some((l) => IN_PROGRESS_LABEL_RE.test(l)),
+      labels,
       milestoneTitle: n.milestone?.title ?? null,
       milestoneDueOn: n.milestone?.dueOn ?? null
     });
@@ -204,7 +255,9 @@ export async function fetchDeveloperDashboard(
         repositories?: { nodes?: Array<GraphQlRepoNode | null> };
       };
       assignedIssues?: { nodes?: Array<GraphQlWorkNode | null> };
+      activeIssues?: { nodes?: Array<GraphQlWorkNode | null> };
       assignedPrs?: { nodes?: Array<GraphQlWorkNode | null> };
+      authoredPrs?: { nodes?: Array<GraphQlWorkNode | null> };
       reviewRequestedPrs?: { nodes?: Array<GraphQlWorkNode | null> };
     };
     errors?: Array<{ message: string }>;
@@ -225,7 +278,9 @@ export async function fetchDeveloperDashboard(
       isPrivate: r.isPrivate,
       defaultBranch: r.defaultBranchRef?.name ?? null,
       openIssues: r.issues?.totalCount ?? 0,
-      openPrs: r.pullRequests?.totalCount ?? 0
+      openPrs: r.pullRequests?.totalCount ?? 0,
+      pushedAt: r.pushedAt ?? null,
+      primaryLanguage: r.primaryLanguage?.name ?? null
     });
     for (const m of r.milestones?.nodes ?? []) {
       if (!m) continue;
@@ -246,7 +301,9 @@ export async function fetchDeveloperDashboard(
     fetchedAt: new Date().toISOString(),
     repos,
     assignedIssues: mapWorkNodes(json.data?.assignedIssues?.nodes, 'issue'),
+    activeIssues: mapWorkNodes(json.data?.activeIssues?.nodes, 'issue'),
     assignedPrs: mapWorkNodes(json.data?.assignedPrs?.nodes, 'pr'),
+    authoredPrs: mapWorkNodes(json.data?.authoredPrs?.nodes, 'pr'),
     reviewRequestedPrs: mapWorkNodes(json.data?.reviewRequestedPrs?.nodes, 'pr'),
     githubMilestones
   };

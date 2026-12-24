@@ -340,6 +340,8 @@ export interface DevDashboardRepo {
   defaultBranch: string | null;
   openIssues: number;
   openPrs: number;
+  pushedAt?: string | null;
+  primaryLanguage?: string | null;
 }
 
 export interface DevDashboardWorkItem {
@@ -351,6 +353,9 @@ export interface DevDashboardWorkItem {
   updatedAt: string;
   isDraft?: boolean;
   reviewDecision?: string | null;
+  ciState?: string | null;
+  commentCount?: number;
+  isInProgress?: boolean;
   labels: string[];
   milestoneTitle?: string | null;
   milestoneDueOn?: string | null;
@@ -373,5 +378,7 @@ export interface DevDashboardSnapshot {
   assignedIssues: DevDashboardWorkItem[];
   assignedPrs: DevDashboardWorkItem[];
   reviewRequestedPrs: DevDashboardWorkItem[];
+  authoredPrs?: DevDashboardWorkItem[];
+  activeIssues?: DevDashboardWorkItem[];
   githubMilestones: DevDashboardGitHubMilestone[];
 }

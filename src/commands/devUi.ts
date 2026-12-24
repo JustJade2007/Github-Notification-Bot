@@ -42,7 +42,13 @@ import {
 } from './types.js';
 
 export type DevDashboardTab = 'tasks' | 'prs_issues' | 'repos' | 'milestones';
-export type DevWorkFilterType = 'all' | 'prs' | 'issues' | 'review_requested';
+export type DevWorkFilterType =
+  | 'all'
+  | 'active_prs'
+  | 'prs'
+  | 'review_requested'
+  | 'in_progress_issues'
+  | 'issues';
 
 const DASHBOARD_CACHE_TTL_MS = 10 * 60 * 1000;
 
@@ -363,6 +369,36 @@ export function buildDevSetupPanel(params: {
   return { embeds: [embed], components };
 }
 
+function formatCiBadge(ciState?: string | null): string {
+  if (!ciState) return '';
+  const s = ciState.toUpperCase();
+  if (s === 'SUCCESS') return ' ✅';
+  if (s === 'FAILURE' || s === 'ERROR') return ' ❌';
+  if (s === 'PENDING' || s === 'EXPECTED') return ' ⏳';
+  return '';
+}
+
+function formatReviewBadge(decision?: string | null): string {
+  if (!decision) return '';
+  if (decision === 'APPROVED') return ' • Approved';
+  if (decision === 'CHANGES_REQUESTED') return ' • Changes Requested';
+  if (decision === 'REVIEW_REQUIRED') return ' • Needs Review';
+  return '';
+}
+
+function dedupeWorkItems(items: Array<DevDashboardSnapshot['assignedPrs'][number]>): Array<DevDashboardSnapshot['assignedPrs'][number]> {
+  const seen = new Set<string>();
+  const out: Array<DevDashboardSnapshot['assignedPrs'][number]> = [];
+  for (const item of items) {
+    const key = `${item.kind}:${item.repoFullName}#${item.number}`;
+    if (!seen.has(key)) {
+      seen.add(key);
+      out.push(item);
+    }
+  }
+  return out;
+}
+
 export async function buildDevDashboard(params: {
   ctx: CommandContext;
   devDb: DevDatabase;
@@ -394,6 +430,17 @@ export async function buildDevDashboard(params: {
   );
   const pendingTodos = await devDb.listPendingTodosForUser(profile.userId, guildId);
   const milestones = await devDb.listAccessibleMilestones(profile.userId, guildId);
+  const reminders = await devDb.listRemindersForUser(profile.userId, guildId);
+  const activeReminders = reminders.filter((r) => r.status === 'pending' || r.status === 'snoozed');
+
+  const activePrs = snapshot
+    ? dedupeWorkItems([...(snapshot.authoredPrs ?? []), ...snapshot.assignedPrs])
+    : [];
+  const allOpenIssues = snapshot
+    ? dedupeWorkItems([...snapshot.assignedIssues, ...(snapshot.activeIssues ?? [])])
+    : [];
+  const inProgressIssues = allOpenIssues.filter((i) => i.isInProgress);
+  const reviewPrs = snapshot?.reviewRequestedPrs ?? [];
 
   const lines: string[] = [];
   if (notice) lines.push(notice, '');
@@ -406,12 +453,41 @@ export async function buildDevDashboard(params: {
   }
 
   let title = 'Developer Dashboard';
+  const overviewFields: APIEmbed['fields'] = [];
+
   if (tab === 'tasks') {
-    title = 'Developer Dashboard — Pending Tasks';
+    title = 'Developer Dashboard — Overview & Tasks';
+    const inProgTodos = pendingTodos.filter((t) => t.stage === 'in_progress').length;
+    const inReviewTodos = pendingTodos.filter((t) => t.stage === 'in_review').length;
+    const blockedTodos = pendingTodos.filter((t) => t.stage === 'blocked').length;
+
+    overviewFields.push(
+      {
+        name: 'Pending Tasks',
+        value: `**${pendingTodos.length}** total (${inProgTodos} in progress, ${inReviewTodos} in review, ${blockedTodos} blocked)`,
+        inline: true
+      },
+      {
+        name: 'Active PRs',
+        value: snapshot
+          ? `**${activePrs.length}** open (${reviewPrs.length} awaiting your review)`
+          : 'Link PAT to load',
+        inline: true
+      },
+      {
+        name: 'Issues & Reminders',
+        value: snapshot
+          ? `**${allOpenIssues.length}** open issues (${inProgressIssues.length} in progress) • **${activeReminders.length}** reminders`
+          : `**${activeReminders.length}** active reminders`,
+        inline: true
+      }
+    );
+
     if (pendingTodos.length === 0) {
       lines.push('No pending tasks right now! Open **Todo Lists** to create a list and add tasks.');
     } else {
-      for (const t of pendingTodos.slice(0, 12)) {
+      lines.push('**Pending Tasks**');
+      for (const t of pendingTodos.slice(0, 8)) {
         const linkPart = t.linkedRepo
           ? t.linkedPrNumber
             ? ` (${t.linkedRepo}#${t.linkedPrNumber})`
@@ -423,30 +499,76 @@ export async function buildDevDashboard(params: {
           `${STAGE_EMOJI[t.stage]} **${t.title}** — \`${STAGE_LABELS[t.stage]}\` • \`${t.priority}\` • Due: ${formatDueUnix(t.dueAt)}${linkPart}`
         );
       }
-      if (pendingTodos.length > 12) {
-        lines.push(`*...and ${pendingTodos.length - 12} more pending tasks.*`);
+      if (pendingTodos.length > 8) {
+        lines.push(`*...and ${pendingTodos.length - 8} more pending tasks.*`);
+      }
+    }
+
+    if (activePrs.length > 0) {
+      lines.push('', '**Active Pull Requests**');
+      for (const pr of activePrs.slice(0, 3)) {
+        const badge = pr.isDraft ? '📝 Draft' : '🔀 PR';
+        lines.push(
+          `• ${badge}${formatCiBadge(pr.ciState)} **[${pr.repoFullName}#${pr.number}](${pr.url})** — ${pr.title}${formatReviewBadge(pr.reviewDecision)}`
+        );
+      }
+    }
+
+    const previewIssues = inProgressIssues.length > 0 ? inProgressIssues : allOpenIssues;
+    if (previewIssues.length > 0) {
+      lines.push(
+        '',
+        inProgressIssues.length > 0 ? '**In-Progress Issues**' : '**Active Issues**'
+      );
+      for (const iss of previewIssues.slice(0, 3)) {
+        lines.push(
+          `• 🐛 **[${iss.repoFullName}#${iss.number}](${iss.url})** — ${iss.title} • ${formatDueUnix(iss.updatedAt)}`
+        );
       }
     }
   } else if (tab === 'prs_issues') {
-    title = 'Developer Dashboard — Assigned PRs & Issues';
+    title = 'Developer Dashboard — Active PRs & Issues';
     if (!snapshot) {
-      lines.push('Link your GitHub PAT to load assigned PRs, issues, and review requests.');
+      lines.push('Link your GitHub PAT to load active PRs, in-progress issues, and review requests.');
     } else {
-      const combined = [
-        ...(filterType === 'all' || filterType === 'prs' ? snapshot.assignedPrs : []),
-        ...(filterType === 'all' || filterType === 'issues' ? snapshot.assignedIssues : []),
-        ...(filterType === 'all' || filterType === 'review_requested'
-          ? snapshot.reviewRequestedPrs.map((p) => ({ ...p, title: `[Review] ${p.title}` }))
-          : [])
-      ].filter((item) => filterRepo === 'all' || item.repoFullName === filterRepo);
+      let combined: typeof activePrs = [];
+      if (filterType === 'all') {
+        combined = dedupeWorkItems([
+          ...activePrs,
+          ...reviewPrs.map((p) => ({ ...p, title: `[Review] ${p.title}` })),
+          ...allOpenIssues
+        ]);
+      } else if (filterType === 'active_prs') {
+        combined = activePrs;
+      } else if (filterType === 'prs') {
+        combined = snapshot.assignedPrs;
+      } else if (filterType === 'review_requested') {
+        combined = reviewPrs.map((p) => ({ ...p, title: `[Review] ${p.title}` }));
+      } else if (filterType === 'in_progress_issues') {
+        combined = inProgressIssues;
+      } else if (filterType === 'issues') {
+        combined = allOpenIssues;
+      }
+
+      combined = combined.filter((item) => filterRepo === 'all' || item.repoFullName === filterRepo);
 
       lines.push(`Filter: \`${filterType}\` • Repo: \`${filterRepo}\` (${combined.length} shown)`);
       if (combined.length === 0) {
         lines.push('No matching open PRs or issues.');
       } else {
         for (const item of combined.slice(0, 12)) {
-          const badge = item.kind === 'pr' ? (item.isDraft ? '📝 PR (Draft)' : '🔀 PR') : '🐛 Issue';
-          lines.push(`• ${badge} **[${item.repoFullName}#${item.number}](${item.url})** — ${item.title}`);
+          const badge =
+            item.kind === 'pr'
+              ? `${item.isDraft ? '📝 Draft' : '🔀 PR'}${formatCiBadge(item.ciState)}`
+              : item.isInProgress
+                ? '🚧 Issue (In Progress)'
+                : '🐛 Issue';
+          const comments = item.commentCount ? ` • 💬 ${item.commentCount}` : '';
+          const labelsPart =
+            item.labels.length > 0 ? ` • \`${item.labels.slice(0, 2).join('`, `')}\`` : '';
+          lines.push(
+            `• ${badge} **[${item.repoFullName}#${item.number}](${item.url})** — ${item.title}${formatReviewBadge(item.reviewDecision)}${comments}${labelsPart} • ${formatDueUnix(item.updatedAt)}`
+          );
         }
       }
     }
@@ -459,8 +581,10 @@ export async function buildDevDashboard(params: {
     } else {
       for (const r of snapshot.repos.slice(0, 15)) {
         const vis = r.isPrivate ? '🔒' : '🌐';
+        const lang = r.primaryLanguage ? ` • \`${r.primaryLanguage}\`` : '';
+        const pushed = r.pushedAt ? ` • Pushed ${formatDueUnix(r.pushedAt)}` : '';
         lines.push(
-          `• ${vis} **[${r.nameWithOwner}](${r.url})** — Issues: \`${r.openIssues}\` • PRs: \`${r.openPrs}\``
+          `• ${vis} **[${r.nameWithOwner}](${r.url})**${lang} — Issues: \`${r.openIssues}\` • PRs: \`${r.openPrs}\`${pushed}`
         );
       }
     }
@@ -496,6 +620,7 @@ export async function buildDevDashboard(params: {
     color: 0x5865f2,
     title,
     description: lines.join('\n').slice(0, 4000),
+    fields: overviewFields.length > 0 ? overviewFields : undefined,
     footer: {
       text: snapshot
         ? `GitHub: ${snapshot.login} • Cached ${formatDueUnix(snapshot.fetchedAt)}`
@@ -550,14 +675,20 @@ export async function buildDevDashboard(params: {
           custom_id: `dev:dash:filter_type:${filterRepo}`,
           placeholder: 'Filter by type',
           options: [
-            { label: 'All (PRs + Issues + Reviews)', value: 'all', default: filterType === 'all' },
+            { label: 'All (Active PRs + Issues + Reviews)', value: 'all', default: filterType === 'all' },
+            { label: 'Active / Authored PRs', value: 'active_prs', default: filterType === 'active_prs' },
             { label: 'Assigned PRs', value: 'prs', default: filterType === 'prs' },
-            { label: 'Assigned Issues', value: 'issues', default: filterType === 'issues' },
             {
               label: 'Review Requested PRs',
               value: 'review_requested',
               default: filterType === 'review_requested'
-            }
+            },
+            {
+              label: 'In-Progress Issues',
+              value: 'in_progress_issues',
+              default: filterType === 'in_progress_issues'
+            },
+            { label: 'All Open Issues', value: 'issues', default: filterType === 'issues' }
           ]
         }
       ]
@@ -586,13 +717,13 @@ export async function buildDevDashboard(params: {
     }
 
     if (snapshot) {
-      const remindCandidates = [
-        ...(filterType === 'all' || filterType === 'prs' ? snapshot.assignedPrs : []),
-        ...(filterType === 'all' || filterType === 'issues' ? snapshot.assignedIssues : []),
-        ...(filterType === 'all' || filterType === 'review_requested'
-          ? snapshot.reviewRequestedPrs
-          : [])
-      ]
+      const remindCandidates = dedupeWorkItems([
+        ...(filterType === 'all' || filterType === 'active_prs' ? activePrs : []),
+        ...(filterType === 'prs' ? snapshot.assignedPrs : []),
+        ...(filterType === 'all' || filterType === 'issues' ? allOpenIssues : []),
+        ...(filterType === 'in_progress_issues' ? inProgressIssues : []),
+        ...(filterType === 'all' || filterType === 'review_requested' ? reviewPrs : [])
+      ])
         .filter((item) => filterRepo === 'all' || item.repoFullName === filterRepo)
         .slice(0, 25);
 
