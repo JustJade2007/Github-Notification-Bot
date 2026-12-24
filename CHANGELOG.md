@@ -2,6 +2,13 @@
 
 All notable changes to this project will be documented in this file.
 
+## [1.0.24] - 2026-12-23
+
+### Added
+- **Interactive Dropdowns & Suggested Options for Add Todo Item** (`src/commands/devUi.ts`, `tests/developer-mode.test.ts`):
+  - Replaced the direct 4-text-box **Add Todo** modal with an interactive ephemeral **Add Todo Picker** featuring dropdowns for Priority (`Low`, `Normal`, `High`, `Urgent`), Due Date presets (`No due date`, `+3h`, `Tomorrow 9am`, `+2d`, `+3d`, `+7d`, `+14d`, `Custom`), Suggested GitHub Issues/PRs (sorted with the list's repository first, plus `Custom link / commit SHA`), and Bot Milestones, plus a 1-click `AutoClose: ON/OFF` toggle and `Manual Form...` fallback.
+  - Clicking **Enter Title & Create** opens a compact modal asking only for the Task Title (plus any selected custom Due Date or GitHub Link).
+
 ## [1.0.23] - 2026-12-23
 
 ### Added

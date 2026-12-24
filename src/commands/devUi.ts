@@ -1158,6 +1158,356 @@ export function buildQuickRemindPanel(params: {
   };
 }
 
+export type AddTodoDuePreset = '0' | '3h' | 't9' | '2d' | '3d' | '7d' | '14d' | 'c';
+
+export interface AddTodoDraft {
+  listId: number;
+  priority: TodoPriority;
+  due: AddTodoDuePreset;
+  milestoneId: number;
+  autoClose: boolean;
+  link: string;
+}
+
+const PRIO_TO_CODE: Record<TodoPriority, string> = {
+  low: 'l',
+  normal: 'n',
+  high: 'h',
+  urgent: 'u'
+};
+
+const CODE_TO_PRIO: Record<string, TodoPriority> = {
+  l: 'low',
+  n: 'normal',
+  h: 'high',
+  u: 'urgent'
+};
+
+const DUE_PRESET_LABELS: Record<AddTodoDuePreset, string> = {
+  '0': 'No due date',
+  '3h': 'Later today (+3h)',
+  t9: 'Tomorrow 9am',
+  '2d': 'In 2 days (+2d)',
+  '3d': 'In 3 days (+3d)',
+  '7d': 'In 1 week (+7d)',
+  '14d': 'In 2 weeks (+14d)',
+  c: 'Custom date (enter in modal)'
+};
+
+const VALID_DUE_PRESETS = new Set<AddTodoDuePreset>([
+  '0',
+  '3h',
+  't9',
+  '2d',
+  '3d',
+  '7d',
+  '14d',
+  'c'
+]);
+
+export function encodeAddTodoDraft(draft: AddTodoDraft): string {
+  const prioCode = PRIO_TO_CODE[draft.priority] ?? 'n';
+  return `${draft.listId}:${prioCode}:${draft.due}:${draft.milestoneId}:${draft.autoClose ? '1' : '0'}:${draft.link || '0'}`;
+}
+
+export function decodeAddTodoDraft(parts: string[]): AddTodoDraft {
+  const listId = Number.parseInt(parts[0] ?? '0', 10) || 0;
+  const priority = CODE_TO_PRIO[parts[1] ?? 'n'] ?? 'normal';
+  const rawDue = (parts[2] ?? '0') as AddTodoDuePreset;
+  const due: AddTodoDuePreset = VALID_DUE_PRESETS.has(rawDue) ? rawDue : '0';
+  const milestoneId = Number.parseInt(parts[3] ?? '0', 10) || 0;
+  const autoClose = parts[4] === '1';
+  const link = parts.slice(5).join(':') || '0';
+  return { listId, priority, due, milestoneId, autoClose, link };
+}
+
+export function parseGitHubLinkInput(raw: string): {
+  linkedRepo: string | null;
+  linkedIssueNumber: number | null;
+  linkedPrNumber: number | null;
+  linkedCommitSha: string | null;
+} {
+  const trimmed = raw.trim();
+  if (!trimmed || trimmed === '0' || trimmed === 'c') {
+    return {
+      linkedRepo: null,
+      linkedIssueNumber: null,
+      linkedPrNumber: null,
+      linkedCommitSha: null
+    };
+  }
+  const refMatch = /^(?:(pr|p|i):)?([A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+)#(\d+)$/i.exec(trimmed);
+  if (refMatch) {
+    const prefix = (refMatch[1] ?? '').toLowerCase();
+    const linkedRepo = refMatch[2]!;
+    const num = Number.parseInt(refMatch[3]!, 10);
+    if (prefix === 'pr' || prefix === 'p') {
+      return {
+        linkedRepo,
+        linkedIssueNumber: null,
+        linkedPrNumber: num,
+        linkedCommitSha: null
+      };
+    }
+    return {
+      linkedRepo,
+      linkedIssueNumber: num,
+      linkedPrNumber: null,
+      linkedCommitSha: null
+    };
+  }
+  if (/^[0-9a-f]{7,40}$/i.test(trimmed)) {
+    return {
+      linkedRepo: null,
+      linkedIssueNumber: null,
+      linkedPrNumber: null,
+      linkedCommitSha: trimmed
+    };
+  }
+  if (trimmed.includes('/')) {
+    return {
+      linkedRepo: trimmed,
+      linkedIssueNumber: null,
+      linkedPrNumber: null,
+      linkedCommitSha: null
+    };
+  }
+  return {
+    linkedRepo: null,
+    linkedIssueNumber: null,
+    linkedPrNumber: null,
+    linkedCommitSha: null
+  };
+}
+
+export function resolveAddTodoDuePreset(
+  preset: AddTodoDuePreset,
+  timezone: string,
+  customRaw?: string
+): string | null {
+  if (preset === '0') return null;
+  if (preset === '3h') return parseReminderTime('+3h', timezone);
+  if (preset === 't9') {
+    const tomorrow = new Date(Date.now() + 24 * 60 * 60 * 1000).toISOString().slice(0, 10);
+    return parseReminderTime(`${tomorrow} 09:00`, timezone);
+  }
+  if (preset === '2d' || preset === '3d' || preset === '7d' || preset === '14d') {
+    return parseReminderTime(`+${preset}`, timezone);
+  }
+  return customRaw ? parseReminderTime(customRaw, timezone) : null;
+}
+
+export function getSuggestedTodoLinks(
+  snapshot: DevDashboardSnapshot | null,
+  listRepoFullName: string | null
+): Array<{
+  token: string;
+  item: DevDashboardSnapshot['assignedPrs'][number];
+  label: string;
+  description: string;
+}> {
+  if (!snapshot) return [];
+  const combined = dedupeWorkItems([
+    ...(snapshot.authoredPrs ?? []),
+    ...snapshot.assignedPrs,
+    ...(snapshot.reviewRequestedPrs ?? []),
+    ...(snapshot.activeIssues ?? []),
+    ...snapshot.assignedIssues
+  ]);
+
+  const targetRepo = listRepoFullName?.toLowerCase() ?? null;
+  const sorted = targetRepo
+    ? [...combined].sort((a, b) => {
+        const aMatch = a.repoFullName.toLowerCase() === targetRepo ? 0 : 1;
+        const bMatch = b.repoFullName.toLowerCase() === targetRepo ? 0 : 1;
+        return aMatch - bMatch;
+      })
+    : combined;
+
+  return sorted.slice(0, 23).map((item, idx) => {
+    const raw = `${item.kind === 'pr' ? 'p' : 'i'}:${item.repoFullName}#${item.number}`;
+    const token = raw.length > 60 ? `@${idx}` : raw;
+    const prefix = item.kind === 'pr' ? 'PR' : 'Issue';
+    return {
+      token,
+      item,
+      label: `${prefix} ${item.repoFullName}#${item.number}: ${item.title}`.slice(0, 100),
+      description: (item.kind === 'pr' ? 'Pull Request' : item.isInProgress ? 'In-Progress Issue' : 'Issue').slice(
+        0,
+        100
+      )
+    };
+  });
+}
+
+export async function buildAddTodoPicker(params: {
+  ctx: CommandContext;
+  devDb: DevDatabase;
+  profile: DevProfile;
+  guildId: string | null;
+  list: { id: number; name: string; repoFullName: string | null };
+  draft: AddTodoDraft;
+  notice?: string;
+}) {
+  const { ctx, devDb, profile, guildId, list, draft, notice } = params;
+  const { snapshot } = await getOrRefreshDashboardSnapshot(ctx, devDb, profile, false);
+  const milestones = await devDb.listAccessibleMilestones(profile.userId, guildId);
+  const suggestedLinks = getSuggestedTodoLinks(snapshot, list.repoFullName);
+  const state = encodeAddTodoDraft(draft);
+
+  const selectedSuggestion = suggestedLinks.find((s) => s.token === draft.link);
+  const linkDisplay =
+    draft.link === '0'
+      ? 'None'
+      : draft.link === 'c'
+        ? 'Custom (enter in modal)'
+        : selectedSuggestion
+          ? `${selectedSuggestion.item.repoFullName}#${selectedSuggestion.item.number} (${selectedSuggestion.item.title})`
+          : draft.link;
+
+  const selectedMs = draft.milestoneId > 0 ? milestones.find((m) => m.id === draft.milestoneId) : null;
+
+  const lines: string[] = [];
+  if (notice) lines.push(notice, '');
+  lines.push(
+    `**List:** ${list.name}${list.repoFullName ? ` (\`${list.repoFullName}\`)` : ' (General)'}`,
+    `**Priority:** \`${draft.priority}\``,
+    `**Due Date:** \`${DUE_PRESET_LABELS[draft.due]}\``,
+    `**GitHub Link:** ${linkDisplay}`,
+    `**Milestone:** ${selectedMs ? `#${selectedMs.id} ${selectedMs.title}` : 'None'}`,
+    `**Auto-Complete on Close:** ${draft.autoClose ? 'ON' : 'OFF'}`
+  );
+
+  const embed: APIEmbed = {
+    color: 0x5865f2,
+    title: 'Add Todo Item — Quick Options',
+    description: lines.join('\n').slice(0, 4000),
+    footer: { text: 'Pick any options below, then click Enter Title & Create' }
+  };
+
+  const components: unknown[] = [
+    {
+      type: ComponentType.ACTION_ROW,
+      components: [
+        {
+          type: ComponentType.STRING_SELECT,
+          custom_id: `dev:at:p:${state}`,
+          placeholder: 'Priority',
+          options: [
+            { label: 'Priority: Low', value: 'low', default: draft.priority === 'low' },
+            { label: 'Priority: Normal', value: 'normal', default: draft.priority === 'normal' },
+            { label: 'Priority: High', value: 'high', default: draft.priority === 'high' },
+            { label: 'Priority: Urgent', value: 'urgent', default: draft.priority === 'urgent' }
+          ]
+        }
+      ]
+    },
+    {
+      type: ComponentType.ACTION_ROW,
+      components: [
+        {
+          type: ComponentType.STRING_SELECT,
+          custom_id: `dev:at:d:${state}`,
+          placeholder: 'Due Date (suggested presets)',
+          options: (Object.keys(DUE_PRESET_LABELS) as AddTodoDuePreset[]).map((preset) => ({
+            label: DUE_PRESET_LABELS[preset],
+            value: preset,
+            default: draft.due === preset
+          }))
+        }
+      ]
+    },
+    {
+      type: ComponentType.ACTION_ROW,
+      components: [
+        {
+          type: ComponentType.STRING_SELECT,
+          custom_id: `dev:at:l:${state}`,
+          placeholder: 'Suggested GitHub Issue / PR link',
+          options: [
+            {
+              label: 'No GitHub link',
+              value: '0',
+              description: 'Standalone task',
+              default: draft.link === '0'
+            },
+            ...suggestedLinks.map((s) => ({
+              label: s.label,
+              value: s.token,
+              description: s.description,
+              default: draft.link === s.token
+            })),
+            {
+              label: 'Custom link / commit SHA (enter in modal)',
+              value: 'c',
+              description: 'Type owner/repo#123, pr:owner/repo#5, or commit SHA',
+              default: draft.link === 'c'
+            }
+          ]
+        }
+      ]
+    }
+  ];
+
+  if (milestones.length > 0) {
+    components.push({
+      type: ComponentType.ACTION_ROW,
+      components: [
+        {
+          type: ComponentType.STRING_SELECT,
+          custom_id: `dev:at:m:${state}`,
+          placeholder: 'Milestone (optional)',
+          options: [
+            {
+              label: 'No milestone',
+              value: '0',
+              default: draft.milestoneId === 0
+            },
+            ...milestones.slice(0, 24).map((m) => ({
+              label: `#${m.id} ${m.title}`.slice(0, 100),
+              value: String(m.id),
+              description: m.repoFullName ? m.repoFullName.slice(0, 100) : 'General milestone',
+              default: draft.milestoneId === m.id
+            }))
+          ]
+        }
+      ]
+    });
+  }
+
+  components.push({
+    type: ComponentType.ACTION_ROW,
+    components: [
+      {
+        type: ComponentType.BUTTON,
+        style: ButtonStyle.SUCCESS,
+        custom_id: `dev:at:go:${state}`,
+        label: 'Enter Title & Create'
+      },
+      {
+        type: ComponentType.BUTTON,
+        style: ButtonStyle.SECONDARY,
+        custom_id: `dev:at:a:${state}`,
+        label: draft.autoClose ? 'AutoClose: ON' : 'AutoClose: OFF'
+      },
+      {
+        type: ComponentType.BUTTON,
+        style: ButtonStyle.SECONDARY,
+        custom_id: `dev:todo:new_item_manual:${draft.listId}`,
+        label: 'Manual Form...'
+      },
+      {
+        type: ComponentType.BUTTON,
+        style: ButtonStyle.SECONDARY,
+        custom_id: 'dev:nav:todo',
+        label: 'Back'
+      }
+    ]
+  });
+
+  return { embeds: [embed], components };
+}
+
 export async function buildNewTodoListPicker(params: {
   ctx: CommandContext;
   devDb: DevDatabase;
@@ -1640,6 +1990,134 @@ export async function handleDevComponent(
   }
 
   if (customId.startsWith('dev:todo:new_item_btn:')) {
+    const listId = Number.parseInt(customId.split(':')[3] ?? '', 10);
+    const list = Number.isFinite(listId) ? await devDb.getTodoList(listId) : null;
+    if (!list) {
+      return ephemeralText('That todo list no longer exists. Please select or create a todo list first.');
+    }
+    return updateMessage(
+      await buildAddTodoPicker({
+        ctx,
+        devDb,
+        profile,
+        guildId,
+        list,
+        draft: {
+          listId: list.id,
+          priority: 'normal',
+          due: '0',
+          milestoneId: 0,
+          autoClose: false,
+          link: '0'
+        }
+      })
+    );
+  }
+
+  if (customId.startsWith('dev:at:')) {
+    const parts = customId.split(':');
+    const action = parts[2];
+    const draft = decodeAddTodoDraft(parts.slice(3));
+    const list = draft.listId > 0 ? await devDb.getTodoList(draft.listId) : null;
+
+    if (action === 'go') {
+      let titlePlaceholder = 'What needs to be done?';
+      if (draft.link !== '0' && draft.link !== 'c') {
+        const { snapshot } = await getOrRefreshDashboardSnapshot(ctx, devDb, profile, false);
+        const suggested = getSuggestedTodoLinks(snapshot, list?.repoFullName ?? null).find(
+          (s) => s.token === draft.link
+        );
+        if (suggested) {
+          titlePlaceholder = suggested.item.title.slice(0, 100);
+        }
+      }
+
+      const rows: Array<{ type: number; components: unknown[] }> = [
+        {
+          type: 1,
+          components: [
+            {
+              type: 4,
+              custom_id: 'todo_title',
+              label: 'Task Title',
+              style: 1,
+              placeholder: titlePlaceholder,
+              required: true
+            }
+          ]
+        }
+      ];
+
+      if (draft.due === 'c') {
+        rows.push({
+          type: 1,
+          components: [
+            {
+              type: 4,
+              custom_id: 'todo_due',
+              label: 'Due Date (optional)',
+              style: 1,
+              placeholder: 'YYYY-MM-DD HH:MM or +2d',
+              required: false
+            }
+          ]
+        });
+      }
+
+      if (draft.link === 'c') {
+        rows.push({
+          type: 1,
+          components: [
+            {
+              type: 4,
+              custom_id: 'todo_link',
+              label: 'GitHub Link (optional)',
+              style: 1,
+              placeholder: 'owner/repo#123, pr:owner/repo#5, or commit SHA',
+              required: false
+            }
+          ]
+        });
+      }
+
+      return modalResponse(`dev:m:at:${encodeAddTodoDraft(draft)}`, 'Add Todo Item', rows);
+    }
+
+    if (!list) {
+      return ephemeralText('That todo list no longer exists. Please select or create a todo list first.');
+    }
+
+    if (action === 'p') {
+      const val = values[0] as TodoPriority | undefined;
+      if (val && (val === 'low' || val === 'normal' || val === 'high' || val === 'urgent')) {
+        draft.priority = val;
+      }
+    } else if (action === 'd') {
+      const val = values[0] as AddTodoDuePreset | undefined;
+      if (val && VALID_DUE_PRESETS.has(val)) {
+        draft.due = val;
+      }
+    } else if (action === 'l') {
+      draft.link = values[0] ?? '0';
+    } else if (action === 'm') {
+      draft.milestoneId = Number.parseInt(values[0] ?? '0', 10) || 0;
+    } else if (action === 'a') {
+      draft.autoClose = !draft.autoClose;
+    }
+
+    return updateMessage(
+      await buildAddTodoPicker({
+        ctx,
+        devDb,
+        profile,
+        guildId,
+        list,
+        draft
+      })
+    );
+  }
+
+  if (customId.startsWith('dev:todo:new_item_manual:')) {
     const listId = customId.split(':')[3]!;
     return modalResponse(`dev:modal:new_todo:${listId}`, 'Add Todo Item', [
       {
@@ -2477,6 +2955,70 @@ export async function handleDevModal(
     );
   }
 
+  if (customId.startsWith('dev:m:at:')) {
+    const draft = decodeAddTodoDraft(customId.split(':').slice(3));
+    const list = draft.listId > 0 ? await devDb.getTodoList(draft.listId) : null;
+    if (!list) {
+      return ephemeralText('That todo list no longer exists. Please select or create a todo list first.');
+    }
+
+    const title = getModalInput(interaction, 'todo_title');
+    if (!title) {
+      return ephemeralText('Task title cannot be empty.');
+    }
+
+    const customDueRaw = draft.due === 'c' ? getModalInput(interaction, 'todo_due') : '';
+    const dueAt = resolveAddTodoDuePreset(draft.due, profile.timezone, customDueRaw);
+
+    let resolvedLinkRaw = draft.link;
+    if (draft.link === 'c') {
+      resolvedLinkRaw = getModalInput(interaction, 'todo_link');
+    } else if (draft.link.startsWith('@')) {
+      const idx = Number.parseInt(draft.link.slice(1), 10);
+      const { snapshot } = await getOrRefreshDashboardSnapshot(ctx, devDb, profile, false);
+      const suggested = getSuggestedTodoLinks(snapshot, list.repoFullName);
+      const matched = Number.isFinite(idx) ? suggested[idx] : undefined;
+      if (matched) {
+        resolvedLinkRaw = `${matched.item.kind === 'pr' ? 'p' : 'i'}:${matched.item.repoFullName}#${matched.item.number}`;
+      }
+    }
+    const parsedLink = parseGitHubLinkInput(resolvedLinkRaw);
+
+    let milestoneId: number | null = null;
+    if (draft.milestoneId > 0) {
+      const accessible = await devDb.listAccessibleMilestones(actor.userId, guildId);
+      const matchedMs = accessible.find((m) => m.id === draft.milestoneId);
+      if (matchedMs) {
+        milestoneId = matchedMs.id;
+      }
+    }
+
+    const todo = await devDb.createTodo({
+      listId: list.id,
+      milestoneId,
+      creatorUserId: actor.userId,
+      title,
+      priority: draft.priority,
+      dueAt,
+      linkedRepo: parsedLink.linkedRepo,
+      linkedIssueNumber: parsedLink.linkedIssueNumber,
+      linkedPrNumber: parsedLink.linkedPrNumber,
+      linkedCommitSha: parsedLink.linkedCommitSha,
+      autoCompleteOnClose: draft.autoClose
+    });
+
+    return ephemeralMessage(
+      await buildDevTodoPanel({
+        devDb,
+        userId: actor.userId,
+        guildId,
+        selectedListId: list.id,
+        selectedTodoId: todo.id,
+        notice: `Added todo **#${todo.id} ${todo.title}**.`
+      })
+    );
+  }
+
   if (customId.startsWith('dev:modal:new_todo:')) {
     const listId = Number.parseInt(customId.split(':')[3] ?? '', 10);
     const list = Number.isFinite(listId) ? await devDb.getTodoList(listId) : null;
@@ -2492,27 +3034,11 @@ export async function handleDevModal(
     const dueRaw = getModalInput(interaction, 'todo_due');
     const metaRaw = getModalInput(interaction, 'todo_meta');
 
-    let linkedRepo: string | null = null;
-    let linkedIssueNumber: number | null = null;
-    let linkedPrNumber: number | null = null;
-    let linkedCommitSha: string | null = null;
-
-    if (linkRaw) {
-      const prMatch = /^(?:pr:)?([A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+)#(\d+)$/i.exec(linkRaw);
-      if (prMatch) {
-        linkedRepo = prMatch[1]!;
-        const num = Number.parseInt(prMatch[2]!, 10);
-        if (linkRaw.toLowerCase().startsWith('pr:')) {
-          linkedPrNumber = num;
-        } else {
-          linkedIssueNumber = num;
-        }
-      } else if (/^[0-9a-f]{7,40}$/i.test(linkRaw)) {
-        linkedCommitSha = linkRaw;
-      } else if (linkRaw.includes('/')) {
-        linkedRepo = linkRaw;
-      }
-    }
+    const parsedLink = parseGitHubLinkInput(linkRaw);
+    const linkedRepo = parsedLink.linkedRepo;
+    const linkedIssueNumber = parsedLink.linkedIssueNumber;
+    const linkedPrNumber = parsedLink.linkedPrNumber;
+    const linkedCommitSha = parsedLink.linkedCommitSha;
 
     let priority: TodoPriority = 'normal';
     const prioMatch = /\b(low|normal|high|urgent)\b/i.exec(metaRaw);

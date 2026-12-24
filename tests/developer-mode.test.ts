@@ -714,7 +714,8 @@ describe('Developer Mode (BETA)', () => {
       'dev:setup:tz_btn',
       'dev:ms:new_btn',
       'dev:todo:new_list_manual',
-      'dev:todo:new_item_btn:1',
+      'dev:todo:new_item_manual:1',
+      'dev:at:go:1:n:c:0:0:c',
       'dev:qrem_custom:todo:1',
       'dev:rem:new_btn'
     ];
@@ -1199,6 +1200,269 @@ describe('Developer Mode (BETA)', () => {
       tab: 'repos'
     });
     expect(reposTab.embeds[0]?.description).toContain('TypeScript');
+
+    sqlite.close();
+  });
+
+  it('shows Add Todo Picker with dropdowns and suggested options, then creates todo via compact modal', async () => {
+    const sqlite = new Database(':memory:');
+    const d1 = createMockD1(sqlite);
+    const db = new BotDatabase(d1);
+    const devDb = new DevDatabase(d1);
+    const env = makeEnv();
+    const ctx: CommandContext = {
+      db,
+      github: new GitHubClient(),
+      env,
+      executionCtx: makeExecutionCtx()
+    };
+
+    const userId = '111111111111111111';
+    const guildId = 'guild-at';
+    await db.ensureGuildConfig(guildId, 120);
+    await devDb.upsertProfile(userId, {
+      enabled: true,
+      githubLogin: 'JustJade2007',
+      githubTokenEnc: 'enc-dummy'
+    });
+    await devDb.updateDashboardCache(userId, {
+      login: 'JustJade2007',
+      fetchedAt: new Date().toISOString(),
+      repos: [],
+      assignedIssues: [
+        {
+          kind: 'issue',
+          number: 5,
+          title: 'Other repo issue',
+          url: 'https://github.com/JustJade2007/Other/issues/5',
+          repoFullName: 'JustJade2007/Other',
+          updatedAt: new Date().toISOString(),
+          labels: []
+        }
+      ],
+      activeIssues: [],
+      assignedPrs: [
+        {
+          kind: 'pr',
+          number: 42,
+          title: 'Add dropdowns to Add Todo',
+          url: 'https://github.com/JustJade2007/Github-Notification-Bot/pull/42',
+          repoFullName: 'JustJade2007/Github-Notification-Bot',
+          updatedAt: new Date().toISOString(),
+          labels: []
+        }
+      ],
+      authoredPrs: [],
+      reviewRequestedPrs: [],
+      githubMilestones: []
+    });
+
+    const list = await devDb.createTodoList({
+      ownerUserId: userId,
+      guildId,
+      visibility: 'personal',
+      repoFullName: 'JustJade2007/Github-Notification-Bot',
+      name: 'Bot Tasks'
+    });
+    const ms = await devDb.createMilestone({
+      ownerUserId: userId,
+      guildId,
+      visibility: 'personal',
+      repoFullName: 'JustJade2007/Github-Notification-Bot',
+      title: 'v1.0.24'
+    });
+
+    const member = { user: { id: userId, username: 'dev' }, roles: [], permissions: String(1n << 3n) };
+
+    const openPickerRes = await handleDevComponent(
+      {
+        id: 'i-at-open',
+        application_id: 'app',
+        type: InteractionType.MESSAGE_COMPONENT,
+        token: 'tok',
+        guild_id: guildId,
+        member,
+        data: { id: 'c', name: 'dev', custom_id: `dev:todo:new_item_btn:${list.id}` }
+      } as APIInteraction,
+      ctx
+    );
+    const openPickerJson = (await openPickerRes.json()) as {
+      type: number;
+      data?: {
+        components?: Array<{
+          components?: Array<{
+            custom_id?: string;
+            options?: Array<{ value: string; label: string }>;
+          }>;
+        }>;
+      };
+    };
+    expect(openPickerJson.type).toBe(InteractionResponseType.UPDATE_MESSAGE);
+    const rows = openPickerJson.data?.components ?? [];
+    expect(rows.length).toBe(5);
+
+    const allIds = rows.flatMap((r) => r.components ?? []).map((c) => c.custom_id ?? '');
+    expect(new Set(allIds).size).toBe(allIds.length);
+    for (const id of allIds) {
+      expect(id.length).toBeLessThanOrEqual(100);
+    }
+
+    const linkOptions = rows[2]?.components?.[0]?.options ?? [];
+    // Matching repo PR #42 should be sorted before Other repo issue #5
+    expect(linkOptions[0]?.value).toBe('0');
+    expect(linkOptions[1]?.value).toBe('p:JustJade2007/Github-Notification-Bot#42');
+    expect(linkOptions[2]?.value).toBe('i:JustJade2007/Other#5');
+    expect(linkOptions[linkOptions.length - 1]?.value).toBe('c');
+
+    // Simulate selecting priority=high, due=2d, link=PR#42, milestone=ms.id, autoClose=ON
+    const prioRes = await handleDevComponent(
+      {
+        id: 'i-at-p',
+        application_id: 'app',
+        type: InteractionType.MESSAGE_COMPONENT,
+        token: 'tok',
+        guild_id: guildId,
+        member,
+        data: {
+          id: 'c',
+          name: 'dev',
+          custom_id: `dev:at:p:${list.id}:n:0:0:0:0`,
+          values: ['high']
+        }
+      } as APIInteraction,
+      ctx
+    );
+    expect(prioRes.status).toBe(200);
+
+    const dueRes = await handleDevComponent(
+      {
+        id: 'i-at-d',
+        application_id: 'app',
+        type: InteractionType.MESSAGE_COMPONENT,
+        token: 'tok',
+        guild_id: guildId,
+        member,
+        data: {
+          id: 'c',
+          name: 'dev',
+          custom_id: `dev:at:d:${list.id}:h:0:0:0:0`,
+          values: ['2d']
+        }
+      } as APIInteraction,
+      ctx
+    );
+    expect(dueRes.status).toBe(200);
+
+    const linkRes = await handleDevComponent(
+      {
+        id: 'i-at-l',
+        application_id: 'app',
+        type: InteractionType.MESSAGE_COMPONENT,
+        token: 'tok',
+        guild_id: guildId,
+        member,
+        data: {
+          id: 'c',
+          name: 'dev',
+          custom_id: `dev:at:l:${list.id}:h:2d:0:0:0`,
+          values: ['p:JustJade2007/Github-Notification-Bot#42']
+        }
+      } as APIInteraction,
+      ctx
+    );
+    expect(linkRes.status).toBe(200);
+
+    const msRes = await handleDevComponent(
+      {
+        id: 'i-at-m',
+        application_id: 'app',
+        type: InteractionType.MESSAGE_COMPONENT,
+        token: 'tok',
+        guild_id: guildId,
+        member,
+        data: {
+          id: 'c',
+          name: 'dev',
+          custom_id: `dev:at:m:${list.id}:h:2d:0:0:p:JustJade2007/Github-Notification-Bot#42`,
+          values: [String(ms.id)]
+        }
+      } as APIInteraction,
+      ctx
+    );
+    expect(msRes.status).toBe(200);
+
+    const autoRes = await handleDevComponent(
+      {
+        id: 'i-at-a',
+        application_id: 'app',
+        type: InteractionType.MESSAGE_COMPONENT,
+        token: 'tok',
+        guild_id: guildId,
+        member,
+        data: {
+          id: 'c',
+          name: 'dev',
+          custom_id: `dev:at:a:${list.id}:h:2d:${ms.id}:0:p:JustJade2007/Github-Notification-Bot#42`
+        }
+      } as APIInteraction,
+      ctx
+    );
+    const autoJson = (await autoRes.json()) as {
+      data?: { components?: Array<{ components?: Array<{ custom_id?: string }> }> };
+    };
+    const goBtnId = autoJson.data?.components?.[4]?.components?.[0]?.custom_id ?? '';
+    expect(goBtnId).toBe(
+      `dev:at:go:${list.id}:h:2d:${ms.id}:1:p:JustJade2007/Github-Notification-Bot#42`
+    );
+
+    // Clicking "Enter Title & Create" opens 1-field modal
+    const modalRes = await handleDevComponent(
+      {
+        id: 'i-at-go',
+        application_id: 'app',
+        type: InteractionType.MESSAGE_COMPONENT,
+        token: 'tok',
+        guild_id: guildId,
+        member,
+        data: { id: 'c', name: 'dev', custom_id: goBtnId }
+      } as APIInteraction,
+      ctx
+    );
+    const modalJson = (await modalRes.json()) as {
+      type: number;
+      data?: { custom_id?: string; components?: Array<unknown> };
+    };
+    expect(modalJson.type).toBe(InteractionResponseType.MODAL);
+    expect(modalJson.data?.components?.length).toBe(1);
+
+    // Submitting modal creates the todo with all selected options
+    const submitRes = await handleDevModal(
+      {
+        id: 'i-at-submit',
+        application_id: 'app',
+        type: InteractionType.MODAL_SUBMIT,
+        token: 'tok',
+        guild_id: guildId,
+        member,
+        data: {
+          id: 'm',
+          name: 'dev',
+          custom_id: modalJson.data!.custom_id!,
+          components: [{ type: 1, components: [{ type: 4, custom_id: 'todo_title', value: 'Ship dropdowns' }] }]
+        }
+      } as unknown as APIInteraction,
+      ctx
+    );
+    expect(submitRes.status).toBe(200);
+    const todos = await devDb.listTodosByList(list.id);
+    expect(todos.length).toBe(1);
+    expect(todos[0]?.title).toBe('Ship dropdowns');
+    expect(todos[0]?.priority).toBe('high');
+    expect(todos[0]?.dueAt).toBeTruthy();
+    expect(todos[0]?.linkedRepo).toBe('JustJade2007/Github-Notification-Bot');
+    expect(todos[0]?.linkedPrNumber).toBe(42);
+    expect(todos[0]?.milestoneId).toBe(ms.id);
+    expect(todos[0]?.autoCompleteOnClose).toBe(true);
 
     sqlite.close();
   });
