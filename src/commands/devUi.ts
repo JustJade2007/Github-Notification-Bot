@@ -1848,7 +1848,15 @@ export async function handleDevModal(
 
   if (customId.startsWith('dev:modal:new_todo:')) {
     const listId = Number.parseInt(customId.split(':')[3] ?? '', 10);
+    const list = Number.isFinite(listId) ? await devDb.getTodoList(listId) : null;
+    if (!list) {
+      return ephemeralText('That todo list no longer exists. Please select or create a todo list first.');
+    }
+
     const title = getModalInput(interaction, 'todo_title');
+    if (!title) {
+      return ephemeralText('Task title cannot be empty.');
+    }
     const linkRaw = getModalInput(interaction, 'todo_link');
     const dueRaw = getModalInput(interaction, 'todo_due');
     const metaRaw = getModalInput(interaction, 'todo_meta');
@@ -1880,8 +1888,20 @@ export async function handleDevModal(
     if (prioMatch) priority = prioMatch[1]!.toLowerCase() as TodoPriority;
 
     let milestoneId: number | null = null;
+    let milestoneWarning = '';
     const msMatch = /\bms:(\d+)\b/i.exec(metaRaw);
-    if (msMatch) milestoneId = Number.parseInt(msMatch[1]!, 10);
+    if (msMatch) {
+      const requestedMs = Number.parseInt(msMatch[1]!, 10);
+      const accessible = await devDb.listAccessibleMilestones(actor.userId, guildId);
+      const matched =
+        accessible.find((m) => m.id === requestedMs) ??
+        accessible.find((m) => m.githubMilestoneNumber === requestedMs);
+      if (matched) {
+        milestoneId = matched.id;
+      } else {
+        milestoneWarning = `\n⚠️ Milestone #${requestedMs} was not found (create one in Dashboard → Milestones first).`;
+      }
+    }
 
     const autoCompleteOnClose = /\bautoclose\b/i.test(metaRaw);
     const dueAt = dueRaw ? parseReminderTime(dueRaw, profile.timezone) : null;
@@ -1907,7 +1927,7 @@ export async function handleDevModal(
         guildId,
         selectedListId: listId,
         selectedTodoId: todo.id,
-        notice: `Added todo **#${todo.id} ${todo.title}**.`
+        notice: `Added todo **#${todo.id} ${todo.title}**.${milestoneWarning}`
       })
     );
   }

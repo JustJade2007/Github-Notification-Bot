@@ -762,4 +762,62 @@ describe('Developer Mode (BETA)', () => {
 
     sqlite.close();
   });
+
+  it('handles full Add Todo modal submission cleanly even when ms:<id> does not exist', async () => {
+    const sqlite = new Database(':memory:');
+    const d1 = createMockD1(sqlite);
+    const db = new BotDatabase(d1);
+    const devDb = new DevDatabase(d1);
+    const env = makeEnv();
+    const ctx: CommandContext = {
+      db,
+      github: new GitHubClient(),
+      env,
+      executionCtx: makeExecutionCtx()
+    };
+
+    const userId = '111111111111111111';
+    const list = await devDb.createTodoList({
+      ownerUserId: userId,
+      guildId: null,
+      visibility: 'personal',
+      name: 'Sprint'
+    });
+
+    const res = await handleDevModal(
+      {
+        id: 'i-new-todo',
+        application_id: 'app',
+        type: InteractionType.MODAL_SUBMIT,
+        token: 'tok',
+        user: { id: userId, username: 'dev' },
+        data: {
+          id: 'm',
+          name: 'dev',
+          custom_id: `dev:modal:new_todo:${list.id}`,
+          components: [
+            { type: 1, components: [{ type: 4, custom_id: 'todo_title', value: 'Ship v1.0.19' }] },
+            { type: 1, components: [{ type: 4, custom_id: 'todo_link', value: 'pr:JustJade2007/Test#12' }] },
+            { type: 1, components: [{ type: 4, custom_id: 'todo_due', value: '+2d' }] },
+            { type: 1, components: [{ type: 4, custom_id: 'todo_meta', value: 'high | ms:999 | autoclose' }] }
+          ]
+        }
+      } as unknown as APIInteraction,
+      ctx
+    );
+
+    expect(res.status).toBe(200);
+    const json = (await res.json()) as { data?: { embeds?: Array<{ description?: string }> } };
+    const desc = json.data?.embeds?.[0]?.description ?? '';
+    expect(desc).toContain('Added todo **#1 Ship v1.0.19**');
+    expect(desc).toContain('Milestone #999 was not found');
+
+    const created = await devDb.getTodo(1);
+    expect(created?.milestoneId).toBeNull();
+    expect(created?.linkedPrNumber).toBe(12);
+    expect(created?.priority).toBe('high');
+    expect(created?.autoCompleteOnClose).toBe(true);
+
+    sqlite.close();
+  });
 });

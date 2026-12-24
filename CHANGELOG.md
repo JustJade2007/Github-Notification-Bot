@@ -2,6 +2,12 @@
 
 All notable changes to this project will be documented in this file.
 
+## [1.0.19] - 2026-12-23
+
+### Fixed
+- **Add Todo Foreign-Key Validation** (`src/commands/devUi.ts`, `tests/developer-mode.test.ts`):
+  - Validated `listId` and `ms:<id>` milestone references in `dev:modal:new_todo:` before inserting into D1, preventing `FOREIGN KEY constraint failed` errors when an uncreated milestone number (e.g. `ms:1` from the placeholder) is entered.
+
 ## [1.0.18] - 2026-12-23
 
 ### Fixed
