@@ -351,4 +351,70 @@ describe('Discord profile builder & sync', () => {
       true
     );
   });
+
+  it('uses live Discord approximate_guild_count even when lower than historical guild_configs rows', async () => {
+    const sqlite = new Database(':memory:');
+    openDbs.push(sqlite);
+    const d1 = createMockD1(sqlite);
+    const db = new BotDatabase(d1);
+
+    await db.ensureGuildConfig('g1', 300);
+    await db.ensureGuildConfig('g2', 300);
+    await db.ensureGuildConfig('g3', 300);
+
+    let patchedDescription = '';
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+        const url = typeof input === 'string' ? input : input.toString();
+        if (url.endsWith('/applications/@me') && (!init?.method || init.method === 'GET')) {
+          return new Response(JSON.stringify({ id: 'app', approximate_guild_count: 1 }), {
+            status: 200
+          });
+        }
+        if (url.endsWith('/applications/@me') && init?.method === 'PATCH') {
+          const parsed = JSON.parse(String(init.body ?? '{}')) as { description?: string };
+          patchedDescription = parsed.description ?? '';
+          return new Response(JSON.stringify({ id: 'app' }), { status: 200 });
+        }
+        return new Response('{}', { status: 200 });
+      })
+    );
+
+    const synced = await syncDiscordProfileIfNeeded(db, {
+      DISCORD_TOKEN: 'bot-token',
+      DEPLOY_BRANCH: 'release'
+    });
+    expect(synced).toBe(true);
+    expect(patchedDescription).toContain('1 server');
+
+    const ctx: CommandContext = {
+      db,
+      github: new GitHubClient(),
+      env: {
+        DB: d1,
+        DISCORD_PUBLIC_KEY: '0'.repeat(64),
+        DISCORD_TOKEN: 'bot-token',
+        DISCORD_CLIENT_ID: '123456'
+      },
+      executionCtx: { waitUntil: () => undefined } as unknown as ExecutionContext
+    };
+
+    const aboutRes = await aboutCommand.execute(
+      {
+        id: 'i-about',
+        application_id: '123456',
+        type: InteractionType.APPLICATION_COMMAND,
+        token: 'tok',
+        guild_id: 'g1'
+      },
+      ctx
+    );
+    const aboutBody = (await aboutRes.json()) as {
+      data: { embeds: Array<{ fields?: Array<{ name: string; value: string }> }> };
+    };
+    expect(
+      aboutBody.data.embeds[0]?.fields?.find((f) => f.name === 'Active Servers')?.value
+    ).toBe('1');
+  });
 });

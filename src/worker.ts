@@ -27,6 +27,7 @@ import {
 import {
   BOT_VERSION,
   getCachedDiscordGuildCount,
+  resolveActiveServerCount,
   syncDiscordProfileIfNeeded
 } from './discord/profile.js';
 import { checkEd25519Runtime, verifyDiscordRequest } from './discord/verify.js';
@@ -137,7 +138,7 @@ export default {
         db.getDeployUpdatingStatus(),
         resolveActiveBetaInfo(db)
       ]);
-      const servers = Math.max(discordGuilds, stats.configuredServers);
+      const servers = resolveActiveServerCount(discordGuilds, stats.configuredServers);
       return new Response(
         JSON.stringify({
           status: 'ok',

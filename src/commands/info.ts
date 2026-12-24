@@ -17,7 +17,8 @@ import {
   RELEASES_URL,
   REPO_URL,
   TERMS_OF_SERVICE_URL,
-  buildInviteUrl
+  buildInviteUrl,
+  resolveActiveServerCount
 } from '../discord/profile.js';
 import {
   ButtonStyle,
@@ -331,7 +332,10 @@ async function buildAboutPayload(
       : Promise.resolve(null)
   ]);
 
-  const activeServers = Math.max(app?.approximate_guild_count ?? 0, stats.configuredServers);
+  const activeServers = resolveActiveServerCount(
+    app?.approximate_guild_count,
+    stats.configuredServers
+  );
   const inviteUrl = buildInviteUrl(ctx.env.DISCORD_CLIENT_ID);
 
   return {

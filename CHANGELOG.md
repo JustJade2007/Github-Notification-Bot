@@ -2,6 +2,13 @@
 
 All notable changes to this project will be documented in this file.
 
+## [1.0.14] - 2026-12-24
+
+### Fixed
+- **Server Count Analytics Dropping on Removal** (`src/discord/profile.ts`, `src/worker.ts`, `src/commands/info.ts`, `scripts/presence.mjs`):
+  - Replaced `Math.max(discordGuildCount, stats.configuredServers)` with `resolveActiveServerCount()` so `/stats`, `/api/stats`, `/about`, and Discord Application profile sync use Discord's live `approximate_guild_count` (which decreases when the bot is removed from a server) and only fall back to `configuredServers` when Discord's API is unavailable.
+  - Updated `scripts/presence.mjs` to track live Gateway `GUILD_DELETE` events and prefer `discordGuilds` / `data.servers` instead of `Math.max(..., configuredServers)`.
+
 ## [1.0.13] - 2026-12-23
 
 ### Fixed

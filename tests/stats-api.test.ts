@@ -531,4 +531,51 @@ describe('Public website stats API (/stats and /api/stats)', () => {
     expect(fallbackBody.betaVersion).toBe('1.0.11');
     expect(await db.getMeta('deployed_branch_version:BETA')).toBe('1.0.11');
   });
+
+  it('drops servers count when Discord approximate_guild_count is lower than historical guild_configs rows', async () => {
+    const sqlite = new Database(':memory:');
+    openDbs.push(sqlite);
+    const d1 = createMockD1(sqlite);
+    const db = new BotDatabase(d1);
+    const env = createEnv(d1);
+
+    await db.ensureGuildConfig('guild-1', 300);
+    await db.ensureGuildConfig('guild-2', 300);
+    await db.ensureGuildConfig('guild-3', 300);
+
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () =>
+        new Response(JSON.stringify({ id: '1234567890', approximate_guild_count: 1 }), {
+          status: 200
+        })
+      )
+    );
+
+    const res = await worker.fetch(new Request('https://example.com/stats'), env, dummyCtx);
+    const body = (await res.json()) as { servers: number; configuredServers: number };
+    expect(body.configuredServers).toBe(3);
+    expect(body.servers).toBe(1);
+
+    // Falls back to configuredServers when Discord API is unavailable and no cache exists
+    const sqliteNoCache = new Database(':memory:');
+    openDbs.push(sqliteNoCache);
+    const d1NoCache = createMockD1(sqliteNoCache);
+    const dbNoCache = new BotDatabase(d1NoCache);
+    await dbNoCache.ensureGuildConfig('g1', 300);
+    await dbNoCache.ensureGuildConfig('g2', 300);
+
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () => new Response('Unavailable', { status: 503 }))
+    );
+
+    const fallbackRes = await worker.fetch(
+      new Request('https://example.com/stats'),
+      createEnv(d1NoCache),
+      dummyCtx
+    );
+    const fallbackBody = (await fallbackRes.json()) as { servers: number };
+    expect(fallbackBody.servers).toBe(2);
+  });
 });
