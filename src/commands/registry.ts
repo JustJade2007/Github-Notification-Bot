@@ -1,5 +1,6 @@
 import { accountCommand } from './account.js';
 import { configCommand } from './config.js';
+import { devCommand } from './dev.js';
 import {
   aboutCommand,
   changelogCommand,
@@ -22,6 +23,7 @@ export const ALL_COMMAND_HANDLERS: CommandHandler[] = [
   accountCommand,
   ruleCommand,
   configCommand,
+  devCommand,
   settingsCommand,
   historyCommand,
   statusCommand,

@@ -121,6 +121,12 @@ export const configCommand: CommandHandler = {
         return ephemeralText('Bot Admin roles only apply in Discord servers.');
       }
 
+      if (subcommand === 'dev-role') {
+        return ephemeralText(
+          'Developer Mode (`/config dev-role`) is currently available on the `BETA` branch. Run `/config branch BETA` to try it!'
+        );
+      }
+
       if (subcommand === 'github-token') {
         const clear = getBooleanOption(options, 'clear') ?? false;
         if (clear) {
@@ -188,6 +194,12 @@ export const configCommand: CommandHandler = {
       });
 
       return ephemeralText(`Polling interval updated to **${seconds} seconds**.`);
+    }
+
+    if (subcommand === 'dev-role') {
+      return ephemeralText(
+        'Developer Mode (`/config dev-role`) is currently available on the `BETA` branch. Run `/config branch BETA` to try it!'
+      );
     }
 
     if (!isStrictAdmin(interaction.member)) {

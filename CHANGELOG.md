@@ -2,6 +2,12 @@
 
 All notable changes to this project will be documented in this file.
 
+## [1.0.12] - 2026-12-23
+
+### Added
+- **Developer Mode Slash Command Registration** (`src/commands/definitions.ts`, `src/commands/dev.ts`, `src/commands/config.ts`, `src/commands/registry.ts`):
+  - Registered `/dev` (`setup`, `dashboard`, `todo`, `reminder`, `settings`) and `/config dev-role` globally so users on the `BETA` branch can invoke Developer Mode commands immediately, while `release` directs users to `/config branch BETA`.
+
 ## [1.0.11] - 2026-12-23
 
 ### Added
