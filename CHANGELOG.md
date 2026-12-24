@@ -2,6 +2,12 @@
 
 All notable changes to this project will be documented in this file.
 
+## [1.0.17] - 2026-12-23
+
+### Fixed
+- **GitHub GraphQL Dashboard Milestone Ordering** (`src/github/devClient.ts`):
+  - Fixed `MilestoneOrderField` enum value from `DUE_ON` to `DUE_DATE` in `DASHBOARD_GRAPHQL_QUERY`.
+
 ## [1.0.16] - 2026-12-23
 
 ### Fixed

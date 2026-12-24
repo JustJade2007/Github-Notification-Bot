@@ -65,7 +65,7 @@ query DeveloperDashboard {
         defaultBranchRef { name }
         issues(states: OPEN) { totalCount }
         pullRequests(states: OPEN) { totalCount }
-        milestones(first: 5, states: OPEN, orderBy: { field: DUE_ON, direction: ASC }) {
+        milestones(first: 5, states: OPEN, orderBy: { field: DUE_DATE, direction: ASC }) {
           nodes {
             number
             title
