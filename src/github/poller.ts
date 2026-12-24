@@ -280,7 +280,8 @@ export class GitHubPoller {
         return aMs - bMs;
       });
 
-      for (const { account, guildConfig } of dueAccounts) {
+      for (let idx = 0; idx < dueAccounts.length; idx += 1) {
+        const { account, guildConfig } = dueAccounts[idx]!;
         if (!budget.hasRemaining(3)) {
           logger.info(
             `Subrequest budget reached (${budget.used}/${budget.limit}); deferring remaining due accounts to next cycle.`
@@ -288,8 +289,15 @@ export class GitHubPoller {
           break;
         }
 
+        const hasMoreDueAccounts = idx < dueAccounts.length - 1;
         try {
-          const res = await this.pollAccount(account, guildConfig, encryptionKey, budget);
+          const res = await this.pollAccount(
+            account,
+            guildConfig,
+            encryptionKey,
+            budget,
+            hasMoreDueAccounts
+          );
           accountsPolled += 1;
           notificationsSent += res.sent;
           details.push(res.detail);
@@ -526,7 +534,8 @@ export class GitHubPoller {
     account: TrackedAccount,
     guildConfig: GuildConfig,
     encryptionKey: CryptoKey,
-    budget: SubrequestBudget
+    budget: SubrequestBudget,
+    hasMoreDueAccounts = false
   ): Promise<{ sent: number; detail: string; errors: string[] }> {
     const isDm = isDmScope(account.guildId);
     const token = await this.resolveToken(guildConfig, encryptionKey);
@@ -534,6 +543,10 @@ export class GitHubPoller {
     const errors: string[] = [];
     let sentCount = 0;
     let matchedCount = 0;
+    let supplementalBudgetStarved = false;
+    const needsCommitPoll = rules.some(
+      (r) => r.enabled && ruleMatchesEventType(r.events, 'commits')
+    );
 
     if (isDm && !token) {
       await notifyGuildAdminOfMissingSetup(this.db, this.env, {
@@ -599,7 +612,8 @@ export class GitHubPoller {
         }
       }
 
-      const repoLimit = token ? 10 : 5;
+      const baseRepoLimit = token ? 10 : 5;
+      const repoLimit = hasMoreDueAccounts ? Math.min(baseRepoLimit, 4) : baseRepoLimit;
       if (budget.hasRemaining(DISPATCH_RESERVE + 1)) {
         try {
           const repoScopedTargetRepos = await this.resolveTargetReposForEvents(
@@ -986,6 +1000,9 @@ export class GitHubPoller {
         return fetched;
       };
 
+      if (needsCommitPoll && !budget.hasRemaining(DISPATCH_RESERVE + 1)) {
+        supplementalBudgetStarved = true;
+      }
       const commitTargetRepos = budget.hasRemaining(DISPATCH_RESERVE + 1)
         ? await this.resolveTargetReposForEvents(
             account,
@@ -993,14 +1010,20 @@ export class GitHubPoller {
             ['commits'],
             token
           ).catch((err) => {
-            if (err instanceof SubrequestBudgetExceededError) return [] as string[];
+            if (err instanceof SubrequestBudgetExceededError) {
+              supplementalBudgetStarved = true;
+              return [] as string[];
+            }
             throw err;
           })
         : [];
       const directCommitUpdates: GitHubUpdate[] = [];
       const nowMs = Date.now();
       for (const repoFullName of commitTargetRepos) {
-        if (!budget.hasRemaining(DISPATCH_RESERVE + 1)) break;
+        if (!budget.hasRemaining(DISPATCH_RESERVE + 1)) {
+          supplementalBudgetStarved = true;
+          break;
+        }
         try {
           const repoShort = repoFullName.split('/').pop() ?? repoFullName;
           const defaultBranch = await getDefaultBranch(repoFullName);
@@ -1032,7 +1055,10 @@ export class GitHubPoller {
           }
 
           for (const branchInfo of branchesToPoll) {
-            if (!budget.hasRemaining(DISPATCH_RESERVE + 1)) break;
+            if (!budget.hasRemaining(DISPATCH_RESERVE + 1)) {
+              supplementalBudgetStarved = true;
+              break;
+            }
             const branchKeyPart = (branchInfo.name ?? '').toLowerCase();
             if (branchInfo.headSha) {
               const branchHeadKey = `commit:${repoFullName.toLowerCase()}:${branchKeyPart}:${branchInfo.headSha}`;
@@ -1100,7 +1126,10 @@ export class GitHubPoller {
             }
           }
         } catch (err) {
-          if (err instanceof SubrequestBudgetExceededError) break;
+          if (err instanceof SubrequestBudgetExceededError) {
+            supplementalBudgetStarved = true;
+            break;
+          }
           const msg = redactSecrets(err instanceof Error ? err.message : String(err));
           errors.push(msg);
           logger.warn(`Direct commit poll failed for ${repoFullName}:`, err);
@@ -1289,10 +1318,17 @@ export class GitHubPoller {
         sentCount += dispatched;
       }
 
+      const deferLastPolledAt = supplementalBudgetStarved && sentCount === 0;
+      if (deferLastPolledAt) {
+        logger.info(
+          `Deferred direct commit polling for ${account.githubLogin} in guild ${account.guildId} due to subrequest budget; keeping queue priority for next cycle.`
+        );
+      }
+
       await this.db.updateAccountPollState(account.id, {
         etag: eventsResult.etag,
         lastEventId: newestEventId,
-        lastPolledAt: new Date().toISOString()
+        ...(deferLastPolledAt ? {} : { lastPolledAt: new Date().toISOString() })
       });
 
       const rateLimitExhausted =

@@ -2,6 +2,16 @@
 
 All notable changes to this project will be documented in this file.
 
+## [1.0.26] - 2026-12-24
+
+### Fixed
+- **Direct Commit Polling Starvation Across Multi-Account Servers** (`src/github/poller.ts`, `tests/poller.test.ts`):
+  - Cap per-account repo polling when multiple due accounts are waiting so a single `repo_mode: "all"` / `"exclude"` account cannot exhaust the entire per-run Cloudflare Worker subrequest budget.
+  - When an account's direct-commit polling is deferred due to low subrequests (with 0 notifications sent), `last_polled_at` is no longer advanced so the deferred account stays at the front of the round-robin queue on the next 2-minute cron tick.
+- **Server Count Analytics Dropping on Removal** (`src/discord/profile.ts`, `src/worker.ts`, `src/commands/info.ts`, `scripts/presence.mjs`):
+  - Replaced `Math.max(discordGuildCount, stats.configuredServers)` with `resolveActiveServerCount()` so `/stats`, `/api/stats`, `/about`, and Discord Application profile sync use Discord's live `approximate_guild_count` and only fall back to `configuredServers` when Discord's API is unavailable.
+  - Updated `scripts/presence.mjs` to track live Gateway `GUILD_DELETE` events and prefer `discordGuilds` / `data.servers`.
+
 ## [1.0.25] - 2026-12-24
 
 ### Added

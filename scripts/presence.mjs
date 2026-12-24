@@ -39,7 +39,8 @@ const statsRefreshMs = Math.max(10, Number.isNaN(parsedRefreshSec) ? 15 : parsed
 
 const stats = {
   version: packageVersion,
-  discordGuilds: 0,
+  discordGuilds: null,
+  servers: null,
   configuredServers: 0,
   trackedAccounts: 0,
   trackedRepos: 0,
@@ -87,7 +88,12 @@ function buildActivities() {
   }
 
   const list = [];
-  const serverCount = Math.max(stats.discordGuilds, stats.configuredServers);
+  const serverCount =
+    typeof stats.discordGuilds === 'number' && stats.discordGuilds >= 0
+      ? stats.discordGuilds
+      : typeof stats.servers === 'number' && stats.servers >= 0
+        ? stats.servers
+        : stats.configuredServers;
   const ver = stats.version || packageVersion;
 
   if (serverCount > 0) {
@@ -162,6 +168,9 @@ async function refreshStats() {
       const data = await statsRes.json();
       if (typeof data?.version === 'string' && data.version.trim()) {
         stats.version = data.version.trim();
+      }
+      if (typeof data?.servers === 'number' && data.servers >= 0) {
+        stats.servers = data.servers;
       }
       if (typeof data?.configuredServers === 'number') {
         stats.configuredServers = data.configuredServers;
@@ -466,8 +475,12 @@ function connect() {
           sessionId = msg.d?.session_id ?? null;
           resumeGatewayUrl = msg.d?.resume_gateway_url ?? null;
           botUserId = msg.d?.user?.id ?? botUserId;
+          knownGuildIds.clear();
           for (const g of msg.d?.guilds ?? []) {
             if (g?.id) knownGuildIds.add(g.id);
+          }
+          if (Array.isArray(msg.d?.guilds)) {
+            stats.discordGuilds = knownGuildIds.size;
           }
           reconnectAttempts = 0;
           const username = msg.d?.user?.username ?? 'unknown';
@@ -482,7 +495,14 @@ function connect() {
           const guild = msg.d;
           if (guild?.id && !knownGuildIds.has(guild.id)) {
             knownGuildIds.add(guild.id);
+            stats.discordGuilds = knownGuildIds.size;
             void sendGuildWelcomeDm(guild);
+          }
+        } else if (msg.t === 'GUILD_DELETE') {
+          const guild = msg.d;
+          if (guild?.id && !guild?.unavailable && knownGuildIds.delete(guild.id)) {
+            stats.discordGuilds = knownGuildIds.size;
+            sendPresenceUpdate();
           }
         } else if (msg.t === 'RESUMED') {
           reconnectAttempts = 0;

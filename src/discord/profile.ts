@@ -7,7 +7,7 @@ import {
   type ApplicationProfilePatch
 } from './api.js';
 
-export const BOT_VERSION = '1.0.25';
+export const BOT_VERSION = '1.0.26';
 
 export const CREATOR_GITHUB_URL = 'https://github.com/JustJade2007';
 export const REPO_URL = 'https://github.com/JustJade2007/Github-Notification-Bot';
@@ -124,15 +124,30 @@ const META_GUILD_COUNT_AT_KEY = 'discord_guild_count_at';
 
 export const DISCORD_GUILD_COUNT_CACHE_MS = 5 * 60 * 1000;
 
+export function resolveActiveServerCount(
+  discordGuildCount: number | null | undefined,
+  configuredServers: number
+): number {
+  if (
+    typeof discordGuildCount === 'number' &&
+    Number.isFinite(discordGuildCount) &&
+    discordGuildCount >= 0
+  ) {
+    return Math.floor(discordGuildCount);
+  }
+  return Math.max(0, Math.floor(configuredServers));
+}
+
 /**
  * Returns the bot's approximate Discord server count, cached in `bot_meta` for
  * 5 minutes so public `/stats` requests don't hit Discord's API on every call.
+ * Returns `null` when neither Discord's API nor the cache has a valid count.
  */
 export async function getCachedDiscordGuildCount(
   db: BotDatabase,
   botToken: string | undefined,
   nowMs = Date.now()
-): Promise<number> {
+): Promise<number | null> {
   const [cachedRaw, cachedAtRaw] = await Promise.all([
     db.getMeta(META_GUILD_COUNT_KEY),
     db.getMeta(META_GUILD_COUNT_AT_KEY)
@@ -163,7 +178,7 @@ export async function getCachedDiscordGuildCount(
     }
   }
 
-  return hasValidCached ? parsedCached : 0;
+  return hasValidCached ? parsedCached : null;
 }
 
 /**
@@ -201,7 +216,10 @@ export async function syncDiscordProfileIfNeeded(
     ]);
   }
 
-  const activeServers = Math.max(app?.approximate_guild_count ?? 0, stats.configuredServers);
+  const activeServers = resolveActiveServerCount(
+    app?.approximate_guild_count,
+    stats.configuredServers
+  );
   const fingerprint = [
     BOT_VERSION,
     activeServers,
