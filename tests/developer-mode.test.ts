@@ -713,7 +713,7 @@ describe('Developer Mode (BETA)', () => {
       'dev:setup:pat_btn',
       'dev:setup:tz_btn',
       'dev:ms:new_btn',
-      'dev:todo:new_list_btn',
+      'dev:todo:new_list_manual',
       'dev:todo:new_item_btn:1',
       'dev:qrem_custom:todo:1',
       'dev:rem:new_btn'
@@ -837,7 +837,7 @@ describe('Developer Mode (BETA)', () => {
     const userId = '111111111111111111';
     const guildId = 'guild-auto';
     await db.ensureGuildConfig(guildId, 120);
-    await devDb.upsertProfile(userId, { enabled: true });
+    await devDb.upsertProfile(userId, { enabled: true, githubTokenEnc: 'enc-dummy' });
     await devDb.upsertServerSettings(guildId, userId, {
       enabled: true,
       defaultChannelId: 'chan-auto'
@@ -977,6 +977,123 @@ describe('Developer Mode (BETA)', () => {
     // Second run deduplicates all 3
     const second = await poller.runDevPollCycle(new SubrequestBudget(40), { force: true });
     expect(second.remindersSent).toBe(0);
+
+    sqlite.close();
+  });
+
+  it('shows visible repos dropdown on New List and creates repo-linked list from selection', async () => {
+    const sqlite = new Database(':memory:');
+    const d1 = createMockD1(sqlite);
+    const db = new BotDatabase(d1);
+    const devDb = new DevDatabase(d1);
+    const env = makeEnv();
+    const ctx: CommandContext = {
+      db,
+      github: new GitHubClient(),
+      env,
+      executionCtx: makeExecutionCtx()
+    };
+
+    const userId = '111111111111111111';
+    const guildId = 'guild-nl';
+    await db.ensureGuildConfig(guildId, 120);
+    await devDb.upsertProfile(userId, { enabled: true, githubTokenEnc: 'enc-dummy' });
+    await devDb.updateDashboardCache(userId, {
+      login: 'JustJade2007',
+      fetchedAt: new Date().toISOString(),
+      repos: [
+        {
+          nameWithOwner: 'JustJade2007/Github-Notification-Bot',
+          url: 'https://github.com/JustJade2007/Github-Notification-Bot',
+          isPrivate: false,
+          defaultBranch: 'release',
+          openIssues: 2,
+          openPrs: 1
+        }
+      ],
+      assignedIssues: [],
+      assignedPrs: [],
+      reviewRequestedPrs: [],
+      githubMilestones: []
+    });
+
+    const member = { user: { id: userId, username: 'dev' }, roles: [], permissions: String(1n << 3n) };
+
+    const pickerRes = await handleDevComponent(
+      {
+        id: 'i-nl-btn',
+        application_id: 'app',
+        type: InteractionType.MESSAGE_COMPONENT,
+        token: 'tok',
+        guild_id: guildId,
+        member,
+        data: { id: 'c', name: 'dev', custom_id: 'dev:todo:new_list_btn' }
+      } as APIInteraction,
+      ctx
+    );
+    const pickerJson = (await pickerRes.json()) as {
+      type: number;
+      data?: {
+        components?: Array<{
+          components?: Array<{ custom_id?: string; options?: Array<{ value: string }> }>;
+        }>;
+      };
+    };
+    expect(pickerJson.type).toBe(InteractionResponseType.UPDATE_MESSAGE);
+    const select = pickerJson.data?.components?.[0]?.components?.[0];
+    expect(select?.custom_id).toBe('dev:todo:new_list_repo:personal');
+    expect(select?.options?.map((o) => o.value)).toEqual([
+      '__general__',
+      'JustJade2007/Github-Notification-Bot'
+    ]);
+
+    // Selecting repo opens compact 1-field modal
+    const modalRes = await handleDevComponent(
+      {
+        id: 'i-nl-repo',
+        application_id: 'app',
+        type: InteractionType.MESSAGE_COMPONENT,
+        token: 'tok',
+        guild_id: guildId,
+        member,
+        data: {
+          id: 'c',
+          name: 'dev',
+          custom_id: 'dev:todo:new_list_repo:personal',
+          values: ['JustJade2007/Github-Notification-Bot']
+        }
+      } as APIInteraction,
+      ctx
+    );
+    const modalJson = (await modalRes.json()) as {
+      type: number;
+      data?: { custom_id?: string };
+    };
+    expect(modalJson.type).toBe(InteractionResponseType.MODAL);
+    expect(modalJson.data?.custom_id).toBe('dev:m:nl:p:JustJade2007/Github-Notification-Bot');
+
+    // Submitting modal creates the repo-linked todo list
+    const submitRes = await handleDevModal(
+      {
+        id: 'i-nl-submit',
+        application_id: 'app',
+        type: InteractionType.MODAL_SUBMIT,
+        token: 'tok',
+        guild_id: guildId,
+        member,
+        data: {
+          id: 'm',
+          name: 'dev',
+          custom_id: modalJson.data!.custom_id!,
+          components: [{ type: 1, components: [{ type: 4, custom_id: 'list_name', value: 'Bot Sprint' }] }]
+        }
+      } as unknown as APIInteraction,
+      ctx
+    );
+    expect(submitRes.status).toBe(200);
+    const lists = await devDb.listAccessibleTodoLists(userId, guildId);
+    expect(lists[0]?.name).toBe('Bot Sprint');
+    expect(lists[0]?.repoFullName).toBe('JustJade2007/Github-Notification-Bot');
 
     sqlite.close();
   });

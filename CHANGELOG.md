@@ -2,6 +2,12 @@
 
 All notable changes to this project will be documented in this file.
 
+## [1.0.21] - 2026-12-23
+
+### Added
+- **Visible Repository Dropdown for New Todo List** (`src/commands/devUi.ts`, `tests/developer-mode.test.ts`):
+  - Clicking **New List** in `/dev todo` now opens a dropdown populated with **General (No repository)** and the developer's visible GitHub repositories (plus a 1-click Personal/Shared visibility toggle in servers and a `Type Repo Manually...` fallback), then prompts only for the list name.
+
 ## [1.0.20] - 2026-12-23
 
 ### Added

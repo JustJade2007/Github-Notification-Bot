@@ -1027,6 +1027,93 @@ export function buildQuickRemindPanel(params: {
   };
 }
 
+export async function buildNewTodoListPicker(params: {
+  ctx: CommandContext;
+  devDb: DevDatabase;
+  profile: DevProfile;
+  isDm: boolean;
+  visibility: DevVisibility;
+}) {
+  const { ctx, devDb, profile, isDm, visibility } = params;
+  const { snapshot } = await getOrRefreshDashboardSnapshot(ctx, devDb, profile, false);
+  const repos = snapshot?.repos ?? [];
+
+  const options = [
+    {
+      label: 'General (No repository)',
+      value: '__general__',
+      description: 'Standalone todo list not tied to a specific repo'
+    },
+    ...repos.slice(0, 24).map((r) => ({
+      label: r.nameWithOwner.slice(0, 100),
+      value: r.nameWithOwner.slice(0, 85),
+      description: `${r.isPrivate ? 'Private' : 'Public'} • ${r.openIssues} issues • ${r.openPrs} PRs`.slice(
+        0,
+        100
+      )
+    }))
+  ];
+
+  const row2: unknown[] = [];
+  if (!isDm) {
+    row2.push({
+      type: ComponentType.BUTTON,
+      style: ButtonStyle.SECONDARY,
+      custom_id: `dev:todo:new_list_vis:${visibility === 'personal' ? 'shared' : 'personal'}`,
+      label: visibility === 'personal' ? 'Visibility: Personal' : 'Visibility: Shared'
+    });
+  }
+  row2.push(
+    {
+      type: ComponentType.BUTTON,
+      style: ButtonStyle.SECONDARY,
+      custom_id: 'dev:todo:new_list_manual',
+      label: 'Type Repo Manually...'
+    },
+    {
+      type: ComponentType.BUTTON,
+      style: ButtonStyle.SECONDARY,
+      custom_id: 'dev:nav:todo',
+      label: 'Back'
+    }
+  );
+
+  const embed: APIEmbed = {
+    color: 0x5865f2,
+    title: 'Create Todo List',
+    description: [
+      `Pick a repository (or **General**) from your visible repos below.`,
+      !isDm
+        ? `**Visibility:** \`${visibility === 'shared' ? 'Shared (Server)' : 'Personal'}\` *(click button to toggle)*`
+        : '**Visibility:** `Personal (DM)`',
+      repos.length === 0
+        ? '\n*No cached repos found — link your GitHub PAT in `/dev setup` or use **Type Repo Manually...**.*'
+        : ''
+    ]
+      .filter(Boolean)
+      .join('\n'),
+    footer: { text: 'Selecting a repository will only ask for the list name' }
+  };
+
+  return {
+    embeds: [embed],
+    components: [
+      {
+        type: ComponentType.ACTION_ROW,
+        components: [
+          {
+            type: ComponentType.STRING_SELECT,
+            custom_id: `dev:todo:new_list_repo:${visibility}`,
+            placeholder: 'Choose a repository or General',
+            options
+          }
+        ]
+      },
+      { type: ComponentType.ACTION_ROW, components: row2 }
+    ]
+  };
+}
+
 export async function buildDevSettingsPanel(params: {
   devDb: DevDatabase;
   profile: DevProfile;
@@ -1335,6 +1422,57 @@ export async function handleDevComponent(
   }
 
   if (customId === 'dev:todo:new_list_btn') {
+    return updateMessage(
+      await buildNewTodoListPicker({
+        ctx,
+        devDb,
+        profile,
+        isDm: scope.isDm,
+        visibility: 'personal'
+      })
+    );
+  }
+
+  if (customId.startsWith('dev:todo:new_list_vis:')) {
+    const nextVis = customId.split(':')[3] === 'shared' && !scope.isDm ? 'shared' : 'personal';
+    return updateMessage(
+      await buildNewTodoListPicker({
+        ctx,
+        devDb,
+        profile,
+        isDm: scope.isDm,
+        visibility: nextVis
+      })
+    );
+  }
+
+  if (customId.startsWith('dev:todo:new_list_repo:')) {
+    const vis = customId.split(':')[3] === 'shared' && !scope.isDm ? 's' : 'p';
+    const selectedRepo = values[0] ?? '__general__';
+    const shortName =
+      selectedRepo === '__general__' ? 'General' : selectedRepo.split('/').pop() ?? selectedRepo;
+    return modalResponse(
+      `dev:m:nl:${vis}:${selectedRepo.slice(0, 85)}`,
+      `New List (${shortName.slice(0, 28)})`,
+      [
+        {
+          type: 1,
+          components: [
+            {
+              type: 4,
+              custom_id: 'list_name',
+              label: 'List Name',
+              style: 1,
+              value: `${shortName} Tasks`.slice(0, 80),
+              required: true
+            }
+          ]
+        }
+      ]
+    );
+  }
+
+  if (customId === 'dev:todo:new_list_manual') {
     return modalResponse('dev:modal:new_list', 'Create Todo List', [
       {
         type: 1,
@@ -2162,6 +2300,34 @@ export async function handleDevModal(
     const visRaw = getModalInput(interaction, 'list_vis').toLowerCase();
     const visibility: DevVisibility =
       !scope.isDm && visRaw === 'shared' ? 'shared' : 'personal';
+    const list = await devDb.createTodoList({
+      ownerUserId: actor.userId,
+      guildId: visibility === 'shared' ? guildId : null,
+      visibility,
+      repoFullName,
+      name
+    });
+    return ephemeralMessage(
+      await buildDevTodoPanel({
+        devDb,
+        userId: actor.userId,
+        guildId,
+        selectedListId: list.id,
+        notice: `Created ${visibility} todo list **${list.name}**.`
+      })
+    );
+  }
+
+  if (customId.startsWith('dev:m:nl:')) {
+    const parts = customId.split(':');
+    const visFlag = parts[3];
+    const repoRaw = parts.slice(4).join(':');
+    const visibility: DevVisibility = !scope.isDm && visFlag === 's' ? 'shared' : 'personal';
+    const repoFullName = !repoRaw || repoRaw === '__general__' ? null : repoRaw;
+    const name = getModalInput(interaction, 'list_name');
+    if (!name) {
+      return ephemeralText('List name cannot be empty.');
+    }
     const list = await devDb.createTodoList({
       ownerUserId: actor.userId,
       guildId: visibility === 'shared' ? guildId : null,
