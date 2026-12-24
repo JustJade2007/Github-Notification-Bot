@@ -2,6 +2,13 @@
 
 All notable changes to this project will be documented in this file.
 
+## [1.0.15] - 2026-12-24
+
+### Fixed
+- **Direct Commit Polling Starvation Across Multi-Account Servers** (`src/github/poller.ts`, `tests/poller.test.ts`):
+  - Require sufficient remaining Cloudflare Worker subrequests (`DISPATCH_RESERVE + 3`) before starting subsequent due accounts in `runPollCycle`, and cap per-account repo polling when more due accounts are waiting so a single `repo_mode: "all"` / `"exclude"` account cannot exhaust the entire per-run subrequest budget.
+  - When an account's direct-commit polling is deferred due to low subrequests, `last_polled_at` is no longer advanced so the deferred account stays at the front of the round-robin queue on the next 2-minute cron tick.
+
 ## [1.0.14] - 2026-12-24
 
 ### Fixed

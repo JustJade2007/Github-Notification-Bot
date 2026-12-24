@@ -4,7 +4,8 @@ import Database from 'better-sqlite3';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { BotDatabase } from '../src/db/database.js';
 import type { WorkerEnv } from '../src/env.js';
-import type { GitHubClient } from '../src/github/client.js';
+import { GitHubClient } from '../src/github/client.js';
+import { sendWebhookNotification } from '../src/discord/api.js';
 import { GitHubPoller } from '../src/github/poller.js';
 import type { RawGitHubEvent } from '../src/github/types.js';
 import { encryptSecret } from '../src/utils/crypto.js';
@@ -331,5 +332,126 @@ describe('GitHubPoller stale and duplicate event filtering', () => {
     });
     const activitySummary = await activityScoped.poller.runPollCycle(true);
     expect(activitySummary.notificationsSent).toBe(0);
+  });
+
+  it('defers low-budget accounts without advancing lastPolledAt so they run first on the next cycle', async () => {
+    const sqlite = new Database(':memory:');
+    sqlites.push(sqlite);
+    const d1 = createMockD1(sqlite);
+    const db = new BotDatabase(d1);
+
+    const env: WorkerEnv = {
+      DB: d1,
+      DISCORD_PUBLIC_KEY: '0'.repeat(64),
+      DISCORD_TOKEN: 'bot-token',
+      DISCORD_CLIENT_ID: '123456',
+      ENCRYPTION_KEY: 'test-encryption-key-32-bytes-long!',
+      // Small budget: enough for HeavyUser's poll, not enough to start Eeveelynn06's direct commit poll
+      POLL_SUBREQUEST_BUDGET: '15'
+    };
+    const key = await getEncryptionKey(env);
+    const webhookTokenEnc = await encryptSecret('webhook-secret', key);
+
+    await db.ensureGuildConfig('guild-starve', 300);
+    await db.setDefaultChannelWebhook('guild-starve', 'chan-1', 'wh-1', webhookTokenEnc);
+
+    // Account 1 was polled 10m ago; Account 2 was polled 6m ago (both due at 300s interval)
+    const tenMinsAgo = new Date(Date.now() - 10 * 60 * 1000).toISOString();
+    const sixMinsAgo = new Date(Date.now() - 6 * 60 * 1000).toISOString();
+
+    const acct1 = await db.addTrackedAccount('guild-starve', 'HeavyUser', 'user');
+    await db.updateAccountPollState(acct1.id, {
+      baselineInitialized: true,
+      lastPolledAt: tenMinsAgo
+    });
+    await db.createRule({
+      guildId: 'guild-starve',
+      accountId: acct1.id,
+      name: 'Heavy All',
+      repoMode: 'all',
+      repoList: [],
+      events: ['commits'],
+      branchMode: 'all'
+    });
+
+    const acct2 = await db.addTrackedAccount('guild-starve', 'Eeveelynn06', 'user');
+    await db.updateAccountPollState(acct2.id, {
+      baselineInitialized: true,
+      lastPolledAt: sixMinsAgo
+    });
+    await db.createRule({
+      guildId: 'guild-starve',
+      accountId: acct2.id,
+      name: 'Databases',
+      repoMode: 'include',
+      repoList: ['Databases'],
+      events: ['commits'],
+      branchMode: 'all'
+    });
+
+    const heavyRepos = [
+      { full_name: 'HeavyUser/R1', name: 'R1', html_url: 'https://github.com/HeavyUser/R1', private: false },
+      { full_name: 'HeavyUser/R2', name: 'R2', html_url: 'https://github.com/HeavyUser/R2', private: false }
+    ];
+    const recentCommitIso = new Date(Date.now() - 60 * 1000).toISOString();
+
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
+      const url = typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url;
+      if (url.includes('/users/HeavyUser/events')) {
+        return new Response(JSON.stringify([]), { status: 200 });
+      }
+      if (url.includes('/users/HeavyUser/repos')) {
+        return new Response(JSON.stringify(heavyRepos), { status: 200 });
+      }
+      if (url.includes('/users/Eeveelynn06/events')) {
+        return new Response(JSON.stringify([]), { status: 200 });
+      }
+      if (url.includes('/repos/Eeveelynn06/Databases/branches')) {
+        return new Response(
+          JSON.stringify([{ name: 'main', commit: { sha: 'abc1234000000000000000000000000000000000' } }]),
+          { status: 200 }
+        );
+      }
+      if (url.includes('/repos/Eeveelynn06/Databases/commits')) {
+        return new Response(
+          JSON.stringify([
+            {
+              sha: 'abc1234000000000000000000000000000000000',
+              html_url: 'https://github.com/Eeveelynn06/Databases/commit/abc1234000000000000000000000000000000000',
+              commit: {
+                message: 'Update Book.py',
+                author: { name: 'Eeveelynn06', date: recentCommitIso }
+              },
+              author: { login: 'Eeveelynn06', html_url: 'https://github.com/Eeveelynn06' }
+            }
+          ]),
+          { status: 200 }
+        );
+      }
+      if (url.includes('/branches')) {
+        return new Response(JSON.stringify([]), { status: 200 });
+      }
+      if (url.includes('/repos/')) {
+        return new Response(JSON.stringify([]), { status: 200 });
+      }
+      return new Response('{}', { status: 200 });
+    });
+
+    const github = new GitHubClient();
+    const poller = new GitHubPoller(db, github, env);
+
+    // Cycle 1: HeavyUser runs and uses most of the 12-subrequest budget; Eeveelynn06 is deferred
+    const cycle1 = await poller.runPollCycle(false);
+    expect(cycle1.accountsPolled).toBeGreaterThanOrEqual(1);
+    const afterCycle1Acct1 = await db.getTrackedAccountById(acct1.id);
+    const afterCycle1Acct2 = await db.getTrackedAccountById(acct2.id);
+    expect(afterCycle1Acct1?.lastPolledAt).not.toBe(tenMinsAgo);
+    expect(afterCycle1Acct2?.lastPolledAt).toBe(sixMinsAgo);
+
+    // Cycle 2: Eeveelynn06 has the oldest lastPolledAt now, so it runs FIRST and delivers the commit!
+    const cycle2 = await poller.runPollCycle(false);
+    expect(cycle2.accountsPolled).toBeGreaterThanOrEqual(1);
+    expect(cycle2.notificationsSent).toBe(1);
+    expect(vi.mocked(sendWebhookNotification)).toHaveBeenCalled();
   });
 });
