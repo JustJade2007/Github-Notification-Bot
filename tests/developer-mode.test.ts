@@ -12,6 +12,7 @@ import {
   buildDevSetupPanel,
   buildDevTodoPanel,
   handleDevComponent,
+  handleDevModal,
   parseReminderTime
 } from '../src/commands/devUi.js';
 import { ruleCommand } from '../src/commands/rule.js';
@@ -619,6 +620,79 @@ describe('Developer Mode (BETA)', () => {
         })
       ).components
     );
+
+    sqlite.close();
+  });
+
+  it('defers dev:modal:pat and reports GitHub auth errors cleanly without timing out', async () => {
+    const sqlite = new Database(':memory:');
+    const d1 = createMockD1(sqlite);
+    const db = new BotDatabase(d1);
+    const devDb = new DevDatabase(d1);
+    const env = makeEnv();
+    const pending: Array<Promise<unknown>> = [];
+    const ctx: CommandContext = {
+      db,
+      github: new GitHubClient(),
+      env,
+      executionCtx: {
+        waitUntil: (p: Promise<unknown>) => {
+          pending.push(p);
+        },
+        passThroughOnException: () => undefined
+      } as unknown as ExecutionContext
+    };
+
+    const editedBodies: Array<Record<string, unknown>> = [];
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
+      const url = typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url;
+      if (url === 'https://api.github.com/user') {
+        const auth = (init?.headers as Record<string, string>)?.Authorization ?? '';
+        if (auth.includes('bad_pat')) {
+          return new Response(JSON.stringify({ message: 'Bad credentials' }), { status: 401 });
+        }
+        return new Response(JSON.stringify({ login: 'JustJade2007' }), { status: 200 });
+      }
+      if (url.includes('/messages/@original')) {
+        editedBodies.push(JSON.parse(String(init?.body ?? '{}')) as Record<string, unknown>);
+        return new Response('{}', { status: 200 });
+      }
+      return new Response('{}', { status: 404 });
+    });
+
+    const userId = '111111111111111111';
+    const makePatModal = (val: string) =>
+      ({
+        id: 'i-pat',
+        application_id: 'app',
+        type: InteractionType.MODAL_SUBMIT,
+        token: 'tok-pat',
+        user: { id: userId, username: 'dev' },
+        data: {
+          id: 'm',
+          name: 'dev',
+          custom_id: 'dev:modal:pat',
+          components: [{ type: 1, components: [{ type: 4, custom_id: 'pat_input', value: val }] }]
+        }
+      }) as unknown as APIInteraction;
+
+    // Invalid PAT -> deferred immediately, then clean error edit
+    const badRes = await handleDevModal(makePatModal('bad_pat'), ctx);
+    const badJson = (await badRes.json()) as { type: number };
+    expect(badJson.type).toBe(InteractionResponseType.DEFERRED_CHANNEL_MESSAGE_WITH_SOURCE);
+    await Promise.all(pending);
+    expect(String(editedBodies[0]?.content)).toContain('GitHub authentication failed (401)');
+
+    // Valid PAT -> deferred immediately, then updated setup panel
+    pending.length = 0;
+    const okRes = await handleDevModal(makePatModal('ghp_good_pat'), ctx);
+    const okJson = (await okRes.json()) as { type: number };
+    expect(okJson.type).toBe(InteractionResponseType.DEFERRED_CHANNEL_MESSAGE_WITH_SOURCE);
+    await Promise.all(pending);
+    const saved = await devDb.getProfile(userId);
+    expect(saved?.githubLogin).toBe('JustJade2007');
+    expect(saved?.githubTokenEnc).toBeTruthy();
+    expect(editedBodies[1]?.embeds).toBeTruthy();
 
     sqlite.close();
   });

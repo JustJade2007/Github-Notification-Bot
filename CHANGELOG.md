@@ -2,6 +2,13 @@
 
 All notable changes to this project will be documented in this file.
 
+## [1.0.16] - 2026-12-23
+
+### Fixed
+- **Developer Mode PAT Modal Timeout & Error Handling** (`src/commands/devUi.ts`, `tests/developer-mode.test.ts`):
+  - Deferred `dev:modal:pat` immediately (`deferredEphemeral()`) and moved GitHub `/user` verification + PAT encryption into `executionCtx.waitUntil()`, preventing Discord's 3-second modal submission timeout.
+  - Wrapped both `dev:modal:pat` and `dev:setup:import_dm_pat` in error handling so invalid/expired PATs return a clear error message instead of Discord's generic `"Something went wrong. Try again."`.
+
 ## [1.0.15] - 2026-12-23
 
 ### Fixed

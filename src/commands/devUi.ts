@@ -12,7 +12,7 @@ import {
   type TodoPriority,
   type TodoStage
 } from '../db/types.js';
-import { verifyUserCanChatInChannel } from '../discord/api.js';
+import { editInteractionResponse, verifyUserCanChatInChannel } from '../discord/api.js';
 import { isBotAdmin } from '../discord/permissions.js';
 import {
   DM_POLL_INTERVAL_SECONDS,
@@ -30,6 +30,7 @@ import { getDefaultPollInterval, getEncryptionKey } from '../env.js';
 import { fetchAuthenticatedUser, fetchDeveloperDashboard } from '../github/devClient.js';
 import { decryptSecret, encryptSecret } from '../utils/crypto.js';
 import {
+  deferredEphemeral,
   ephemeralMessage,
   ephemeralText,
   getActorIdentity,
@@ -1339,25 +1340,30 @@ export async function handleDevComponent(
     if (!dmConfig?.githubTokenEnc) {
       return ephemeralText('No DM GitHub PAT found to import.');
     }
-    const encryptionKey = await getEncryptionKey(ctx.env);
-    const pat = await decryptSecret(dmConfig.githubTokenEnc, encryptionKey);
-    const user = await fetchAuthenticatedUser(pat);
-    profile = await devDb.upsertProfile(actor.userId, {
-      enabled: true,
-      githubTokenEnc: dmConfig.githubTokenEnc,
-      githubLogin: user.login
-    });
-    const serverSettings = guildId ? await devDb.getServerSettings(guildId, actor.userId) : null;
-    return updateMessage(
-      buildDevSetupPanel({
-        profile,
-        guildConfig,
-        serverSettings,
-        isDm: scope.isDm,
-        hasImportableDmPat: false,
-        notice: `Imported DM PAT for \`${user.login}\`.`
-      })
-    );
+    try {
+      const encryptionKey = await getEncryptionKey(ctx.env);
+      const pat = await decryptSecret(dmConfig.githubTokenEnc, encryptionKey);
+      const user = await fetchAuthenticatedUser(pat);
+      profile = await devDb.upsertProfile(actor.userId, {
+        enabled: true,
+        githubTokenEnc: dmConfig.githubTokenEnc,
+        githubLogin: user.login
+      });
+      const serverSettings = guildId ? await devDb.getServerSettings(guildId, actor.userId) : null;
+      return updateMessage(
+        buildDevSetupPanel({
+          profile,
+          guildConfig,
+          serverSettings,
+          isDm: scope.isDm,
+          hasImportableDmPat: false,
+          notice: `Imported DM PAT for \`${user.login}\`.`
+        })
+      );
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Failed to verify your DM PAT with GitHub.';
+      return ephemeralText(`Error importing DM PAT: ${msg}`);
+    }
   }
 
   // Channel selection (with Discord chat permission check)
@@ -1733,25 +1739,41 @@ export async function handleDevModal(
   if (customId === 'dev:modal:pat') {
     const pat = getModalInput(interaction, 'pat_input');
     if (!pat) return ephemeralText('GitHub PAT cannot be empty.');
-    const user = await fetchAuthenticatedUser(pat);
-    const encryptionKey = await getEncryptionKey(ctx.env);
-    const encrypted = await encryptSecret(pat, encryptionKey);
-    profile = await devDb.upsertProfile(actor.userId, {
-      enabled: true,
-      githubTokenEnc: encrypted,
-      githubLogin: user.login
-    });
-    const serverSettings = guildId ? await devDb.getServerSettings(guildId, actor.userId) : null;
-    return ephemeralMessage(
-      buildDevSetupPanel({
-        profile,
-        guildConfig,
-        serverSettings,
-        isDm: scope.isDm,
-        hasImportableDmPat: false,
-        notice: `Linked GitHub account \`${user.login}\` and encrypted your personal PAT.`
-      })
+    ctx.executionCtx.waitUntil(
+      (async () => {
+        try {
+          const user = await fetchAuthenticatedUser(pat);
+          const encryptionKey = await getEncryptionKey(ctx.env);
+          const encrypted = await encryptSecret(pat, encryptionKey);
+          const updatedProfile = await devDb.upsertProfile(actor.userId, {
+            enabled: true,
+            githubTokenEnc: encrypted,
+            githubLogin: user.login
+          });
+          const serverSettings = guildId
+            ? await devDb.getServerSettings(guildId, actor.userId)
+            : null;
+          await editInteractionResponse(
+            ctx.env.DISCORD_CLIENT_ID,
+            interaction.token,
+            buildDevSetupPanel({
+              profile: updatedProfile,
+              guildConfig,
+              serverSettings,
+              isDm: scope.isDm,
+              hasImportableDmPat: false,
+              notice: `Linked GitHub account \`${user.login}\` and encrypted your personal PAT.`
+            })
+          );
+        } catch (err) {
+          const msg = err instanceof Error ? err.message : 'Failed to save GitHub PAT.';
+          await editInteractionResponse(ctx.env.DISCORD_CLIENT_ID, interaction.token, {
+            content: `Error: ${msg}`
+          }).catch(() => undefined);
+        }
+      })()
     );
+    return deferredEphemeral();
   }
 
   if (customId === 'dev:modal:tz') {
