@@ -217,7 +217,23 @@ export type DevNotificationCategory =
   | 'issue_pr_updates'
   | 'review_mentions'
   | 'ci_failures'
-  | 'security_alerts';
+  | 'security_alerts'
+  | 'pr_lifecycle'
+  | 'repo_community'
+  | 'stale_hygiene'
+  | 'daily_digest';
+
+export const ALL_DEV_NOTIFICATION_CATEGORIES: readonly DevNotificationCategory[] = [
+  'owned_repo_changes',
+  'issue_pr_updates',
+  'review_mentions',
+  'ci_failures',
+  'security_alerts',
+  'pr_lifecycle',
+  'repo_community',
+  'stale_hygiene',
+  'daily_digest'
+] as const;
 
 export type DueReminderOffset = '0m' | '15m' | '1h' | '24h' | '3d' | '7d';
 
@@ -241,6 +257,15 @@ export interface DevProfile {
   notifyReviewMentions: boolean;
   notifyCiFailures: boolean;
   notifySecurityAlerts: boolean;
+  notifyPrLifecycle: boolean;
+  notifyRepoCommunity: boolean;
+  notifyStaleHygiene: boolean;
+  notifyDailyDigest: boolean;
+  dailyDigestHour: number;
+  lastDigestDate: string | null;
+  staleDaysThreshold: number;
+  repoPollCursor: number;
+  setupCompleted: boolean;
   notificationsEtag: string | null;
   notificationsLastModified: string | null;
   repoEventsEtags: Record<string, string>;
@@ -351,9 +376,11 @@ export interface DevDashboardWorkItem {
   url: string;
   repoFullName: string;
   updatedAt: string;
+  createdAt?: string | null;
   isDraft?: boolean;
   reviewDecision?: string | null;
   ciState?: string | null;
+  mergeable?: 'MERGEABLE' | 'CONFLICTING' | 'UNKNOWN' | null;
   commentCount?: number;
   isInProgress?: boolean;
   labels: string[];

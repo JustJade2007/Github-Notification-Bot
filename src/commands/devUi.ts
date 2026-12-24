@@ -1,5 +1,6 @@
 import { DevDatabase } from '../db/devDatabase.js';
 import {
+  ALL_DEV_NOTIFICATION_CATEGORIES,
   ALL_DUE_REMINDER_OFFSETS,
   ALL_TODO_STAGES,
   type DevDashboardSnapshot,
@@ -71,12 +72,45 @@ const STAGE_EMOJI: Record<TodoStage, string> = {
 };
 
 const CATEGORY_LABELS: Record<DevNotificationCategory, string> = {
-  owned_repo_changes: 'Owned Repo Changes (others)',
-  issue_pr_updates: 'Issue & PR Updates (others)',
+  owned_repo_changes: 'Owned Repo Changes (pushes, PRs, reviews)',
+  issue_pr_updates: 'Issue & PR Updates (inbox)',
   review_mentions: 'Review Requests & @Mentions',
   ci_failures: 'Failed CI / Workflows',
-  security_alerts: 'Dependabot / Security Alerts'
+  security_alerts: 'Security & Secret Alerts',
+  pr_lifecycle: 'PR Lifecycle (Ready, Conflicts, Changes)',
+  repo_community: 'Repo Community (Releases, Forks, Tags)',
+  stale_hygiene: 'Stale PRs, Reviews & Overdue Hygiene',
+  daily_digest: 'Daily Maintainer Digest'
 };
+
+const DIGEST_HOUR_OPTIONS = [7, 8, 9, 10, 12, 18] as const;
+
+function isCategoryEnabled(profile: DevProfile, cat: DevNotificationCategory): boolean {
+  switch (cat) {
+    case 'owned_repo_changes':
+      return profile.notifyOwnedRepoChanges;
+    case 'issue_pr_updates':
+      return profile.notifyIssuePrUpdates;
+    case 'review_mentions':
+      return profile.notifyReviewMentions;
+    case 'ci_failures':
+      return profile.notifyCiFailures;
+    case 'security_alerts':
+      return profile.notifySecurityAlerts;
+    case 'pr_lifecycle':
+      return profile.notifyPrLifecycle;
+    case 'repo_community':
+      return profile.notifyRepoCommunity;
+    case 'stale_hygiene':
+      return profile.notifyStaleHygiene;
+    case 'daily_digest':
+      return profile.notifyDailyDigest;
+  }
+}
+
+function formatHourLabel(hour: number): string {
+  return `${String(hour).padStart(2, '0')}:00`;
+}
 
 const DUE_OFFSET_OPTIONS: Array<{ value: DueReminderOffset; label: string }> = [
   { value: '0m', label: 'At due time' },
@@ -339,12 +373,20 @@ export function buildDevSetupPanel(params: {
       label: 'Import DM PAT'
     });
   }
-  actionButtons.push({
-    type: ComponentType.BUTTON,
-    style: ButtonStyle.SECONDARY,
-    custom_id: 'dev:setup:tz_btn',
-    label: 'Set Timezone'
-  });
+  actionButtons.push(
+    {
+      type: ComponentType.BUTTON,
+      style: ButtonStyle.SECONDARY,
+      custom_id: 'dev:setup:tz_btn',
+      label: 'Set Timezone'
+    },
+    {
+      type: ComponentType.BUTTON,
+      style: ButtonStyle.SECONDARY,
+      custom_id: 'dev:wiz:step:1',
+      label: 'Setup Walkthrough'
+    }
+  );
 
   const components: unknown[] = [
     { type: ComponentType.ACTION_ROW, components: actionButtons }
@@ -367,6 +409,273 @@ export function buildDevSetupPanel(params: {
   components.push(buildNavRow('cfg'));
 
   return { embeds: [embed], components };
+}
+
+export function buildDevSetupWizard(params: {
+  step: 1 | 2 | 3;
+  profile: DevProfile;
+  guildConfig: GuildConfig;
+  serverSettings: DevServerSettings | null;
+  isDm: boolean;
+  hasImportableDmPat: boolean;
+  notice?: string;
+}) {
+  const { step, profile, serverSettings, isDm, hasImportableDmPat, notice } = params;
+
+  if (step === 1) {
+    const lines: string[] = [];
+    if (notice) lines.push(notice, '');
+    lines.push(
+      'Welcome to **Developer Mode**! Everything starts **OFF** by default so you only enable what you want.',
+      '',
+      `**Step 1 of 3 — Connect GitHub & Delivery**`,
+      `• **GitHub Account:** ${profile.githubLogin ? `\`${profile.githubLogin}\`` : 'Not linked'}`,
+      `• **Personal PAT:** ${profile.githubTokenEnc ? 'Configured (encrypted)' : 'Not set'}`,
+      `• **Timezone:** \`${profile.timezone}\``,
+      isDm
+        ? '• **Delivery:** Direct Messages (DM)'
+        : `• **Server Channel:** ${serverSettings?.defaultChannelId ? `<#${serverSettings.defaultChannelId}>` : 'DM fallback (optional)'}`
+    );
+
+    const row1: unknown[] = [
+      {
+        type: ComponentType.BUTTON,
+        style: ButtonStyle.PRIMARY,
+        custom_id: 'dev:setup:pat_btn',
+        label: profile.githubTokenEnc ? 'Update GitHub PAT' : 'Set GitHub PAT'
+      }
+    ];
+    if (!profile.githubTokenEnc && hasImportableDmPat) {
+      row1.push({
+        type: ComponentType.BUTTON,
+        style: ButtonStyle.SUCCESS,
+        custom_id: 'dev:setup:import_dm_pat',
+        label: 'Import DM PAT'
+      });
+    }
+    row1.push(
+      {
+        type: ComponentType.BUTTON,
+        style: ButtonStyle.SECONDARY,
+        custom_id: 'dev:setup:tz_btn',
+        label: 'Set Timezone'
+      },
+      {
+        type: ComponentType.BUTTON,
+        style: ButtonStyle.SUCCESS,
+        custom_id: 'dev:wiz:step:2',
+        label: 'Next: Notifications →'
+      }
+    );
+
+    const components: unknown[] = [{ type: ComponentType.ACTION_ROW, components: row1 }];
+    if (!isDm) {
+      components.push({
+        type: ComponentType.ACTION_ROW,
+        components: [
+          {
+            type: ComponentType.CHANNEL_SELECT,
+            custom_id: 'dev:setup:channel',
+            placeholder: 'Select a server channel you can chat in (optional)',
+            channel_types: [ChannelType.GUILD_TEXT, 5]
+          }
+        ]
+      });
+    }
+
+    return {
+      embeds: [
+        {
+          color: 0x5865f2,
+          title: 'Developer Mode Setup — Step 1/3',
+          description: lines.join('\n').slice(0, 4000),
+          footer: { text: 'Step 1/3 • All automated notifications start OFF until you enable them' }
+        } satisfies APIEmbed
+      ],
+      components
+    };
+  }
+
+  if (step === 2) {
+    const lines: string[] = [];
+    if (notice) lines.push(notice, '');
+    lines.push(
+      '**Step 2 of 3 — Choose Automated Maintainer Notifications**',
+      'Select any categories below (all start **OFF** by default), or click **Enable All Recommended**.',
+      ''
+    );
+    for (const cat of ALL_DEV_NOTIFICATION_CATEGORIES) {
+      const on = isCategoryEnabled(profile, cat);
+      lines.push(`• ${on ? '✅' : '⬜'} **${CATEGORY_LABELS[cat]}**: ${on ? 'ON' : 'OFF'}`);
+    }
+
+    return {
+      embeds: [
+        {
+          color: 0x5865f2,
+          title: 'Developer Mode Setup — Step 2/3',
+          description: lines.join('\n').slice(0, 4000),
+          footer: { text: 'Step 2/3 • Automated alerts silently baseline on first poll (no spam)' }
+        } satisfies APIEmbed
+      ],
+      components: [
+        {
+          type: ComponentType.ACTION_ROW,
+          components: [
+            {
+              type: ComponentType.STRING_SELECT,
+              custom_id: 'dev:wiz:cats',
+              placeholder: 'Select automated notifications to enable (multi-select)',
+              min_values: 0,
+              max_values: ALL_DEV_NOTIFICATION_CATEGORIES.length,
+              options: ALL_DEV_NOTIFICATION_CATEGORIES.map((cat) => ({
+                label: CATEGORY_LABELS[cat].slice(0, 100),
+                value: cat,
+                default: isCategoryEnabled(profile, cat)
+              }))
+            }
+          ]
+        },
+        {
+          type: ComponentType.ACTION_ROW,
+          components: [
+            {
+              type: ComponentType.BUTTON,
+              style: ButtonStyle.PRIMARY,
+              custom_id: 'dev:wiz:enable_all',
+              label: 'Enable All Recommended'
+            },
+            {
+              type: ComponentType.BUTTON,
+              style: ButtonStyle.SECONDARY,
+              custom_id: 'dev:wiz:clear_all',
+              label: 'Turn All Off'
+            },
+            {
+              type: ComponentType.BUTTON,
+              style: ButtonStyle.SECONDARY,
+              custom_id: 'dev:wiz:step:1',
+              label: '← Back'
+            },
+            {
+              type: ComponentType.BUTTON,
+              style: ButtonStyle.SUCCESS,
+              custom_id: 'dev:wiz:step:3',
+              label: 'Next: Schedule →'
+            }
+          ]
+        }
+      ]
+    };
+  }
+
+  // Step 3: Due-date reminders, digest schedule & finish
+  const autoTargets: string[] = [];
+  if (profile.autoRemindTodos) autoTargets.push('Todos');
+  if (profile.autoRemindMilestones) autoTargets.push('Milestones');
+  if (profile.autoRemindIssues) autoTargets.push('Assigned Issues/PRs');
+
+  const lines: string[] = [];
+  if (notice) lines.push(notice, '');
+  lines.push(
+    '**Step 3 of 3 — Due-Date Alerts & Daily Digest Schedule**',
+    `• **Default Due Alerts:** ${
+      profile.defaultDueOffsets.length > 0
+        ? profile.defaultDueOffsets.map((o) => `\`${o}\``).join(', ')
+        : 'OFF'
+    }`,
+    `• **Auto-Remind Targets:** ${autoTargets.length > 0 ? autoTargets.join(', ') : 'None (OFF)'}`,
+    `• **Daily Digest Time:** \`${formatHourLabel(profile.dailyDigestHour)}\` (${profile.timezone})`,
+    '',
+    'Click **Finish Setup** when ready — you can change any setting anytime in `/dev settings`.'
+  );
+
+  return {
+    embeds: [
+      {
+        color: 0x2ecc71,
+        title: 'Developer Mode Setup — Step 3/3',
+        description: lines.join('\n').slice(0, 4000),
+        footer: { text: 'Step 3/3 • Click Finish Setup to complete walkthrough' }
+      } satisfies APIEmbed
+    ],
+    components: [
+      {
+        type: ComponentType.ACTION_ROW,
+        components: [
+          {
+            type: ComponentType.STRING_SELECT,
+            custom_id: 'dev:wiz:due_offsets',
+            placeholder: 'Default due-date alert times (optional, multi-select)',
+            min_values: 0,
+            max_values: DUE_OFFSET_OPTIONS.length,
+            options: DUE_OFFSET_OPTIONS.map((opt) => ({
+              label: opt.label,
+              value: opt.value,
+              default: profile.defaultDueOffsets.includes(opt.value)
+            }))
+          }
+        ]
+      },
+      {
+        type: ComponentType.ACTION_ROW,
+        components: [
+          {
+            type: ComponentType.STRING_SELECT,
+            custom_id: 'dev:wiz:auto_targets',
+            placeholder: 'Auto-remind on due dates for... (optional)',
+            min_values: 0,
+            max_values: 3,
+            options: [
+              { label: 'Todos with due dates', value: 'todos', default: profile.autoRemindTodos },
+              {
+                label: 'Milestones with due dates',
+                value: 'milestones',
+                default: profile.autoRemindMilestones
+              },
+              {
+                label: 'Assigned GitHub Issues & PRs',
+                value: 'issues',
+                default: profile.autoRemindIssues
+              }
+            ]
+          }
+        ]
+      },
+      {
+        type: ComponentType.ACTION_ROW,
+        components: [
+          {
+            type: ComponentType.STRING_SELECT,
+            custom_id: 'dev:wiz:digest_hour',
+            placeholder: 'Daily Maintainer Digest hour',
+            options: DIGEST_HOUR_OPTIONS.map((hr) => ({
+              label: `Daily Digest at ${formatHourLabel(hr)}`,
+              value: String(hr),
+              default: profile.dailyDigestHour === hr
+            }))
+          }
+        ]
+      },
+      {
+        type: ComponentType.ACTION_ROW,
+        components: [
+          {
+            type: ComponentType.BUTTON,
+            style: ButtonStyle.SUCCESS,
+            custom_id: 'dev:wiz:finish',
+            label: 'Finish Setup'
+          },
+          {
+            type: ComponentType.BUTTON,
+            style: ButtonStyle.SECONDARY,
+            custom_id: 'dev:wiz:step:2',
+            label: '← Back'
+          }
+        ]
+      }
+    ]
+  };
 }
 
 function formatCiBadge(ciState?: string | null): string {
@@ -1613,13 +1922,17 @@ export async function buildDevSettingsPanel(params: {
     `**GitHub Login:** ${profile.githubLogin ? `\`${profile.githubLogin}\`` : 'Not linked'}`,
     `**Personal PAT:** ${profile.githubTokenEnc ? 'Configured (encrypted)' : 'Not set'}`,
     `**Timezone:** \`${profile.timezone}\``,
+    `**Daily Digest Time:** \`${formatHourLabel(profile.dailyDigestHour)}\` • **Stale PR Threshold:** \`${profile.staleDaysThreshold}d\``,
     '',
-    '**Account Notifications:**',
-    `• Owned Repo Changes (excl. self): ${profile.notifyOwnedRepoChanges ? 'ON' : 'OFF'}`,
-    `• Issue & PR Updates (excl. self): ${profile.notifyIssuePrUpdates ? 'ON' : 'OFF'}`,
-    `• Review Requests & @Mentions: ${profile.notifyReviewMentions ? 'ON' : 'OFF'}`,
-    `• Failed CI / Workflows: ${profile.notifyCiFailures ? 'ON' : 'OFF'}`,
-    `• Dependabot / Security Alerts: ${profile.notifySecurityAlerts ? 'ON' : 'OFF'}${profile.securityScopeMissing ? ' *(PAT missing `security_events` / Dependabot read scope)*' : ''}`
+    '**Automated Maintainer Notifications:**',
+    ...ALL_DEV_NOTIFICATION_CATEGORIES.map((cat) => {
+      const on = isCategoryEnabled(profile, cat);
+      const extra =
+        cat === 'security_alerts' && profile.securityScopeMissing
+          ? ' *(PAT missing `security_events` scope)*'
+          : '';
+      return `• ${on ? '✅' : '⬜'} ${CATEGORY_LABELS[cat]}: **${on ? 'ON' : 'OFF'}**${extra}`;
+    })
   );
 
   if (guildId) {
@@ -1679,6 +1992,12 @@ export async function buildDevSettingsPanel(params: {
           style: ButtonStyle.SECONDARY,
           custom_id: 'dev:setup:tz_btn',
           label: 'Set Timezone'
+        },
+        {
+          type: ComponentType.BUTTON,
+          style: ButtonStyle.SECONDARY,
+          custom_id: 'dev:cfg:cycle_digest',
+          label: `Digest: ${formatHourLabel(profile.dailyDigestHour)}`
         }
       ]
     },
@@ -1688,9 +2007,9 @@ export async function buildDevSettingsPanel(params: {
         {
           type: ComponentType.STRING_SELECT,
           custom_id: 'dev:cfg:toggle_cat',
-          placeholder: 'Toggle an Account Notification category',
-          options: (Object.keys(CATEGORY_LABELS) as DevNotificationCategory[]).map((cat) => ({
-            label: CATEGORY_LABELS[cat],
+          placeholder: 'Toggle an Automated Maintainer Notification',
+          options: ALL_DEV_NOTIFICATION_CATEGORIES.map((cat) => ({
+            label: `${isCategoryEnabled(profile, cat) ? '✅' : '⬜'} ${CATEGORY_LABELS[cat]}`.slice(0, 100),
             value: cat
           }))
         }
@@ -1818,6 +2137,19 @@ export async function handleDevComponent(
       profile = await devDb.upsertProfile(actor.userId, { enabled: true });
     }
     const serverSettings = guildId ? await devDb.getServerSettings(guildId, actor.userId) : null;
+    if (!profile.setupCompleted) {
+      return ephemeralMessage(
+        buildDevSetupWizard({
+          step: 1,
+          profile,
+          guildConfig,
+          serverSettings,
+          isDm: scope.isDm,
+          hasImportableDmPat: Boolean(scope.isDm && guildConfig.githubTokenEnc),
+          notice: 'Developer Mode enabled!'
+        })
+      );
+    }
     return ephemeralMessage(
       buildDevSetupPanel({
         profile,
@@ -1826,6 +2158,158 @@ export async function handleDevComponent(
         isDm: scope.isDm,
         hasImportableDmPat: Boolean(scope.isDm && guildConfig.githubTokenEnc),
         notice: 'Developer Mode enabled!'
+      })
+    );
+  }
+
+  // First-time setup walkthrough handlers
+  if (customId.startsWith('dev:wiz:step:')) {
+    const stepNum = Number.parseInt(customId.split(':')[3] ?? '1', 10);
+    const step = (stepNum === 2 ? 2 : stepNum === 3 ? 3 : 1) as 1 | 2 | 3;
+    const serverSettings = guildId ? await devDb.getServerSettings(guildId, actor.userId) : null;
+    const dmCfg = scope.isDm ? guildConfig : await ctx.db.getGuildConfig(`dm:${actor.userId}`);
+    return updateMessage(
+      buildDevSetupWizard({
+        step,
+        profile,
+        guildConfig,
+        serverSettings,
+        isDm: scope.isDm,
+        hasImportableDmPat: Boolean(dmCfg?.githubTokenEnc && !profile.githubTokenEnc)
+      })
+    );
+  }
+
+  if (customId === 'dev:wiz:cats') {
+    const selected = new Set(values);
+    profile = await devDb.upsertProfile(actor.userId, {
+      notifyOwnedRepoChanges: selected.has('owned_repo_changes'),
+      notifyIssuePrUpdates: selected.has('issue_pr_updates'),
+      notifyReviewMentions: selected.has('review_mentions'),
+      notifyCiFailures: selected.has('ci_failures'),
+      notifySecurityAlerts: selected.has('security_alerts'),
+      notifyPrLifecycle: selected.has('pr_lifecycle'),
+      notifyRepoCommunity: selected.has('repo_community'),
+      notifyStaleHygiene: selected.has('stale_hygiene'),
+      notifyDailyDigest: selected.has('daily_digest')
+    });
+    const serverSettings = guildId ? await devDb.getServerSettings(guildId, actor.userId) : null;
+    return updateMessage(
+      buildDevSetupWizard({
+        step: 2,
+        profile,
+        guildConfig,
+        serverSettings,
+        isDm: scope.isDm,
+        hasImportableDmPat: false,
+        notice: `Updated notification selection (${selected.size} enabled).`
+      })
+    );
+  }
+
+  if (customId === 'dev:wiz:enable_all' || customId === 'dev:wiz:clear_all') {
+    const enable = customId === 'dev:wiz:enable_all';
+    profile = await devDb.upsertProfile(actor.userId, {
+      notifyOwnedRepoChanges: enable,
+      notifyIssuePrUpdates: enable,
+      notifyReviewMentions: enable,
+      notifyCiFailures: enable,
+      notifySecurityAlerts: enable,
+      notifyPrLifecycle: enable,
+      notifyRepoCommunity: enable,
+      notifyStaleHygiene: enable,
+      notifyDailyDigest: enable
+    });
+    const serverSettings = guildId ? await devDb.getServerSettings(guildId, actor.userId) : null;
+    return updateMessage(
+      buildDevSetupWizard({
+        step: 2,
+        profile,
+        guildConfig,
+        serverSettings,
+        isDm: scope.isDm,
+        hasImportableDmPat: false,
+        notice: enable
+          ? 'Enabled all 9 automated maintainer notification categories.'
+          : 'Turned all automated notification categories OFF.'
+      })
+    );
+  }
+
+  if (customId === 'dev:wiz:due_offsets') {
+    const selectedOffsets = values.filter((v): v is DueReminderOffset =>
+      ALL_DUE_REMINDER_OFFSETS.includes(v as DueReminderOffset)
+    );
+    profile = await devDb.upsertProfile(actor.userId, { defaultDueOffsets: selectedOffsets });
+    const serverSettings = guildId ? await devDb.getServerSettings(guildId, actor.userId) : null;
+    return updateMessage(
+      buildDevSetupWizard({
+        step: 3,
+        profile,
+        guildConfig,
+        serverSettings,
+        isDm: scope.isDm,
+        hasImportableDmPat: false,
+        notice:
+          selectedOffsets.length > 0
+            ? `Default due-date alerts set to: ${selectedOffsets.map((o) => `\`${o}\``).join(', ')}.`
+            : 'Default due-date alerts turned OFF.'
+      })
+    );
+  }
+
+  if (customId === 'dev:wiz:auto_targets') {
+    const selected = new Set(values);
+    profile = await devDb.upsertProfile(actor.userId, {
+      autoRemindTodos: selected.has('todos'),
+      autoRemindMilestones: selected.has('milestones'),
+      autoRemindIssues: selected.has('issues')
+    });
+    const serverSettings = guildId ? await devDb.getServerSettings(guildId, actor.userId) : null;
+    return updateMessage(
+      buildDevSetupWizard({
+        step: 3,
+        profile,
+        guildConfig,
+        serverSettings,
+        isDm: scope.isDm,
+        hasImportableDmPat: false,
+        notice: 'Updated automatic due-date alert targets.'
+      })
+    );
+  }
+
+  if (customId === 'dev:wiz:digest_hour') {
+    const hr = Number.parseInt(values[0] ?? '9', 10);
+    if (Number.isFinite(hr) && hr >= 0 && hr <= 23) {
+      profile = await devDb.upsertProfile(actor.userId, { dailyDigestHour: hr });
+    }
+    const serverSettings = guildId ? await devDb.getServerSettings(guildId, actor.userId) : null;
+    return updateMessage(
+      buildDevSetupWizard({
+        step: 3,
+        profile,
+        guildConfig,
+        serverSettings,
+        isDm: scope.isDm,
+        hasImportableDmPat: false,
+        notice: `Daily Maintainer Digest hour set to \`${formatHourLabel(profile.dailyDigestHour)}\`.`
+      })
+    );
+  }
+
+  if (customId === 'dev:wiz:finish') {
+    profile = await devDb.upsertProfile(actor.userId, { setupCompleted: true });
+    const serverSettings = guildId ? await devDb.getServerSettings(guildId, actor.userId) : null;
+    const dmCfg = scope.isDm ? guildConfig : await ctx.db.getGuildConfig(`dm:${actor.userId}`);
+    return updateMessage(
+      buildDevSetupPanel({
+        profile,
+        guildConfig,
+        serverSettings,
+        isDm: scope.isDm,
+        hasImportableDmPat: Boolean(dmCfg?.githubTokenEnc && !profile.githubTokenEnc),
+        notice: 'Setup complete! Your Developer Mode automation preferences are saved.'
       })
     );
   }
@@ -2297,15 +2781,18 @@ export async function handleDevComponent(
         githubLogin: user.login
       });
       const serverSettings = guildId ? await devDb.getServerSettings(guildId, actor.userId) : null;
+      const panelArgs = {
+        profile,
+        guildConfig,
+        serverSettings,
+        isDm: scope.isDm,
+        hasImportableDmPat: false,
+        notice: `Imported DM PAT for \`${user.login}\`.`
+      };
       return updateMessage(
-        buildDevSetupPanel({
-          profile,
-          guildConfig,
-          serverSettings,
-          isDm: scope.isDm,
-          hasImportableDmPat: false,
-          notice: `Imported DM PAT for \`${user.login}\`.`
-        })
+        !profile.setupCompleted
+          ? buildDevSetupWizard({ step: 1, ...panelArgs })
+          : buildDevSetupPanel(panelArgs)
       );
     } catch (err) {
       const msg = err instanceof Error ? err.message : 'Failed to verify your DM PAT with GitHub.';
@@ -2338,15 +2825,18 @@ export async function handleDevComponent(
       defaultChannelId: channelId
     });
     if (customId === 'dev:setup:channel') {
+      const panelArgs = {
+        profile,
+        guildConfig,
+        serverSettings,
+        isDm: false,
+        hasImportableDmPat: false,
+        notice: `Alert channel set to <#${channelId}> (auto-pings <@${actor.userId}>).`
+      };
       return updateMessage(
-        buildDevSetupPanel({
-          profile,
-          guildConfig,
-          serverSettings,
-          isDm: false,
-          hasImportableDmPat: false,
-          notice: `Alert channel set to <#${channelId}> (auto-pings <@${actor.userId}>).`
-        })
+        !profile.setupCompleted
+          ? buildDevSetupWizard({ step: 1, ...panelArgs })
+          : buildDevSetupPanel(panelArgs)
       );
     }
     return updateMessage(
@@ -2705,6 +3195,25 @@ export async function handleDevComponent(
     );
   }
 
+  if (customId === 'dev:cfg:cycle_digest') {
+    const idx = DIGEST_HOUR_OPTIONS.indexOf(
+      profile.dailyDigestHour as (typeof DIGEST_HOUR_OPTIONS)[number]
+    );
+    const nextHour = DIGEST_HOUR_OPTIONS[(idx + 1) % DIGEST_HOUR_OPTIONS.length] ?? 9;
+    profile = await devDb.upsertProfile(actor.userId, { dailyDigestHour: nextHour });
+    const serverSettings = guildId ? await devDb.getServerSettings(guildId, actor.userId) : null;
+    return updateMessage(
+      await buildDevSettingsPanel({
+        devDb,
+        profile,
+        guildId,
+        serverSettings,
+        isAdmin,
+        notice: `Daily Maintainer Digest hour set to \`${formatHourLabel(nextHour)}\`.`
+      })
+    );
+  }
+
   if (customId === 'dev:cfg:toggle_cat') {
     const cat = values[0] as DevNotificationCategory;
     const patch: Partial<Parameters<DevDatabase['upsertProfile']>[1]> = {};
@@ -2713,6 +3222,10 @@ export async function handleDevComponent(
     if (cat === 'review_mentions') patch.notifyReviewMentions = !profile.notifyReviewMentions;
     if (cat === 'ci_failures') patch.notifyCiFailures = !profile.notifyCiFailures;
     if (cat === 'security_alerts') patch.notifySecurityAlerts = !profile.notifySecurityAlerts;
+    if (cat === 'pr_lifecycle') patch.notifyPrLifecycle = !profile.notifyPrLifecycle;
+    if (cat === 'repo_community') patch.notifyRepoCommunity = !profile.notifyRepoCommunity;
+    if (cat === 'stale_hygiene') patch.notifyStaleHygiene = !profile.notifyStaleHygiene;
+    if (cat === 'daily_digest') patch.notifyDailyDigest = !profile.notifyDailyDigest;
     profile = await devDb.upsertProfile(actor.userId, patch);
     const serverSettings = guildId ? await devDb.getServerSettings(guildId, actor.userId) : null;
     return updateMessage(
@@ -2836,17 +3349,20 @@ export async function handleDevModal(
           const serverSettings = guildId
             ? await devDb.getServerSettings(guildId, actor.userId)
             : null;
+          const panelArgs = {
+            profile: updatedProfile,
+            guildConfig,
+            serverSettings,
+            isDm: scope.isDm,
+            hasImportableDmPat: false,
+            notice: `Linked GitHub account \`${user.login}\` and encrypted your personal PAT.`
+          };
           await editInteractionResponse(
             ctx.env.DISCORD_CLIENT_ID,
             interaction.token,
-            buildDevSetupPanel({
-              profile: updatedProfile,
-              guildConfig,
-              serverSettings,
-              isDm: scope.isDm,
-              hasImportableDmPat: false,
-              notice: `Linked GitHub account \`${user.login}\` and encrypted your personal PAT.`
-            })
+            !updatedProfile.setupCompleted
+              ? buildDevSetupWizard({ step: 1, ...panelArgs })
+              : buildDevSetupPanel(panelArgs)
           );
         } catch (err) {
           const msg = err instanceof Error ? err.message : 'Failed to save GitHub PAT.';

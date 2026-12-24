@@ -26,6 +26,15 @@ interface DevProfileRow {
   notify_review_mentions: number;
   notify_ci_failures: number;
   notify_security_alerts: number;
+  notify_pr_lifecycle?: number;
+  notify_stale_hygiene?: number;
+  notify_daily_digest?: number;
+  notify_repo_community?: number;
+  daily_digest_hour?: number;
+  last_digest_date?: string | null;
+  stale_days_threshold?: number;
+  repo_poll_cursor?: number;
+  setup_completed?: number;
   notifications_etag: string | null;
   notifications_last_modified: string | null;
   repo_events_etags_json: string;
@@ -159,6 +168,15 @@ export class DevDatabase {
       notifyReviewMentions: row.notify_review_mentions === 1,
       notifyCiFailures: row.notify_ci_failures === 1,
       notifySecurityAlerts: row.notify_security_alerts === 1,
+      notifyPrLifecycle: (row.notify_pr_lifecycle ?? 0) === 1,
+      notifyRepoCommunity: (row.notify_repo_community ?? 0) === 1,
+      notifyStaleHygiene: (row.notify_stale_hygiene ?? 0) === 1,
+      notifyDailyDigest: (row.notify_daily_digest ?? 0) === 1,
+      dailyDigestHour: row.daily_digest_hour ?? 9,
+      lastDigestDate: row.last_digest_date ?? null,
+      staleDaysThreshold: row.stale_days_threshold ?? 7,
+      repoPollCursor: row.repo_poll_cursor ?? 0,
+      setupCompleted: (row.setup_completed ?? 0) === 1,
       notificationsEtag: row.notifications_etag,
       notificationsLastModified: row.notifications_last_modified,
       repoEventsEtags: safeJsonObject<Record<string, string>>(row.repo_events_etags_json),
@@ -170,10 +188,10 @@ export class DevDatabase {
       securityScopeMissing: row.security_scope_missing === 1,
       defaultDueOffsets: row.default_due_offsets_json
         ? safeJsonArray<DueReminderOffset>(row.default_due_offsets_json)
-        : ['24h'],
-      autoRemindTodos: (row.auto_remind_todos ?? 1) === 1,
-      autoRemindMilestones: (row.auto_remind_milestones ?? 1) === 1,
-      autoRemindIssues: (row.auto_remind_issues ?? 1) === 1,
+        : [],
+      autoRemindTodos: (row.auto_remind_todos ?? 0) === 1,
+      autoRemindMilestones: (row.auto_remind_milestones ?? 0) === 1,
+      autoRemindIssues: (row.auto_remind_issues ?? 0) === 1,
       createdAt: row.created_at,
       updatedAt: row.updated_at
     };
@@ -282,8 +300,15 @@ export class DevDatabase {
     const now = nowIso();
     await this.db
       .prepare(
-        `INSERT INTO dev_profiles (user_id, enabled, created_at, updated_at)
-         VALUES (?, ?, ?, ?)
+        `INSERT INTO dev_profiles (
+           user_id, enabled,
+           notify_owned_repo_changes, notify_issue_pr_updates, notify_review_mentions,
+           notify_ci_failures, notify_security_alerts,
+           notify_pr_lifecycle, notify_stale_hygiene, notify_daily_digest, notify_repo_community,
+           default_due_offsets_json, auto_remind_todos, auto_remind_milestones, auto_remind_issues,
+           setup_completed, created_at, updated_at
+         )
+         VALUES (?, ?, 0, 0, 0, 0, 0, 0, 0, 0, 0, '[]', 0, 0, 0, 0, ?, ?)
          ON CONFLICT(user_id) DO NOTHING`
       )
       .bind(userId, enabled ? 1 : 0, now, now)
@@ -303,6 +328,15 @@ export class DevDatabase {
       notifyReviewMentions?: boolean;
       notifyCiFailures?: boolean;
       notifySecurityAlerts?: boolean;
+      notifyPrLifecycle?: boolean;
+      notifyRepoCommunity?: boolean;
+      notifyStaleHygiene?: boolean;
+      notifyDailyDigest?: boolean;
+      dailyDigestHour?: number;
+      lastDigestDate?: string | null;
+      staleDaysThreshold?: number;
+      repoPollCursor?: number;
+      setupCompleted?: boolean;
       dmChannelId?: string | null;
       securityScopeMissing?: boolean;
       defaultDueOffsets?: DueReminderOffset[];
@@ -325,6 +359,15 @@ export class DevDatabase {
              notify_review_mentions = ?,
              notify_ci_failures = ?,
              notify_security_alerts = ?,
+             notify_pr_lifecycle = ?,
+             notify_repo_community = ?,
+             notify_stale_hygiene = ?,
+             notify_daily_digest = ?,
+             daily_digest_hour = ?,
+             last_digest_date = ?,
+             stale_days_threshold = ?,
+             repo_poll_cursor = ?,
+             setup_completed = ?,
              dm_channel_id = ?,
              security_scope_missing = ?,
              default_due_offsets_json = ?,
@@ -344,6 +387,15 @@ export class DevDatabase {
         (patch.notifyReviewMentions ?? current.notifyReviewMentions) ? 1 : 0,
         (patch.notifyCiFailures ?? current.notifyCiFailures) ? 1 : 0,
         (patch.notifySecurityAlerts ?? current.notifySecurityAlerts) ? 1 : 0,
+        (patch.notifyPrLifecycle ?? current.notifyPrLifecycle) ? 1 : 0,
+        (patch.notifyRepoCommunity ?? current.notifyRepoCommunity) ? 1 : 0,
+        (patch.notifyStaleHygiene ?? current.notifyStaleHygiene) ? 1 : 0,
+        (patch.notifyDailyDigest ?? current.notifyDailyDigest) ? 1 : 0,
+        patch.dailyDigestHour ?? current.dailyDigestHour,
+        patch.lastDigestDate !== undefined ? patch.lastDigestDate : current.lastDigestDate,
+        patch.staleDaysThreshold ?? current.staleDaysThreshold,
+        patch.repoPollCursor ?? current.repoPollCursor,
+        (patch.setupCompleted ?? current.setupCompleted) ? 1 : 0,
         patch.dmChannelId !== undefined ? patch.dmChannelId : current.dmChannelId,
         (patch.securityScopeMissing ?? current.securityScopeMissing) ? 1 : 0,
         JSON.stringify(patch.defaultDueOffsets ?? current.defaultDueOffsets),
@@ -397,6 +449,8 @@ export class DevDatabase {
       lastNotificationAt?: string | null;
       lastPolledAt?: string | null;
       securityScopeMissing?: boolean;
+      lastDigestDate?: string | null;
+      repoPollCursor?: number;
     }
   ): Promise<void> {
     const current = await this.getProfile(userId);
@@ -410,6 +464,8 @@ export class DevDatabase {
              last_notification_at = ?,
              last_polled_at = ?,
              security_scope_missing = ?,
+             last_digest_date = ?,
+             repo_poll_cursor = ?,
              updated_at = ?
          WHERE user_id = ?`
       )
@@ -426,6 +482,8 @@ export class DevDatabase {
           : current.lastNotificationAt,
         patch.lastPolledAt !== undefined ? patch.lastPolledAt : current.lastPolledAt,
         (patch.securityScopeMissing ?? current.securityScopeMissing) ? 1 : 0,
+        patch.lastDigestDate !== undefined ? patch.lastDigestDate : current.lastDigestDate,
+        patch.repoPollCursor !== undefined ? patch.repoPollCursor : current.repoPollCursor,
         nowIso(),
         userId
       )

@@ -342,6 +342,10 @@ describe('Developer Mode (BETA)', () => {
       enabled: true,
       githubLogin: 'JustJade2007',
       githubTokenEnc: patEnc,
+      notifyOwnedRepoChanges: true,
+      notifyIssuePrUpdates: true,
+      notifyReviewMentions: true,
+      notifyCiFailures: true,
       notifySecurityAlerts: true
     });
     await devDb.upsertServerSettings('guild-1', devUserId, {
@@ -1463,6 +1467,355 @@ describe('Developer Mode (BETA)', () => {
     expect(todos[0]?.linkedPrNumber).toBe(42);
     expect(todos[0]?.milestoneId).toBe(ms.id);
     expect(todos[0]?.autoCompleteOnClose).toBe(true);
+
+    sqlite.close();
+  });
+
+  it('runs first-time /dev setup walkthrough with all notifications OFF by default and validates wizard UI limits', async () => {
+    const sqlite = new Database(':memory:');
+    const d1 = createMockD1(sqlite);
+    const db = new BotDatabase(d1);
+    const devDb = new DevDatabase(d1);
+    const env = makeEnv();
+    const ctx: CommandContext = {
+      db,
+      github: new GitHubClient(),
+      env,
+      executionCtx: makeExecutionCtx()
+    };
+
+    const userId = '111111111111111111';
+    const guildId = 'guild-wiz';
+    await db.ensureGuildConfig(guildId, 120);
+    const member = { user: { id: userId, username: 'dev' }, roles: [], permissions: String(1n << 3n) };
+
+    // First /dev setup opens Step 1/3 walkthrough and all notification categories are OFF by default
+    const step1Res = await devCommand.execute(
+      {
+        id: 'i-wiz-cmd',
+        application_id: 'app',
+        type: InteractionType.APPLICATION_COMMAND,
+        token: 'tok',
+        guild_id: guildId,
+        member,
+        data: { id: 'cmd', name: 'dev', options: [{ type: 1, name: 'setup', options: [] }] }
+      } as APIInteraction,
+      ctx
+    );
+    const step1Json = (await step1Res.json()) as {
+      data?: { embeds?: Array<{ title?: string }>; components?: Array<{ components?: Array<{ custom_id?: string }> }> };
+    };
+    expect(step1Json.data?.embeds?.[0]?.title).toContain('Step 1/3');
+    expect((step1Json.data?.components ?? []).length).toBeLessThanOrEqual(5);
+
+    const fresh = await devDb.getProfile(userId);
+    expect(fresh?.setupCompleted).toBe(false);
+    expect(fresh?.notifyOwnedRepoChanges).toBe(false);
+    expect(fresh?.notifyIssuePrUpdates).toBe(false);
+    expect(fresh?.notifyReviewMentions).toBe(false);
+    expect(fresh?.notifyCiFailures).toBe(false);
+    expect(fresh?.notifySecurityAlerts).toBe(false);
+    expect(fresh?.notifyPrLifecycle).toBe(false);
+    expect(fresh?.notifyRepoCommunity).toBe(false);
+    expect(fresh?.notifyStaleHygiene).toBe(false);
+    expect(fresh?.notifyDailyDigest).toBe(false);
+    expect(fresh?.defaultDueOffsets).toEqual([]);
+    expect(fresh?.autoRemindTodos).toBe(false);
+
+    // Step 2: select categories and verify UI limits
+    const step2Res = await handleDevComponent(
+      {
+        id: 'i-wiz-2',
+        application_id: 'app',
+        type: InteractionType.MESSAGE_COMPONENT,
+        token: 'tok',
+        guild_id: guildId,
+        member,
+        data: { id: 'c', name: 'dev', custom_id: 'dev:wiz:step:2' }
+      } as APIInteraction,
+      ctx
+    );
+    const step2Json = (await step2Res.json()) as {
+      data?: { embeds?: Array<{ title?: string }>; components?: Array<{ components?: Array<{ custom_id?: string }> }> };
+    };
+    expect(step2Json.data?.embeds?.[0]?.title).toContain('Step 2/3');
+    expect((step2Json.data?.components ?? []).length).toBeLessThanOrEqual(5);
+
+    await handleDevComponent(
+      {
+        id: 'i-wiz-cats',
+        application_id: 'app',
+        type: InteractionType.MESSAGE_COMPONENT,
+        token: 'tok',
+        guild_id: guildId,
+        member,
+        data: {
+          id: 'c',
+          name: 'dev',
+          custom_id: 'dev:wiz:cats',
+          values: ['pr_lifecycle', 'ci_failures', 'daily_digest']
+        }
+      } as APIInteraction,
+      ctx
+    );
+
+    const step3Res = await handleDevComponent(
+      {
+        id: 'i-wiz-3',
+        application_id: 'app',
+        type: InteractionType.MESSAGE_COMPONENT,
+        token: 'tok',
+        guild_id: guildId,
+        member,
+        data: { id: 'c', name: 'dev', custom_id: 'dev:wiz:step:3' }
+      } as APIInteraction,
+      ctx
+    );
+    const step3Json = (await step3Res.json()) as {
+      data?: { embeds?: Array<{ title?: string }>; components?: Array<{ components?: Array<{ custom_id?: string }> }> };
+    };
+    expect(step3Json.data?.embeds?.[0]?.title).toContain('Step 3/3');
+    expect((step3Json.data?.components ?? []).length).toBeLessThanOrEqual(5);
+
+    await handleDevComponent(
+      {
+        id: 'i-wiz-hr',
+        application_id: 'app',
+        type: InteractionType.MESSAGE_COMPONENT,
+        token: 'tok',
+        guild_id: guildId,
+        member,
+        data: { id: 'c', name: 'dev', custom_id: 'dev:wiz:digest_hour', values: ['8'] }
+      } as APIInteraction,
+      ctx
+    );
+
+    const finishRes = await handleDevComponent(
+      {
+        id: 'i-wiz-fin',
+        application_id: 'app',
+        type: InteractionType.MESSAGE_COMPONENT,
+        token: 'tok',
+        guild_id: guildId,
+        member,
+        data: { id: 'c', name: 'dev', custom_id: 'dev:wiz:finish' }
+      } as APIInteraction,
+      ctx
+    );
+    const finishJson = (await finishRes.json()) as {
+      data?: { embeds?: Array<{ title?: string }> };
+    };
+    expect(finishJson.data?.embeds?.[0]?.title).toBe('Developer Mode Setup');
+
+    const completed = await devDb.getProfile(userId);
+    expect(completed?.setupCompleted).toBe(true);
+    expect(completed?.notifyPrLifecycle).toBe(true);
+    expect(completed?.notifyCiFailures).toBe(true);
+    expect(completed?.notifyDailyDigest).toBe(true);
+    expect(completed?.notifyRepoCommunity).toBe(false);
+    expect(completed?.dailyDigestHour).toBe(8);
+
+    sqlite.close();
+  });
+
+  it('supports silent first-run baseline, PR lifecycle, community events, secret scanning, stale hygiene, and daily digest', async () => {
+    const sqlite = new Database(':memory:');
+    const d1 = createMockD1(sqlite);
+    const db = new BotDatabase(d1);
+    const devDb = new DevDatabase(d1);
+    const env = makeEnv();
+
+    const encryptionKey = await getEncryptionKey(env);
+    const patEnc = await encryptSecret('ghp_maintainer123', encryptionKey);
+    const userId = '111111111111111111';
+    const guildId = 'guild-maint';
+    await db.ensureGuildConfig(guildId, 120);
+    await devDb.upsertProfile(userId, {
+      enabled: true,
+      setupCompleted: true,
+      githubLogin: 'JustJade2007',
+      githubTokenEnc: patEnc,
+      timezone: 'UTC',
+      notifyOwnedRepoChanges: true,
+      notifyRepoCommunity: true,
+      notifySecurityAlerts: true,
+      notifyPrLifecycle: true,
+      notifyStaleHygiene: true,
+      notifyDailyDigest: true,
+      dailyDigestHour: 0
+    });
+    await devDb.upsertServerSettings(guildId, userId, {
+      enabled: true,
+      defaultChannelId: 'chan-maint'
+    });
+
+    const staleUpdatedIso = new Date(Date.now() - 10 * 24 * 60 * 60 * 1000).toISOString();
+    const reviewStaleIso = new Date(Date.now() - 72 * 60 * 60 * 1000).toISOString();
+    let releaseInjected = false;
+    const sentEmbeds: Array<{ title?: string; description?: string }> = [];
+
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
+      const url = typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url;
+      if (url === 'https://api.github.com/graphql') {
+        return new Response(
+          JSON.stringify({
+            data: {
+              viewer: {
+                login: 'JustJade2007',
+                repositories: {
+                  nodes: [
+                    {
+                      nameWithOwner: 'JustJade2007/Test',
+                      url: 'https://github.com/JustJade2007/Test',
+                      isPrivate: false,
+                      defaultBranchRef: { name: 'main' },
+                      issues: { totalCount: 1 },
+                      pullRequests: { totalCount: 2 },
+                      milestones: { nodes: [] }
+                    }
+                  ]
+                }
+              },
+              assignedIssues: { nodes: [] },
+              activeIssues: { nodes: [] },
+              assignedPrs: { nodes: [] },
+              authoredPrs: {
+                nodes: [
+                  {
+                    number: 10,
+                    title: 'Ready feature',
+                    url: 'https://github.com/JustJade2007/Test/pull/10',
+                    updatedAt: new Date().toISOString(),
+                    isDraft: false,
+                    reviewDecision: 'APPROVED',
+                    mergeable: 'MERGEABLE',
+                    comments: { totalCount: 1 },
+                    commits: { nodes: [{ commit: { statusCheckRollup: { state: 'SUCCESS' } } }] },
+                    repository: { nameWithOwner: 'JustJade2007/Test' },
+                    labels: { nodes: [] },
+                    milestone: null
+                  },
+                  {
+                    number: 11,
+                    title: 'Old conflicting PR',
+                    url: 'https://github.com/JustJade2007/Test/pull/11',
+                    updatedAt: staleUpdatedIso,
+                    isDraft: false,
+                    reviewDecision: 'CHANGES_REQUESTED',
+                    mergeable: 'CONFLICTING',
+                    comments: { totalCount: 0 },
+                    commits: { nodes: [] },
+                    repository: { nameWithOwner: 'JustJade2007/Test' },
+                    labels: { nodes: [] },
+                    milestone: null
+                  }
+                ]
+              },
+              reviewRequestedPrs: {
+                nodes: [
+                  {
+                    number: 12,
+                    title: 'Waiting review',
+                    url: 'https://github.com/JustJade2007/Test/pull/12',
+                    updatedAt: reviewStaleIso,
+                    isDraft: false,
+                    reviewDecision: 'REVIEW_REQUIRED',
+                    mergeable: 'MERGEABLE',
+                    comments: { totalCount: 0 },
+                    commits: { nodes: [] },
+                    repository: { nameWithOwner: 'JustJade2007/Test' },
+                    labels: { nodes: [] },
+                    milestone: null
+                  }
+                ]
+              }
+            }
+          }),
+          { status: 200 }
+        );
+      }
+      if (url.includes('/repos/JustJade2007/Test/events')) {
+        const events = [
+          {
+            id: 'ev-rev-1',
+            type: 'PullRequestReviewEvent',
+            created_at: new Date().toISOString(),
+            actor: { login: 'reviewer1' },
+            payload: {
+              review: { state: 'APPROVED', html_url: 'https://github.com/JustJade2007/Test/pull/10#r1' },
+              pull_request: { number: 10, title: 'Ready feature' }
+            }
+          }
+        ];
+        if (releaseInjected) {
+          events.push({
+            id: 'ev-rel-2',
+            type: 'ReleaseEvent',
+            created_at: new Date().toISOString(),
+            actor: { login: 'releaser' },
+            payload: {
+              action: 'published',
+              release: { tag_name: 'v2.0.0', html_url: 'https://github.com/JustJade2007/Test/releases/tag/v2.0.0' }
+            } as unknown as (typeof events)[0]['payload']
+          });
+        }
+        return new Response(JSON.stringify(events), { status: 200 });
+      }
+      if (url.includes('/dependabot/alerts')) {
+        return new Response(JSON.stringify({ message: 'Forbidden' }), { status: 403 });
+      }
+      if (url.includes('/secret-scanning/alerts')) {
+        return new Response(
+          JSON.stringify([
+            {
+              number: 3,
+              secret_type_display_name: 'GitHub Personal Access Token',
+              html_url: 'https://github.com/JustJade2007/Test/security/secret-scanning/3',
+              created_at: new Date().toISOString()
+            }
+          ]),
+          { status: 200 }
+        );
+      }
+      if (url.includes('/channels/chan-maint/messages')) {
+        const body = JSON.parse(String(init?.body ?? '{}')) as {
+          embeds?: Array<{ title?: string; description?: string }>;
+        };
+        if (body.embeds?.[0]) sentEmbeds.push(body.embeds[0]);
+        return new Response(JSON.stringify({ id: 'm1' }), { status: 200 });
+      }
+      return new Response('{}', { status: 200 });
+    });
+
+    const poller = new DeveloperPoller(db, devDb, env);
+
+    // 1. Silent first-run baseline (force: false, lastPolledAt: null): 0 alerts sent
+    const baseline = await poller.runDevPollCycle(new SubrequestBudget(40), {
+      guildId,
+      userId
+    });
+    expect(baseline.profilesPolled).toBe(1);
+    expect(baseline.devNotificationsSent).toBe(0);
+    expect(sentEmbeds.length).toBe(0);
+
+    // 2. Second poll with new ReleaseEvent: sends only the new ReleaseEvent + Daily Digest (once/day)
+    releaseInjected = true;
+    const second = await poller.runDevPollCycle(new SubrequestBudget(40), {
+      force: true,
+      guildId,
+      userId
+    });
+    expect(second.devNotificationsSent).toBe(2);
+    expect(sentEmbeds.some((e) => e.title?.includes('Repo Community: JustJade2007/Test'))).toBe(true);
+    expect(sentEmbeds.some((e) => e.title?.includes('Daily Maintainer Briefing'))).toBe(true);
+
+    // 3. Third poll same day: 0 duplicate notifications and 0 duplicate digest
+    const third = await poller.runDevPollCycle(new SubrequestBudget(40), {
+      force: true,
+      guildId,
+      userId
+    });
+    expect(third.devNotificationsSent).toBe(0);
 
     sqlite.close();
   });

@@ -86,6 +86,7 @@ query DeveloperDashboard {
         number
         title
         url
+        createdAt
         updatedAt
         comments { totalCount }
         repository { nameWithOwner }
@@ -100,6 +101,7 @@ query DeveloperDashboard {
         number
         title
         url
+        createdAt
         updatedAt
         comments { totalCount }
         repository { nameWithOwner }
@@ -114,9 +116,11 @@ query DeveloperDashboard {
         number
         title
         url
+        createdAt
         updatedAt
         isDraft
         reviewDecision
+        mergeable
         comments { totalCount }
         commits(last: 1) { nodes { commit { statusCheckRollup { state } } } }
         repository { nameWithOwner }
@@ -131,9 +135,11 @@ query DeveloperDashboard {
         number
         title
         url
+        createdAt
         updatedAt
         isDraft
         reviewDecision
+        mergeable
         comments { totalCount }
         commits(last: 1) { nodes { commit { statusCheckRollup { state } } } }
         repository { nameWithOwner }
@@ -148,9 +154,11 @@ query DeveloperDashboard {
         number
         title
         url
+        createdAt
         updatedAt
         isDraft
         reviewDecision
+        mergeable
         comments { totalCount }
         commits(last: 1) { nodes { commit { statusCheckRollup { state } } } }
         repository { nameWithOwner }
@@ -187,9 +195,11 @@ interface GraphQlWorkNode {
   number?: number;
   title?: string;
   url?: string;
+  createdAt?: string | null;
   updatedAt?: string;
   isDraft?: boolean;
   reviewDecision?: string | null;
+  mergeable?: 'MERGEABLE' | 'CONFLICTING' | 'UNKNOWN' | null;
   comments?: { totalCount: number };
   commits?: { nodes?: Array<{ commit?: { statusCheckRollup?: { state?: string } | null } } | null> };
   repository?: { nameWithOwner: string };
@@ -216,10 +226,12 @@ function mapWorkNodes(
       title: n.title,
       url: n.url,
       repoFullName: n.repository.nameWithOwner,
+      createdAt: n.createdAt ?? null,
       updatedAt: n.updatedAt ?? new Date().toISOString(),
       isDraft: n.isDraft,
       reviewDecision: n.reviewDecision ?? null,
       ciState,
+      mergeable: n.mergeable ?? null,
       commentCount: n.comments?.totalCount ?? 0,
       isInProgress: labels.some((l) => IN_PROGRESS_LABEL_RE.test(l)),
       labels,
@@ -373,6 +385,7 @@ export async function fetchDeveloperNotifications(
 export interface ExternalRepoEventItem {
   id: string;
   type: string;
+  category: 'owned_repo_changes' | 'repo_community';
   actorLogin: string;
   repoFullName: string;
   createdAt: string;
@@ -382,18 +395,39 @@ export interface ExternalRepoEventItem {
   closedNumber?: number;
 }
 
+function sliceRoundRobin(repos: string[], startIndex: number, maxCount: number): {
+  slice: string[];
+  nextCursor: number;
+} {
+  if (repos.length === 0) return { slice: [], nextCursor: 0 };
+  const total = repos.length;
+  const count = Math.min(total, maxCount);
+  const offset = ((startIndex % total) + total) % total;
+  const slice: string[] = [];
+  for (let i = 0; i < count; i += 1) {
+    slice.push(repos[(offset + i) % total]!);
+  }
+  return { slice, nextCursor: (offset + count) % total };
+}
+
 export async function fetchOwnedRepoExternalEvents(
   token: string,
   selfLogin: string,
   repoFullNames: string[],
   etagMap: Record<string, string>,
-  budget?: SubrequestBudget
-): Promise<{ events: ExternalRepoEventItem[]; updatedEtags: Record<string, string> }> {
+  budget?: SubrequestBudget,
+  startIndex = 0
+): Promise<{
+  events: ExternalRepoEventItem[];
+  updatedEtags: Record<string, string>;
+  nextCursor: number;
+}> {
   const updatedEtags = { ...etagMap };
   const events: ExternalRepoEventItem[] = [];
   const selfLower = selfLogin.trim().toLowerCase();
+  const { slice, nextCursor } = sliceRoundRobin(repoFullNames, startIndex, 5);
 
-  for (const repo of repoFullNames.slice(0, 5)) {
+  for (const repo of slice) {
     if (budget && !budget.hasRemaining(2)) break;
     budget?.consume(1);
 
@@ -419,10 +453,14 @@ export async function fetchOwnedRepoExternalEvents(
       payload?: {
         action?: string;
         ref?: string;
+        ref_type?: string;
         commits?: Array<{ message?: string }>;
         issue?: { number?: number; title?: string; html_url?: string };
         pull_request?: { number?: number; title?: string; html_url?: string; merged?: boolean };
-        comment?: { html_url?: string; body?: string };
+        review?: { state?: string; html_url?: string };
+        comment?: { html_url?: string; body?: string; commit_id?: string };
+        release?: { tag_name?: string; name?: string; html_url?: string };
+        forkee?: { full_name?: string; html_url?: string };
       };
     }>;
 
@@ -438,6 +476,7 @@ export async function fetchOwnedRepoExternalEvents(
         events.push({
           id: ev.id,
           type: ev.type,
+          category: 'owned_repo_changes',
           actorLogin,
           repoFullName: repo,
           createdAt: ev.created_at,
@@ -449,6 +488,7 @@ export async function fetchOwnedRepoExternalEvents(
         events.push({
           id: ev.id,
           type: ev.type,
+          category: 'owned_repo_changes',
           actorLogin,
           repoFullName: repo,
           createdAt: ev.created_at,
@@ -462,6 +502,7 @@ export async function fetchOwnedRepoExternalEvents(
         events.push({
           id: ev.id,
           type: ev.type,
+          category: 'owned_repo_changes',
           actorLogin,
           repoFullName: repo,
           createdAt: ev.created_at,
@@ -474,17 +515,106 @@ export async function fetchOwnedRepoExternalEvents(
         events.push({
           id: ev.id,
           type: ev.type,
+          category: 'owned_repo_changes',
           actorLogin,
           repoFullName: repo,
           createdAt: ev.created_at,
           summary: `${actorLogin} commented on #${ev.payload.issue.number}: ${ev.payload.issue.title ?? ''}`,
           url: ev.payload.comment?.html_url ?? ev.payload.issue.html_url ?? `https://github.com/${repo}`
         });
+      } else if (ev.type === 'PullRequestReviewEvent' && ev.payload?.pull_request?.number) {
+        const state = (ev.payload.review?.state ?? 'reviewed').toLowerCase().replace(/_/g, ' ');
+        events.push({
+          id: ev.id,
+          type: ev.type,
+          category: 'owned_repo_changes',
+          actorLogin,
+          repoFullName: repo,
+          createdAt: ev.created_at,
+          summary: `${actorLogin} reviewed PR #${ev.payload.pull_request.number} (${state}): ${ev.payload.pull_request.title ?? ''}`,
+          url:
+            ev.payload.review?.html_url ??
+            ev.payload.pull_request.html_url ??
+            `https://github.com/${repo}/pull/${ev.payload.pull_request.number}`
+        });
+      } else if (ev.type === 'PullRequestReviewCommentEvent' && ev.payload?.pull_request?.number) {
+        events.push({
+          id: ev.id,
+          type: ev.type,
+          category: 'owned_repo_changes',
+          actorLogin,
+          repoFullName: repo,
+          createdAt: ev.created_at,
+          summary: `${actorLogin} commented on PR #${ev.payload.pull_request.number} diff`,
+          url:
+            ev.payload.comment?.html_url ??
+            ev.payload.pull_request.html_url ??
+            `https://github.com/${repo}/pull/${ev.payload.pull_request.number}`
+        });
+      } else if (ev.type === 'CommitCommentEvent') {
+        const sha = ev.payload?.comment?.commit_id?.slice(0, 7) ?? 'commit';
+        events.push({
+          id: ev.id,
+          type: ev.type,
+          category: 'owned_repo_changes',
+          actorLogin,
+          repoFullName: repo,
+          createdAt: ev.created_at,
+          summary: `${actorLogin} commented on commit ${sha}`,
+          url: ev.payload?.comment?.html_url ?? `https://github.com/${repo}`
+        });
+      } else if (ev.type === 'ReleaseEvent' && ev.payload?.release) {
+        const tag = ev.payload.release.tag_name ?? ev.payload.release.name ?? 'release';
+        const action = ev.payload.action ?? 'published';
+        events.push({
+          id: ev.id,
+          type: ev.type,
+          category: 'repo_community',
+          actorLogin,
+          repoFullName: repo,
+          createdAt: ev.created_at,
+          summary: `${actorLogin} ${action} release \`${tag}\` in ${repo}`,
+          url: ev.payload.release.html_url ?? `https://github.com/${repo}/releases`
+        });
+      } else if (ev.type === 'ForkEvent') {
+        const forkName = ev.payload?.forkee?.full_name ?? '';
+        events.push({
+          id: ev.id,
+          type: ev.type,
+          category: 'repo_community',
+          actorLogin,
+          repoFullName: repo,
+          createdAt: ev.created_at,
+          summary: `${actorLogin} forked ${repo}${forkName ? ` → \`${forkName}\`` : ''}`,
+          url: ev.payload?.forkee?.html_url ?? `https://github.com/${repo}/forks`
+        });
+      } else if (ev.type === 'CreateEvent' && ev.payload?.ref_type) {
+        events.push({
+          id: ev.id,
+          type: ev.type,
+          category: 'repo_community',
+          actorLogin,
+          repoFullName: repo,
+          createdAt: ev.created_at,
+          summary: `${actorLogin} created ${ev.payload.ref_type} \`${ev.payload.ref ?? ''}\` in ${repo}`,
+          url: `https://github.com/${repo}`
+        });
+      } else if (ev.type === 'DeleteEvent' && ev.payload?.ref_type) {
+        events.push({
+          id: ev.id,
+          type: ev.type,
+          category: 'repo_community',
+          actorLogin,
+          repoFullName: repo,
+          createdAt: ev.created_at,
+          summary: `${actorLogin} deleted ${ev.payload.ref_type} \`${ev.payload.ref ?? ''}\` in ${repo}`,
+          url: `https://github.com/${repo}`
+        });
       }
     }
   }
 
-  return { events, updatedEtags };
+  return { events, updatedEtags, nextCursor };
 }
 
 export interface FailedWorkflowAlert {
@@ -594,4 +724,56 @@ export async function fetchDependabotAlerts(
   }
 
   return { scopeMissing, alerts };
+}
+
+export interface SecretScanningAlertItem {
+  id: string;
+  repoFullName: string;
+  secretType: string;
+  url: string;
+  createdAt: string;
+}
+
+export async function fetchSecretScanningAlerts(
+  token: string,
+  repoFullNames: string[],
+  budget?: SubrequestBudget,
+  startIndex = 0
+): Promise<SecretScanningAlertItem[]> {
+  const alerts: SecretScanningAlertItem[] = [];
+  const { slice } = sliceRoundRobin(repoFullNames, startIndex, 3);
+
+  for (const repo of slice) {
+    if (budget && !budget.hasRemaining(2)) break;
+    budget?.consume(1);
+
+    const res = await fetch(
+      `${GITHUB_API_BASE}/repos/${repo}/secret-scanning/alerts?state=open&per_page=5`,
+      { headers: githubHeaders(token) }
+    );
+    if (res.status === 401 || res.status === 403 || res.status === 404) {
+      continue;
+    }
+    if (!res.ok) continue;
+
+    const raw = (await res.json()) as Array<{
+      number: number;
+      secret_type_display_name?: string;
+      secret_type?: string;
+      html_url?: string;
+      created_at?: string;
+    }>;
+
+    for (const a of Array.isArray(raw) ? raw : []) {
+      alerts.push({
+        id: `${repo}#${a.number}`,
+        repoFullName: repo,
+        secretType: a.secret_type_display_name ?? a.secret_type ?? 'Exposed Secret',
+        url: a.html_url ?? `https://github.com/${repo}/security/secret-scanning`,
+        createdAt: a.created_at ?? new Date().toISOString()
+      });
+    }
+  }
+
+  return alerts;
 }

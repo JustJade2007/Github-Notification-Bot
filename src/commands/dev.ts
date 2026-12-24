@@ -14,6 +14,7 @@ import {
   buildDevReminderPanel,
   buildDevSettingsPanel,
   buildDevSetupPanel,
+  buildDevSetupWizard,
   buildDevTodoPanel,
   type DevDashboardTab
 } from './devUi.js';
@@ -96,13 +97,27 @@ export const devCommand: CommandHandler = {
       }
 
       const dmCfg = scope.isDm ? guildConfig : await ctx.db.getGuildConfig(`dm:${actor.userId}`);
+      const hasImportableDmPat = Boolean(dmCfg?.githubTokenEnc && !profile.githubTokenEnc);
+      if (!profile.setupCompleted) {
+        return ephemeralMessage(
+          buildDevSetupWizard({
+            step: 1,
+            profile,
+            guildConfig,
+            serverSettings,
+            isDm: scope.isDm,
+            hasImportableDmPat,
+            notice
+          })
+        );
+      }
       return ephemeralMessage(
         buildDevSetupPanel({
           profile,
           guildConfig,
           serverSettings,
           isDm: scope.isDm,
-          hasImportableDmPat: Boolean(dmCfg?.githubTokenEnc && !profile.githubTokenEnc),
+          hasImportableDmPat,
           notice
         })
       );

@@ -2,6 +2,18 @@
 
 All notable changes to this project will be documented in this file.
 
+## [1.0.25] - 2026-12-24
+
+### Added
+- **Automated Repo Maintainer Notifications & First-Time `/dev setup` Walkthrough** (`migrations/0013_dev_maintainer_automation.sql`, `src/github/devClient.ts`, `src/github/devPoller.ts`, `src/commands/dev.ts`, `src/commands/devUi.ts`):
+  - **All-OFF Default + Guided First-Time Walkthrough**: New Developer Mode profiles start with all 9 automated notification categories and auto due-date alerts **OFF** by default, launching a 3-step `/dev setup` walkthrough (1. GitHub PAT, Timezone & Channel; 2. 9-Category Maintainer Alert Picker with `Enable All Recommended` / `Turn All Off`; 3. Due-Date Lead Times, Auto-Remind Targets & Daily Digest Hour).
+  - **PR Lifecycle Alerts** (`pr_lifecycle`): Automatic alerts for PRs ready to merge (`APPROVED` + passing CI + mergeable), merge conflicts (`CONFLICTING`), and changes requested — powered by a 30-minute background GraphQL refresh (0 extra REST calls).
+  - **Extended Repo & Community Events** (`owned_repo_changes` & `repo_community`): Round-robin ETag-cached polling for PR code reviews, inline review comments, commit comments, releases, forks, and branch/tag creations/deletions (excluding your own actions).
+  - **Secret Scanning Alerts** (`security_alerts`): Polls GitHub Secret Scanning open alerts alongside Dependabot alerts (graceful `403`/`404` skip).
+  - **Stale & Overdue Hygiene** (`stale_hygiene`): Weekly deduplicated nudges for PRs awaiting your review >= 48 hours and stale open PRs >= 7 days.
+  - **Daily Maintainer Digest** (`daily_digest`): Once-daily morning briefing in your configured timezone summarizing ready PRs, conflicts, pending reviews, in-progress issues, and due/overdue todos (skipped when 0 actionable items).
+  - **Silent First-Run Baseline**: Scheduled first poll quietly records baseline state/ETags so activating Developer Mode never floods you with historical alerts.
+
 ## [1.0.24] - 2026-12-23
 
 ### Added

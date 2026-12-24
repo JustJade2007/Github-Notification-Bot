@@ -2,6 +2,7 @@ import type { BotDatabase } from '../db/database.js';
 import { DevDatabase } from '../db/devDatabase.js';
 import type {
   DevDashboardSnapshot,
+  DevDashboardWorkItem,
   DevNotificationCategory,
   DevProfile,
   DevReminder,
@@ -26,7 +27,8 @@ import {
   fetchDeveloperDashboard,
   fetchDeveloperNotifications,
   fetchFailedWorkflowRuns,
-  fetchOwnedRepoExternalEvents
+  fetchOwnedRepoExternalEvents,
+  fetchSecretScanningAlerts
 } from './devClient.js';
 
 export interface DevPollCycleSummary {
@@ -44,9 +46,12 @@ interface PendingDevAlert {
   url: string;
   color: number;
   timestamp: string;
+  components?: unknown[];
 }
 
 const DAY_MS = 24 * 60 * 60 * 1000;
+const HOUR_MS = 60 * 60 * 1000;
+const BACKGROUND_GRAPHQL_REFRESH_MS = 30 * 60 * 1000;
 
 const DUE_OFFSET_MS: Record<DueReminderOffset, number> = {
   '0m': 0,
@@ -65,6 +70,52 @@ const DUE_OFFSET_LABELS: Record<DueReminderOffset, string> = {
   '3d': 'Due in 3 days',
   '7d': 'Due in 7 days'
 };
+
+function getIsoWeekKey(date: Date): string {
+  const d = new Date(Date.UTC(date.getUTCFullYear(), date.getUTCMonth(), date.getUTCDate()));
+  const dayNum = d.getUTCDay() || 7;
+  d.setUTCDate(d.getUTCDate() + 4 - dayNum);
+  const yearStart = new Date(Date.UTC(d.getUTCFullYear(), 0, 1));
+  const weekNo = Math.ceil(((d.getTime() - yearStart.getTime()) / DAY_MS + 1) / 7);
+  return `${d.getUTCFullYear()}-W${String(weekNo).padStart(2, '0')}`;
+}
+
+function getLocalDateAndHour(now: Date, timeZone: string): { dateStr: string; hour: number } {
+  try {
+    const parts = new Intl.DateTimeFormat('en-CA', {
+      timeZone: timeZone || 'UTC',
+      hour12: false,
+      year: 'numeric',
+      month: '2-digit',
+      day: '2-digit',
+      hour: '2-digit'
+    }).formatToParts(now);
+    const get = (t: string): string => parts.find((p) => p.type === t)?.value ?? '00';
+    const rawHour = Number.parseInt(get('hour'), 10);
+    return {
+      dateStr: `${get('year')}-${get('month')}-${get('day')}`,
+      hour: rawHour === 24 ? 0 : rawHour
+    };
+  } catch {
+    return {
+      dateStr: now.toISOString().slice(0, 10),
+      hour: now.getUTCHours()
+    };
+  }
+}
+
+function dedupeWorkItems(items: DevDashboardWorkItem[]): DevDashboardWorkItem[] {
+  const seen = new Set<string>();
+  const out: DevDashboardWorkItem[] = [];
+  for (const item of items) {
+    const key = `${item.kind}:${item.repoFullName}#${item.number}`;
+    if (!seen.has(key)) {
+      seen.add(key);
+      out.push(item);
+    }
+  }
+  return out;
+}
 
 function advanceRecurrence(iso: string, mode: 'daily' | 'weekly'): string {
   const base = Date.parse(iso);
@@ -227,7 +278,13 @@ export class DeveloperPoller {
         if (!budget.hasRemaining(4)) break;
 
         try {
-          const sent = await this.pollDeveloperProfile(profile, encryptionKey, budget, options.guildId);
+          const sent = await this.pollDeveloperProfile(
+            profile,
+            encryptionKey,
+            budget,
+            options.guildId,
+            Boolean(options.force)
+          );
           profilesPolled += 1;
           devNotificationsSent += sent;
         } catch (err) {
@@ -349,10 +406,14 @@ export class DeveloperPoller {
     profile: DevProfile,
     encryptionKey: CryptoKey,
     budget: SubrequestBudget,
-    scopedGuildId?: string
+    scopedGuildId?: string,
+    force = false
   ): Promise<number> {
     const token = await decryptSecret(profile.githubTokenEnc!, encryptionKey);
     const alerts: PendingDevAlert[] = [];
+    const isSilentBaseline = !profile.lastPolledAt && !force;
+    const now = new Date();
+    const nowMs = now.getTime();
 
     // 1. ETag-cached GitHub /notifications
     let notifEtag = profile.notificationsEtag;
@@ -410,38 +471,57 @@ export class DeveloperPoller {
       }
     }
 
-    // Determine owned repos from cached dashboard (or fetch once if absent)
-    let ownedRepos: string[] = [];
+    // 2. Load or background-refresh GraphQL dashboard snapshot (30-min cadence, 1 API call)
+    let snapshot: DevDashboardSnapshot | null = null;
     if (profile.dashboardCacheJson) {
       try {
-        const snap = JSON.parse(profile.dashboardCacheJson) as DevDashboardSnapshot;
-        ownedRepos = snap.repos.map((r) => r.nameWithOwner);
+        snapshot = JSON.parse(profile.dashboardCacheJson) as DevDashboardSnapshot;
       } catch {
-        ownedRepos = [];
+        snapshot = null;
       }
-    } else if (
-      (profile.notifyOwnedRepoChanges || profile.notifyCiFailures || profile.notifySecurityAlerts) &&
+    }
+    const needsGraphQl =
+      profile.notifyOwnedRepoChanges ||
+      profile.notifyRepoCommunity ||
+      profile.notifyCiFailures ||
+      profile.notifySecurityAlerts ||
+      profile.notifyPrLifecycle ||
+      profile.notifyStaleHygiene ||
+      profile.notifyDailyDigest;
+    const cacheAgeMs = profile.dashboardCachedAt ? nowMs - Date.parse(profile.dashboardCachedAt) : Infinity;
+
+    if (
+      needsGraphQl &&
+      (!snapshot || Number.isNaN(cacheAgeMs) || cacheAgeMs >= BACKGROUND_GRAPHQL_REFRESH_MS) &&
       budget.hasRemaining(4)
     ) {
-      const snap = await fetchDeveloperDashboard(token, budget);
-      await this.devDb.updateDashboardCache(profile.userId, snap);
-      ownedRepos = snap.repos.map((r) => r.nameWithOwner);
-      if (!profile.githubLogin && snap.login) {
-        await this.devDb.upsertProfile(profile.userId, { githubLogin: snap.login });
+      snapshot = await fetchDeveloperDashboard(token, budget);
+      await this.devDb.updateDashboardCache(profile.userId, snapshot);
+      if (!profile.githubLogin && snapshot.login) {
+        await this.devDb.upsertProfile(profile.userId, { githubLogin: snapshot.login });
       }
     }
 
-    // 2. Owned repo external changes (excluding self)
+    const ownedRepos = snapshot ? snapshot.repos.map((r) => r.nameWithOwner) : [];
+
+    // 3. Owned repo external changes & community events (excluding self, round-robin)
     let updatedRepoEtags = profile.repoEventsEtags;
-    if (profile.notifyOwnedRepoChanges && ownedRepos.length > 0 && profile.githubLogin) {
+    let nextRepoCursor = profile.repoPollCursor;
+    if (
+      (profile.notifyOwnedRepoChanges || profile.notifyRepoCommunity) &&
+      ownedRepos.length > 0 &&
+      profile.githubLogin
+    ) {
       const extRes = await fetchOwnedRepoExternalEvents(
         token,
         profile.githubLogin,
         ownedRepos,
         profile.repoEventsEtags,
-        budget
+        budget,
+        profile.repoPollCursor
       );
       updatedRepoEtags = extRes.updatedEtags;
+      nextRepoCursor = extRes.nextCursor;
 
       for (const ev of extRes.events) {
         if (ev.closedKind && ev.closedNumber) {
@@ -453,22 +533,28 @@ export class DeveloperPoller {
           );
         }
 
+        if (ev.category === 'owned_repo_changes' && !profile.notifyOwnedRepoChanges) continue;
+        if (ev.category === 'repo_community' && !profile.notifyRepoCommunity) continue;
+
         const dedupeKey = `repoev:${ev.id}`;
         if (await this.devDb.hasSeenNotification(profile.userId, dedupeKey)) continue;
 
         alerts.push({
           dedupeKey,
-          category: 'owned_repo_changes',
-          title: `📦 Repo Activity: ${ev.repoFullName}`,
+          category: ev.category,
+          title:
+            ev.category === 'repo_community'
+              ? `🌟 Repo Community: ${ev.repoFullName}`
+              : `📦 Repo Activity: ${ev.repoFullName}`,
           description: `${ev.summary}\n[View on GitHub](${ev.url})`,
           url: ev.url,
-          color: 0x2ecc71,
+          color: ev.category === 'repo_community' ? 0x9b59b6 : 0x2ecc71,
           timestamp: ev.createdAt
         });
       }
     }
 
-    // 3. Failed CI runs on owned repos
+    // 4. Failed CI runs on owned repos
     if (profile.notifyCiFailures && ownedRepos.length > 0 && budget.hasRemaining(2)) {
       const failedRuns = await fetchFailedWorkflowRuns(
         token,
@@ -492,7 +578,7 @@ export class DeveloperPoller {
       }
     }
 
-    // 4. Dependabot / security alerts (graceful 403 skip)
+    // 5. Dependabot & Secret Scanning alerts (graceful 403/404 skip)
     let securityScopeMissing = profile.securityScopeMissing;
     if (profile.notifySecurityAlerts && ownedRepos.length > 0 && budget.hasRemaining(2)) {
       const sec = await fetchDependabotAlerts(token, ownedRepos, budget);
@@ -511,10 +597,216 @@ export class DeveloperPoller {
           timestamp: alert.createdAt
         });
       }
+
+      if (budget.hasRemaining(2)) {
+        const secretAlerts = await fetchSecretScanningAlerts(
+          token,
+          ownedRepos,
+          budget,
+          profile.repoPollCursor
+        );
+        for (const alert of secretAlerts) {
+          const dedupeKey = `secret:${alert.id}`;
+          if (await this.devDb.hasSeenNotification(profile.userId, dedupeKey)) continue;
+
+          alerts.push({
+            dedupeKey,
+            category: 'security_alerts',
+            title: `🚨 Secret Scanning Alert: ${alert.repoFullName}`,
+            description: `Exposed secret detected: **${alert.secretType}**\n[View Secret Alert](${alert.url})`,
+            url: alert.url,
+            color: 0xe74c3c,
+            timestamp: alert.createdAt
+          });
+        }
+      }
+    }
+
+    // 6. PR Lifecycle alerts (0 extra API calls from GraphQL snapshot)
+    if (profile.notifyPrLifecycle && snapshot) {
+      const myPrs = dedupeWorkItems([...(snapshot.authoredPrs ?? []), ...snapshot.assignedPrs]);
+      for (const pr of myPrs) {
+        if (
+          !pr.isDraft &&
+          pr.reviewDecision === 'APPROVED' &&
+          pr.ciState === 'SUCCESS' &&
+          pr.mergeable !== 'CONFLICTING'
+        ) {
+          const dedupeKey = `prlife:ready:${pr.repoFullName}#${pr.number}`;
+          if (!(await this.devDb.hasSeenNotification(profile.userId, dedupeKey))) {
+            alerts.push({
+              dedupeKey,
+              category: 'pr_lifecycle',
+              title: `✅ PR Ready to Merge: ${pr.repoFullName}#${pr.number}`,
+              description: `**[${pr.title}](${pr.url})**\nApproved with passing CI checks and no merge conflicts.`,
+              url: pr.url,
+              color: 0x2ecc71,
+              timestamp: pr.updatedAt
+            });
+          }
+        }
+
+        if (pr.mergeable === 'CONFLICTING') {
+          const dedupeKey = `prlife:conflict:${pr.repoFullName}#${pr.number}`;
+          if (!(await this.devDb.hasSeenNotification(profile.userId, dedupeKey))) {
+            alerts.push({
+              dedupeKey,
+              category: 'pr_lifecycle',
+              title: `⚠️ Merge Conflict: ${pr.repoFullName}#${pr.number}`,
+              description: `**[${pr.title}](${pr.url})** has merge conflicts that need resolving.`,
+              url: pr.url,
+              color: 0xe74c3c,
+              timestamp: pr.updatedAt
+            });
+          }
+        }
+
+        if (pr.reviewDecision === 'CHANGES_REQUESTED') {
+          const dedupeKey = `prlife:changes:${pr.repoFullName}#${pr.number}:${pr.updatedAt}`;
+          if (!(await this.devDb.hasSeenNotification(profile.userId, dedupeKey))) {
+            alerts.push({
+              dedupeKey,
+              category: 'pr_lifecycle',
+              title: `📝 Changes Requested: ${pr.repoFullName}#${pr.number}`,
+              description: `A reviewer requested changes on **[${pr.title}](${pr.url})**.`,
+              url: pr.url,
+              color: 0xf39c12,
+              timestamp: pr.updatedAt
+            });
+          }
+        }
+      }
+    }
+
+    // 7. Stale & Overdue Hygiene alerts (0 extra API calls, deduplicated weekly)
+    if (profile.notifyStaleHygiene && snapshot) {
+      const weekKey = getIsoWeekKey(now);
+      const stalePrMs = Math.max(1, profile.staleDaysThreshold) * DAY_MS;
+
+      for (const rev of snapshot.reviewRequestedPrs) {
+        const updatedMs = Date.parse(rev.updatedAt);
+        if (!Number.isNaN(updatedMs) && nowMs - updatedMs >= 48 * HOUR_MS) {
+          const dedupeKey = `stale:review:${rev.repoFullName}#${rev.number}:${weekKey}`;
+          if (!(await this.devDb.hasSeenNotification(profile.userId, dedupeKey))) {
+            const hrs = Math.floor((nowMs - updatedMs) / HOUR_MS);
+            alerts.push({
+              dedupeKey,
+              category: 'stale_hygiene',
+              title: `⏳ Pending Review (${hrs}h): ${rev.repoFullName}#${rev.number}`,
+              description: `**[${rev.title}](${rev.url})** has been awaiting your review since <t:${Math.floor(updatedMs / 1000)}:R>.`,
+              url: rev.url,
+              color: 0xf39c12,
+              timestamp: rev.updatedAt
+            });
+          }
+        }
+      }
+
+      const myPrs = dedupeWorkItems([...(snapshot.authoredPrs ?? []), ...snapshot.assignedPrs]);
+      for (const pr of myPrs) {
+        const updatedMs = Date.parse(pr.updatedAt);
+        if (!Number.isNaN(updatedMs) && nowMs - updatedMs >= stalePrMs) {
+          const dedupeKey = `stale:pr:${pr.repoFullName}#${pr.number}:${weekKey}`;
+          if (!(await this.devDb.hasSeenNotification(profile.userId, dedupeKey))) {
+            const days = Math.floor((nowMs - updatedMs) / DAY_MS);
+            alerts.push({
+              dedupeKey,
+              category: 'stale_hygiene',
+              title: `🕸️ Stale Open PR (${days}d): ${pr.repoFullName}#${pr.number}`,
+              description: `**[${pr.title}](${pr.url})** has had no activity for ${days} days.`,
+              url: pr.url,
+              color: 0x95a5a6,
+              timestamp: pr.updatedAt
+            });
+          }
+        }
+      }
+    }
+
+    // 8. Daily Maintainer Digest (0 extra API calls, once per local day)
+    let updatedDigestDate = profile.lastDigestDate;
+    if (profile.notifyDailyDigest && !isSilentBaseline) {
+      const { dateStr, hour } = getLocalDateAndHour(now, profile.timezone);
+      if (hour >= profile.dailyDigestHour && profile.lastDigestDate !== dateStr) {
+        updatedDigestDate = dateStr;
+        const myPrs = snapshot
+          ? dedupeWorkItems([...(snapshot.authoredPrs ?? []), ...snapshot.assignedPrs])
+          : [];
+        const readyCount = myPrs.filter(
+          (p) =>
+            !p.isDraft &&
+            p.reviewDecision === 'APPROVED' &&
+            p.ciState === 'SUCCESS' &&
+            p.mergeable !== 'CONFLICTING'
+        ).length;
+        const conflictCount = myPrs.filter((p) => p.mergeable === 'CONFLICTING').length;
+        const reviewCount = snapshot?.reviewRequestedPrs.length ?? 0;
+        const inProgressCount = snapshot
+          ? dedupeWorkItems([...snapshot.assignedIssues, ...(snapshot.activeIssues ?? [])]).filter(
+              (i) => i.isInProgress
+            ).length
+          : 0;
+        const pendingTodos = await this.devDb.listPendingTodosForUser(
+          profile.userId,
+          scopedGuildId ?? null
+        );
+        const overdueTodos = pendingTodos.filter(
+          (t) => t.dueAt && !Number.isNaN(Date.parse(t.dueAt)) && Date.parse(t.dueAt) < nowMs
+        ).length;
+
+        const actionableTotal =
+          readyCount + conflictCount + reviewCount + inProgressCount + pendingTodos.length;
+
+        if (actionableTotal > 0) {
+          const summaryLines = [
+            readyCount > 0 ? `• ✅ **${readyCount}** PR(s) ready to merge` : null,
+            conflictCount > 0 ? `• ⚠️ **${conflictCount}** PR(s) with merge conflicts` : null,
+            reviewCount > 0 ? `• 👀 **${reviewCount}** PR(s) awaiting your review` : null,
+            inProgressCount > 0 ? `• 🚧 **${inProgressCount}** in-progress issue(s)` : null,
+            pendingTodos.length > 0
+              ? `• 📝 **${pendingTodos.length}** pending todo(s)${overdueTodos > 0 ? ` (**${overdueTodos}** overdue)` : ''}`
+              : null
+          ].filter(Boolean);
+
+          alerts.push({
+            dedupeKey: `digest:${dateStr}`,
+            category: 'daily_digest',
+            title: `☀️ Daily Maintainer Briefing (${dateStr})`,
+            description: summaryLines.join('\n'),
+            url: 'https://github.com/notifications',
+            color: 0x5865f2,
+            timestamp: now.toISOString(),
+            components: [
+              {
+                type: ComponentType.ACTION_ROW,
+                components: [
+                  {
+                    type: ComponentType.BUTTON,
+                    style: ButtonStyle.PRIMARY,
+                    custom_id: 'dev:nav:dash:tasks',
+                    label: 'Open Dashboard'
+                  },
+                  {
+                    type: ComponentType.BUTTON,
+                    style: ButtonStyle.SECONDARY,
+                    custom_id: 'dev:nav:todo',
+                    label: 'Open Todo Lists'
+                  }
+                ]
+              }
+            ]
+          });
+        }
+      }
     }
 
     let sentCount = 0;
-    if (alerts.length > 0) {
+    if (isSilentBaseline) {
+      // Quiet first run: record baseline without flooding historical alerts
+      for (const alert of alerts) {
+        await this.devDb.markSeenNotification(profile.userId, alert.dedupeKey);
+      }
+    } else if (alerts.length > 0) {
       const serverTargets = (await this.devDb.listServerSettingsForUser(profile.userId)).filter(
         (s) => !scopedGuildId || s.guildId === scopedGuildId
       );
@@ -531,7 +823,7 @@ export class DeveloperPoller {
           description: alert.description,
           url: alert.url,
           timestamp: alert.timestamp,
-          footer: { text: 'Developer Mode • Personal Account Alert' }
+          footer: { text: 'Developer Mode • Automated Maintainer Alert' }
         };
 
         let delivered = false;
@@ -546,6 +838,7 @@ export class DeveloperPoller {
               {
                 content: ping.content,
                 embeds: [embed],
+                components: alert.components,
                 allowed_mentions: ping.allowedMentions
               },
               { maxRetries: 1, onSubrequest: () => budget.consume(1) }
@@ -565,7 +858,7 @@ export class DeveloperPoller {
           await sendDirectMessage(
             this.env.DISCORD_TOKEN,
             dmChannelId,
-            { embeds: [embed] },
+            { embeds: [embed], components: alert.components },
             { maxRetries: 1, onSubrequest: () => budget.consume(1) }
           );
           delivered = true;
@@ -583,8 +876,10 @@ export class DeveloperPoller {
       notificationsLastModified: notifLastModified,
       repoEventsEtags: updatedRepoEtags,
       lastNotificationAt: newestNotifAt,
-      lastPolledAt: new Date().toISOString(),
-      securityScopeMissing
+      lastPolledAt: now.toISOString(),
+      securityScopeMissing,
+      lastDigestDate: updatedDigestDate,
+      repoPollCursor: nextRepoCursor
     });
 
     return sentCount;
