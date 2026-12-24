@@ -87,7 +87,7 @@ query DeveloperDashboard {
         updatedAt
         repository { nameWithOwner }
         labels(first: 5) { nodes { name } }
-        milestone { title }
+        milestone { title dueOn }
       }
     }
   }
@@ -102,7 +102,7 @@ query DeveloperDashboard {
         reviewDecision
         repository { nameWithOwner }
         labels(first: 5) { nodes { name } }
-        milestone { title }
+        milestone { title dueOn }
       }
     }
   }
@@ -117,7 +117,7 @@ query DeveloperDashboard {
         reviewDecision
         repository { nameWithOwner }
         labels(first: 5) { nodes { name } }
-        milestone { title }
+        milestone { title dueOn }
       }
     }
   }
@@ -152,7 +152,7 @@ interface GraphQlWorkNode {
   reviewDecision?: string | null;
   repository?: { nameWithOwner: string };
   labels?: { nodes: Array<{ name: string } | null> };
-  milestone?: { title: string } | null;
+  milestone?: { title: string; dueOn?: string | null } | null;
 }
 
 function mapWorkNodes(
@@ -172,7 +172,8 @@ function mapWorkNodes(
       isDraft: n.isDraft,
       reviewDecision: n.reviewDecision ?? null,
       labels: (n.labels?.nodes ?? []).map((l) => l?.name).filter((x): x is string => Boolean(x)),
-      milestoneTitle: n.milestone?.title ?? null
+      milestoneTitle: n.milestone?.title ?? null,
+      milestoneDueOn: n.milestone?.dueOn ?? null
     });
   }
   return items;

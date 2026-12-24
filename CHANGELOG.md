@@ -2,6 +2,14 @@
 
 All notable changes to this project will be documented in this file.
 
+## [1.0.20] - 2026-12-23
+
+### Added
+- **Click-and-Set Default Due-Date Alerts & 1-Click Quick Reminders** (`migrations/0012_dev_default_reminders.sql`, `src/commands/devUi.ts`, `src/github/devPoller.ts`, `src/github/devClient.ts`):
+  - Added click-and-set multi-select dropdowns in `/dev reminder` for default due-date lead times (`At due time`, `15m`, `1h`, `24h`, `3d`, `7d`) and auto-remind targets (`Todos with due dates`, `Milestones with due dates`, `Assigned GitHub Issues & PRs`).
+  - Replaced multi-field reminder modals on Todos and Dashboard Issues/PRs with a **1-Click Quick Reminder** preset picker (`+15m`, `+1h`, `+3h`, `Tomorrow 9am`, `1h/24h before due`, plus optional `Custom...`).
+  - Extended `DeveloperPoller` to automatically fire deduplicated due-date alerts for todos, milestones, and assigned GitHub issues/PRs with milestone due dates.
+
 ## [1.0.19] - 2026-12-23
 
 ### Fixed

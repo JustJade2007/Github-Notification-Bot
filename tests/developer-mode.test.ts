@@ -715,7 +715,7 @@ describe('Developer Mode (BETA)', () => {
       'dev:ms:new_btn',
       'dev:todo:new_list_btn',
       'dev:todo:new_item_btn:1',
-      'dev:todo:rem_btn:1:1',
+      'dev:qrem_custom:todo:1',
       'dev:rem:new_btn'
     ];
 
@@ -817,6 +817,166 @@ describe('Developer Mode (BETA)', () => {
     expect(created?.linkedPrNumber).toBe(12);
     expect(created?.priority).toBe('high');
     expect(created?.autoCompleteOnClose).toBe(true);
+
+    sqlite.close();
+  });
+
+  it('supports click-and-set default due-date notifications, 1-click quick reminders, and auto-fires alerts', async () => {
+    const sqlite = new Database(':memory:');
+    const d1 = createMockD1(sqlite);
+    const db = new BotDatabase(d1);
+    const devDb = new DevDatabase(d1);
+    const env = makeEnv();
+    const ctx: CommandContext = {
+      db,
+      github: new GitHubClient(),
+      env,
+      executionCtx: makeExecutionCtx()
+    };
+
+    const userId = '111111111111111111';
+    const guildId = 'guild-auto';
+    await db.ensureGuildConfig(guildId, 120);
+    await devDb.upsertProfile(userId, { enabled: true });
+    await devDb.upsertServerSettings(guildId, userId, {
+      enabled: true,
+      defaultChannelId: 'chan-auto'
+    });
+
+    // Click-and-set default due-date offsets and auto targets
+    const offsetRes = await handleDevComponent(
+      {
+        id: 'i-off',
+        application_id: 'app',
+        type: InteractionType.MESSAGE_COMPONENT,
+        token: 'tok',
+        guild_id: guildId,
+        member: { user: { id: userId, username: 'dev' }, roles: [], permissions: String(1n << 3n) },
+        data: { id: 'c', name: 'dev', custom_id: 'dev:rem:due_offsets', values: ['24h', '1h'] }
+      } as APIInteraction,
+      ctx
+    );
+    expect(offsetRes.status).toBe(200);
+
+    const targetsRes = await handleDevComponent(
+      {
+        id: 'i-tgt',
+        application_id: 'app',
+        type: InteractionType.MESSAGE_COMPONENT,
+        token: 'tok',
+        guild_id: guildId,
+        member: { user: { id: userId, username: 'dev' }, roles: [], permissions: String(1n << 3n) },
+        data: {
+          id: 'c',
+          name: 'dev',
+          custom_id: 'dev:rem:auto_targets',
+          values: ['todos', 'milestones', 'issues']
+        }
+      } as APIInteraction,
+      ctx
+    );
+    expect(targetsRes.status).toBe(200);
+
+    const updatedProfile = await devDb.getProfile(userId);
+    expect(updatedProfile?.defaultDueOffsets).toEqual(['24h', '1h']);
+    expect(updatedProfile?.autoRemindTodos).toBe(true);
+    expect(updatedProfile?.autoRemindIssues).toBe(true);
+
+    // 1-Click Quick Remind on a Todo (no modal text boxes!)
+    const list = await devDb.createTodoList({
+      ownerUserId: userId,
+      guildId: null,
+      visibility: 'personal',
+      name: 'Work'
+    });
+    const soonIso = new Date(Date.now() + 2 * 60 * 60 * 1000).toISOString();
+    const todo = await devDb.createTodo({
+      listId: list.id,
+      creatorUserId: userId,
+      title: 'Review PR #99',
+      dueAt: soonIso
+    });
+
+    const pickerRes = await handleDevComponent(
+      {
+        id: 'i-pick',
+        application_id: 'app',
+        type: InteractionType.MESSAGE_COMPONENT,
+        token: 'tok',
+        guild_id: guildId,
+        member: { user: { id: userId, username: 'dev' }, roles: [], permissions: String(1n << 3n) },
+        data: { id: 'c', name: 'dev', custom_id: `dev:todo:rem_btn:${list.id}:${todo.id}` }
+      } as APIInteraction,
+      ctx
+    );
+    const pickerJson = (await pickerRes.json()) as {
+      type: number;
+      data?: { components?: Array<{ components?: Array<{ custom_id?: string }> }> };
+    };
+    expect(pickerJson.type).toBe(InteractionResponseType.UPDATE_MESSAGE);
+    const pickerIds = (pickerJson.data?.components ?? [])
+      .flatMap((r) => r.components ?? [])
+      .map((c) => c.custom_id);
+    expect(pickerIds).toContain(`dev:qrem:todo:${todo.id}:1h`);
+
+    const qremRes = await handleDevComponent(
+      {
+        id: 'i-qrem',
+        application_id: 'app',
+        type: InteractionType.MESSAGE_COMPONENT,
+        token: 'tok',
+        guild_id: guildId,
+        member: { user: { id: userId, username: 'dev' }, roles: [], permissions: String(1n << 3n) },
+        data: { id: 'c', name: 'dev', custom_id: `dev:qrem:todo:${todo.id}:1h` }
+      } as APIInteraction,
+      ctx
+    );
+    expect(qremRes.status).toBe(200);
+    const rems = await devDb.listRemindersForUser(userId, guildId);
+    expect(rems.some((r) => r.todoId === todo.id && r.title === 'Review PR #99')).toBe(true);
+
+    // Seed cached dashboard with an assigned issue whose milestone is due in 30 minutes
+    const thirtyMinsIso = new Date(Date.now() + 30 * 60 * 1000).toISOString();
+    await devDb.updateDashboardCache(userId, {
+      login: 'JustJade2007',
+      fetchedAt: new Date().toISOString(),
+      repos: [],
+      assignedIssues: [
+        {
+          kind: 'issue',
+          number: 77,
+          title: 'Fix release script',
+          url: 'https://github.com/JustJade2007/Test/issues/77',
+          repoFullName: 'JustJade2007/Test',
+          updatedAt: new Date().toISOString(),
+          labels: [],
+          milestoneTitle: 'v1.1',
+          milestoneDueOn: thirtyMinsIso
+        }
+      ],
+      assignedPrs: [],
+      reviewRequestedPrs: [],
+      githubMilestones: []
+    });
+
+    const sentPayloads: Array<Record<string, unknown>> = [];
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
+      const url = typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url;
+      if (url.includes('/channels/chan-auto/messages')) {
+        sentPayloads.push(JSON.parse(String(init?.body ?? '{}')) as Record<string, unknown>);
+        return new Response(JSON.stringify({ id: 'm1' }), { status: 200 });
+      }
+      return new Response('{}', { status: 200 });
+    });
+
+    const poller = new DeveloperPoller(db, devDb, env);
+    const first = await poller.runDevPollCycle(new SubrequestBudget(40), { force: true });
+    // Todo due in 2h triggers 24h offset (1) + Issue due in 30m triggers 24h and 1h offsets (2) = 3
+    expect(first.remindersSent).toBe(3);
+
+    // Second run deduplicates all 3
+    const second = await poller.runDevPollCycle(new SubrequestBudget(40), { force: true });
+    expect(second.remindersSent).toBe(0);
 
     sqlite.close();
   });

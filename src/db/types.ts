@@ -219,6 +219,17 @@ export type DevNotificationCategory =
   | 'ci_failures'
   | 'security_alerts';
 
+export type DueReminderOffset = '0m' | '15m' | '1h' | '24h' | '3d' | '7d';
+
+export const ALL_DUE_REMINDER_OFFSETS: readonly DueReminderOffset[] = [
+  '0m',
+  '15m',
+  '1h',
+  '24h',
+  '3d',
+  '7d'
+] as const;
+
 export interface DevProfile {
   userId: string;
   enabled: boolean;
@@ -239,6 +250,10 @@ export interface DevProfile {
   dashboardCachedAt: string | null;
   dmChannelId: string | null;
   securityScopeMissing: boolean;
+  defaultDueOffsets: DueReminderOffset[];
+  autoRemindTodos: boolean;
+  autoRemindMilestones: boolean;
+  autoRemindIssues: boolean;
   createdAt: string;
   updatedAt: string;
 }
@@ -338,6 +353,7 @@ export interface DevDashboardWorkItem {
   reviewDecision?: string | null;
   labels: string[];
   milestoneTitle?: string | null;
+  milestoneDueOn?: string | null;
 }
 
 export interface DevDashboardGitHubMilestone {

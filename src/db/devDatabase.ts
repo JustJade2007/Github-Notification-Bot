@@ -8,6 +8,7 @@ import type {
   DevTodo,
   DevTodoList,
   DevVisibility,
+  DueReminderOffset,
   ReminderRepeatMode,
   ReminderStatus,
   TodoPriority,
@@ -34,6 +35,10 @@ interface DevProfileRow {
   dashboard_cached_at: string | null;
   dm_channel_id: string | null;
   security_scope_missing: number;
+  default_due_offsets_json?: string;
+  auto_remind_todos?: number;
+  auto_remind_milestones?: number;
+  auto_remind_issues?: number;
   created_at: string;
   updated_at: string;
 }
@@ -163,6 +168,12 @@ export class DevDatabase {
       dashboardCachedAt: row.dashboard_cached_at,
       dmChannelId: row.dm_channel_id,
       securityScopeMissing: row.security_scope_missing === 1,
+      defaultDueOffsets: row.default_due_offsets_json
+        ? safeJsonArray<DueReminderOffset>(row.default_due_offsets_json)
+        : ['24h'],
+      autoRemindTodos: (row.auto_remind_todos ?? 1) === 1,
+      autoRemindMilestones: (row.auto_remind_milestones ?? 1) === 1,
+      autoRemindIssues: (row.auto_remind_issues ?? 1) === 1,
       createdAt: row.created_at,
       updatedAt: row.updated_at
     };
@@ -294,6 +305,10 @@ export class DevDatabase {
       notifySecurityAlerts?: boolean;
       dmChannelId?: string | null;
       securityScopeMissing?: boolean;
+      defaultDueOffsets?: DueReminderOffset[];
+      autoRemindTodos?: boolean;
+      autoRemindMilestones?: boolean;
+      autoRemindIssues?: boolean;
     }
   ): Promise<DevProfile> {
     const current = await this.ensureProfile(userId, patch.enabled ?? true);
@@ -312,6 +327,10 @@ export class DevDatabase {
              notify_security_alerts = ?,
              dm_channel_id = ?,
              security_scope_missing = ?,
+             default_due_offsets_json = ?,
+             auto_remind_todos = ?,
+             auto_remind_milestones = ?,
+             auto_remind_issues = ?,
              updated_at = ?
          WHERE user_id = ?`
       )
@@ -327,11 +346,22 @@ export class DevDatabase {
         (patch.notifySecurityAlerts ?? current.notifySecurityAlerts) ? 1 : 0,
         patch.dmChannelId !== undefined ? patch.dmChannelId : current.dmChannelId,
         (patch.securityScopeMissing ?? current.securityScopeMissing) ? 1 : 0,
+        JSON.stringify(patch.defaultDueOffsets ?? current.defaultDueOffsets),
+        (patch.autoRemindTodos ?? current.autoRemindTodos) ? 1 : 0,
+        (patch.autoRemindMilestones ?? current.autoRemindMilestones) ? 1 : 0,
+        (patch.autoRemindIssues ?? current.autoRemindIssues) ? 1 : 0,
         now,
         userId
       )
       .run();
     return (await this.getProfile(userId))!;
+  }
+
+  async listAllEnabledProfiles(): Promise<DevProfile[]> {
+    const res = await this.db
+      .prepare('SELECT * FROM dev_profiles WHERE enabled = 1 ORDER BY user_id ASC')
+      .all<DevProfileRow>();
+    return res.results.map((r) => this.mapProfile(r));
   }
 
   async listEnabledProfiles(): Promise<DevProfile[]> {

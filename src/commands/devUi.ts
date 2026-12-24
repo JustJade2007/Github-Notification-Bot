@@ -1,5 +1,6 @@
 import { DevDatabase } from '../db/devDatabase.js';
 import {
+  ALL_DUE_REMINDER_OFFSETS,
   ALL_TODO_STAGES,
   type DevDashboardSnapshot,
   type DevNotificationCategory,
@@ -7,6 +8,7 @@ import {
   type DevServerSettings,
   type DevTodo,
   type DevVisibility,
+  type DueReminderOffset,
   type GuildConfig,
   type ReminderRepeatMode,
   type TodoPriority,
@@ -69,6 +71,15 @@ const CATEGORY_LABELS: Record<DevNotificationCategory, string> = {
   ci_failures: 'Failed CI / Workflows',
   security_alerts: 'Dependabot / Security Alerts'
 };
+
+const DUE_OFFSET_OPTIONS: Array<{ value: DueReminderOffset; label: string }> = [
+  { value: '0m', label: 'At due time' },
+  { value: '15m', label: '15 minutes before due' },
+  { value: '1h', label: '1 hour before due' },
+  { value: '24h', label: '24 hours before due' },
+  { value: '3d', label: '3 days before due' },
+  { value: '7d', label: '7 days before due' }
+];
 
 function getTimeZoneOffsetMs(date: Date, timeZone: string): number {
   try {
@@ -573,6 +584,38 @@ export async function buildDevDashboard(params: {
         ]
       });
     }
+
+    if (snapshot) {
+      const remindCandidates = [
+        ...(filterType === 'all' || filterType === 'prs' ? snapshot.assignedPrs : []),
+        ...(filterType === 'all' || filterType === 'issues' ? snapshot.assignedIssues : []),
+        ...(filterType === 'all' || filterType === 'review_requested'
+          ? snapshot.reviewRequestedPrs
+          : [])
+      ]
+        .filter((item) => filterRepo === 'all' || item.repoFullName === filterRepo)
+        .slice(0, 25);
+
+      if (remindCandidates.length > 0) {
+        components.push({
+          type: ComponentType.ACTION_ROW,
+          components: [
+            {
+              type: ComponentType.STRING_SELECT,
+              custom_id: 'dev:dash:remind_issue',
+              placeholder: '1-Click Remind: pick an Issue or PR',
+              options: remindCandidates.map((item) => ({
+                label: `${item.repoFullName}#${item.number}: ${item.title}`.slice(0, 100),
+                value: `${item.kind}:${item.repoFullName}#${item.number}`.slice(0, 100),
+                description: item.milestoneDueOn
+                  ? `Milestone due ${item.milestoneDueOn.slice(0, 10)}`
+                  : 'Click to pick reminder time'
+              }))
+            }
+          ]
+        });
+      }
+    }
   } else if (tab === 'milestones') {
     components.push({
       type: ComponentType.ACTION_ROW,
@@ -760,22 +803,40 @@ export async function buildDevReminderPanel(params: {
   userId: string;
   guildId: string | null;
   timezone: string;
+  profile?: DevProfile;
   selectedReminderId?: number;
   notice?: string;
 }) {
   const { devDb, userId, guildId, timezone, notice } = params;
+  const profile = params.profile ?? (await devDb.ensureProfile(userId, true));
   const reminders = await devDb.listRemindersForUser(userId, guildId);
   const active =
     (params.selectedReminderId
       ? reminders.find((r) => r.id === params.selectedReminderId)
       : reminders[0]) ?? null;
 
+  const autoTargets: string[] = [];
+  if (profile.autoRemindTodos) autoTargets.push('Todos');
+  if (profile.autoRemindMilestones) autoTargets.push('Milestones');
+  if (profile.autoRemindIssues) autoTargets.push('Assigned Issues/PRs');
+
   const lines: string[] = [];
   if (notice) lines.push(notice, '');
-  lines.push(`Timezone: \`${timezone}\``, '');
+  lines.push(
+    `**Timezone:** \`${timezone}\``,
+    `**Default Due Alerts:** ${
+      profile.defaultDueOffsets.length > 0
+        ? profile.defaultDueOffsets.map((o) => `\`${o}\``).join(', ')
+        : 'Off'
+    }`,
+    `**Auto-Remind For:** ${autoTargets.length > 0 ? autoTargets.join(', ') : 'None'}`,
+    ''
+  );
 
   if (reminders.length === 0) {
-    lines.push('No reminders scheduled yet. Click **New Reminder** to create one.');
+    lines.push(
+      'No manual reminders scheduled. Use the dropdowns below to configure automatic due-date alerts, or click **New Reminder**.'
+    );
   } else {
     for (const r of reminders.slice(0, 12)) {
       const marker = active?.id === r.id ? '👉 ' : '';
@@ -788,9 +849,9 @@ export async function buildDevReminderPanel(params: {
 
   const embed: APIEmbed = {
     color: 0x5865f2,
-    title: 'Developer Reminders',
+    title: 'Developer Reminders & Default Due Alerts',
     description: lines.join('\n').slice(0, 4000),
-    footer: { text: 'Supports +2h, 24h before due, YYYY-MM-DD HH:MM, and daily/weekly repeats' }
+    footer: { text: 'Click-and-set defaults fire automatically for due dates — no typing needed' }
   };
 
   const components: unknown[] = [];
@@ -812,6 +873,54 @@ export async function buildDevReminderPanel(params: {
       ]
     });
   }
+
+  components.push({
+    type: ComponentType.ACTION_ROW,
+    components: [
+      {
+        type: ComponentType.STRING_SELECT,
+        custom_id: 'dev:rem:due_offsets',
+        placeholder: 'Default due-date alert times (multi-select)',
+        min_values: 0,
+        max_values: DUE_OFFSET_OPTIONS.length,
+        options: DUE_OFFSET_OPTIONS.map((opt) => ({
+          label: opt.label,
+          value: opt.value,
+          default: profile.defaultDueOffsets.includes(opt.value)
+        }))
+      }
+    ]
+  });
+
+  components.push({
+    type: ComponentType.ACTION_ROW,
+    components: [
+      {
+        type: ComponentType.STRING_SELECT,
+        custom_id: 'dev:rem:auto_targets',
+        placeholder: 'Auto-remind on due dates for... (multi-select)',
+        min_values: 0,
+        max_values: 3,
+        options: [
+          {
+            label: 'Todos with due dates',
+            value: 'todos',
+            default: profile.autoRemindTodos
+          },
+          {
+            label: 'Milestones with due dates',
+            value: 'milestones',
+            default: profile.autoRemindMilestones
+          },
+          {
+            label: 'Assigned GitHub Issues & PRs (milestone due)',
+            value: 'issues',
+            default: profile.autoRemindIssues
+          }
+        ]
+      }
+    ]
+  });
 
   const btnRow: unknown[] = [
     {
@@ -847,6 +956,75 @@ export async function buildDevReminderPanel(params: {
   components.push(buildNavRow('rem'));
 
   return { embeds: [embed], components };
+}
+
+export function buildQuickRemindPanel(params: {
+  kind: 'todo' | 'issue' | 'pr';
+  targetKey: string;
+  label: string;
+  dueAt?: string | null;
+  backTarget: string;
+}) {
+  const { kind, targetKey, label, dueAt, backTarget } = params;
+  const prefix = `dev:qrem:${kind}:${targetKey}`;
+  const row1: unknown[] = [
+    { type: ComponentType.BUTTON, style: ButtonStyle.PRIMARY, custom_id: `${prefix}:15m`, label: '+15m' },
+    { type: ComponentType.BUTTON, style: ButtonStyle.PRIMARY, custom_id: `${prefix}:1h`, label: '+1h' },
+    { type: ComponentType.BUTTON, style: ButtonStyle.PRIMARY, custom_id: `${prefix}:3h`, label: '+3h' },
+    {
+      type: ComponentType.BUTTON,
+      style: ButtonStyle.PRIMARY,
+      custom_id: `${prefix}:tom9`,
+      label: 'Tomorrow 9am'
+    }
+  ];
+
+  const row2: unknown[] = [];
+  if (dueAt) {
+    row2.push(
+      {
+        type: ComponentType.BUTTON,
+        style: ButtonStyle.SUCCESS,
+        custom_id: `${prefix}:due1h`,
+        label: '1h before due'
+      },
+      {
+        type: ComponentType.BUTTON,
+        style: ButtonStyle.SUCCESS,
+        custom_id: `${prefix}:due24h`,
+        label: '24h before due'
+      }
+    );
+  }
+  row2.push(
+    {
+      type: ComponentType.BUTTON,
+      style: ButtonStyle.SECONDARY,
+      custom_id: `dev:qrem_custom:${kind}:${targetKey}`,
+      label: 'Custom...'
+    },
+    {
+      type: ComponentType.BUTTON,
+      style: ButtonStyle.SECONDARY,
+      custom_id: backTarget,
+      label: 'Back'
+    }
+  );
+
+  const embed: APIEmbed = {
+    color: 0x5865f2,
+    title: '1-Click Quick Reminder',
+    description: `Pick when to be reminded about **${label}**${dueAt ? `\nDue: ${formatDueUnix(dueAt)}` : ''}.`,
+    footer: { text: 'Click any preset to schedule immediately — no typing required' }
+  };
+
+  return {
+    embeds: [embed],
+    components: [
+      { type: ComponentType.ACTION_ROW, components: row1 },
+      { type: ComponentType.ACTION_ROW, components: row2 }
+    ]
+  };
 }
 
 export async function buildDevSettingsPanel(params: {
@@ -1244,8 +1422,27 @@ export async function handleDevComponent(
   }
 
   if (customId.startsWith('dev:todo:rem_btn:')) {
-    const [, , , , todoId] = customId.split(':');
-    return modalResponse(`dev:modal:new_rem:${todoId}`, 'Set Reminder for Todo', [
+    const [, , , , todoIdRaw] = customId.split(':');
+    const todoId = Number.parseInt(todoIdRaw ?? '', 10);
+    const todo = Number.isFinite(todoId) ? await devDb.getTodo(todoId) : null;
+    if (!todo) {
+      return ephemeralText('Todo item not found.');
+    }
+    return updateMessage(
+      buildQuickRemindPanel({
+        kind: 'todo',
+        targetKey: String(todo.id),
+        label: `#${todo.id} ${todo.title}`,
+        dueAt: todo.dueAt,
+        backTarget: 'dev:nav:todo'
+      })
+    );
+  }
+
+  if (customId.startsWith('dev:qrem_custom:')) {
+    const [, , kind, targetKey] = customId.split(':');
+    const todoId = kind === 'todo' ? targetKey : '0';
+    return modalResponse(`dev:modal:new_rem:${todoId}`, 'Set Custom Reminder', [
       {
         type: 1,
         components: [
@@ -1254,6 +1451,7 @@ export async function handleDevComponent(
             custom_id: 'rem_title',
             label: 'Reminder Title',
             style: 1,
+            value: kind === 'todo' ? `Todo #${targetKey}` : targetKey ?? '',
             required: true
           }
         ]
@@ -1585,6 +1783,142 @@ export async function handleDevComponent(
   }
 
   // Reminder panel controls
+  if (customId === 'dev:dash:remind_issue') {
+    const rawVal = values[0] ?? '';
+    const colonIdx = rawVal.indexOf(':');
+    const kind = (colonIdx > 0 ? rawVal.slice(0, colonIdx) : 'issue') as 'issue' | 'pr';
+    const ref = colonIdx > 0 ? rawVal.slice(colonIdx + 1) : rawVal;
+    const { snapshot } = await getOrRefreshDashboardSnapshot(ctx, devDb, profile, false);
+    const allItems = [
+      ...(snapshot?.assignedIssues ?? []),
+      ...(snapshot?.assignedPrs ?? []),
+      ...(snapshot?.reviewRequestedPrs ?? [])
+    ];
+    const matched = allItems.find((i) => `${i.repoFullName}#${i.number}` === ref);
+    return updateMessage(
+      buildQuickRemindPanel({
+        kind,
+        targetKey: ref.slice(0, 70),
+        label: matched ? `${ref}: ${matched.title}` : ref,
+        dueAt: matched?.milestoneDueOn ?? null,
+        backTarget: 'dev:nav:dash:prs_issues'
+      })
+    );
+  }
+
+  if (customId.startsWith('dev:qrem:')) {
+    const parts = customId.split(':');
+    const kind = parts[2] as 'todo' | 'issue' | 'pr';
+    const preset = parts[parts.length - 1] ?? '1h';
+    const targetKey = parts.slice(3, parts.length - 1).join(':');
+
+    let title = targetKey;
+    let todoId: number | null = null;
+    let dueAt: string | null = null;
+
+    if (kind === 'todo') {
+      const idNum = Number.parseInt(targetKey, 10);
+      const todo = Number.isFinite(idNum) ? await devDb.getTodo(idNum) : null;
+      if (todo) {
+        todoId = todo.id;
+        title = todo.title;
+        dueAt = todo.dueAt;
+      }
+    } else if (profile.dashboardCacheJson) {
+      try {
+        const snap = JSON.parse(profile.dashboardCacheJson) as DevDashboardSnapshot;
+        const found = [...snap.assignedIssues, ...snap.assignedPrs, ...snap.reviewRequestedPrs].find(
+          (i) => `${i.repoFullName}#${i.number}` === targetKey
+        );
+        if (found) {
+          title = `${targetKey}: ${found.title}`.slice(0, 120);
+          dueAt = found.milestoneDueOn ?? null;
+        }
+      } catch {
+        // Ignore cache parse error
+      }
+    }
+
+    let remindAt: string | null = null;
+    if (preset === '15m') remindAt = parseReminderTime('+15m', profile.timezone);
+    else if (preset === '1h') remindAt = parseReminderTime('+1h', profile.timezone);
+    else if (preset === '3h') remindAt = parseReminderTime('+3h', profile.timezone);
+    else if (preset === 'tom9') {
+      const tomorrow = new Date(Date.now() + 24 * 60 * 60 * 1000).toISOString().slice(0, 10);
+      remindAt = parseReminderTime(`${tomorrow} 09:00`, profile.timezone);
+    } else if (preset === 'due1h' && dueAt) {
+      remindAt = parseReminderTime('1h before due', profile.timezone, dueAt);
+    } else if (preset === 'due24h' && dueAt) {
+      remindAt = parseReminderTime('24h before due', profile.timezone, dueAt);
+    }
+
+    if (!remindAt) {
+      remindAt = new Date(Date.now() + 60 * 60 * 1000).toISOString();
+    }
+
+    const serverSettings = guildId ? await devDb.getServerSettings(guildId, actor.userId) : null;
+    const rem = await devDb.createReminder({
+      userId: actor.userId,
+      guildId,
+      channelId: serverSettings?.defaultChannelId ?? null,
+      todoId,
+      title,
+      remindAt,
+      repeatMode: 'once'
+    });
+
+    return updateMessage(
+      await buildDevReminderPanel({
+        devDb,
+        userId: actor.userId,
+        guildId,
+        timezone: profile.timezone,
+        profile,
+        selectedReminderId: rem.id,
+        notice: `Scheduled 1-click reminder **#${rem.id} ${rem.title}** for ${formatDueUnix(rem.remindAt)}.`
+      })
+    );
+  }
+
+  if (customId === 'dev:rem:due_offsets') {
+    const selectedOffsets = values.filter((v): v is DueReminderOffset =>
+      ALL_DUE_REMINDER_OFFSETS.includes(v as DueReminderOffset)
+    );
+    profile = await devDb.upsertProfile(actor.userId, { defaultDueOffsets: selectedOffsets });
+    return updateMessage(
+      await buildDevReminderPanel({
+        devDb,
+        userId: actor.userId,
+        guildId,
+        timezone: profile.timezone,
+        profile,
+        notice:
+          selectedOffsets.length > 0
+            ? `Default due-date alerts set to: ${selectedOffsets.map((o) => `\`${o}\``).join(', ')}.`
+            : 'Disabled default due-date alerts.'
+      })
+    );
+  }
+
+  if (customId === 'dev:rem:auto_targets') {
+    const selected = new Set(values);
+    profile = await devDb.upsertProfile(actor.userId, {
+      autoRemindTodos: selected.has('todos'),
+      autoRemindMilestones: selected.has('milestones'),
+      autoRemindIssues: selected.has('issues')
+    });
+    return updateMessage(
+      await buildDevReminderPanel({
+        devDb,
+        userId: actor.userId,
+        guildId,
+        timezone: profile.timezone,
+        profile,
+        notice: 'Updated automatic due-date alert targets.'
+      })
+    );
+  }
+
   if (customId === 'dev:rem:select') {
     const remId = Number.parseInt(values[0] ?? '', 10);
     return updateMessage(

@@ -5,7 +5,8 @@ import type {
   DevNotificationCategory,
   DevProfile,
   DevReminder,
-  DevServerSettings
+  DevServerSettings,
+  DueReminderOffset
 } from '../db/types.js';
 import {
   DiscordDmError,
@@ -46,6 +47,24 @@ interface PendingDevAlert {
 }
 
 const DAY_MS = 24 * 60 * 60 * 1000;
+
+const DUE_OFFSET_MS: Record<DueReminderOffset, number> = {
+  '0m': 0,
+  '15m': 15 * 60_000,
+  '1h': 60 * 60_000,
+  '24h': 24 * 60 * 60_000,
+  '3d': 3 * 24 * 60 * 60_000,
+  '7d': 7 * 24 * 60 * 60_000
+};
+
+const DUE_OFFSET_LABELS: Record<DueReminderOffset, string> = {
+  '0m': 'Due now',
+  '15m': 'Due in 15 minutes',
+  '1h': 'Due in 1 hour',
+  '24h': 'Due in 24 hours',
+  '3d': 'Due in 3 days',
+  '7d': 'Due in 7 days'
+};
 
 function advanceRecurrence(iso: string, mode: 'daily' | 'weekly'): string {
   const base = Date.parse(iso);
@@ -159,6 +178,35 @@ export class DeveloperPoller {
     } catch (err) {
       const msg = redactSecrets(err instanceof Error ? err.message : String(err));
       errors.push(`Reminders query failed: ${msg}`);
+    }
+
+    // 1b. Automatic default due-date notifications (todos, milestones, assigned issues/PRs)
+    try {
+      const allProfiles = await this.devDb.listAllEnabledProfiles();
+      for (const profile of allProfiles) {
+        if (options.userId && profile.userId !== options.userId) continue;
+        if (profile.defaultDueOffsets.length === 0) continue;
+        if (!profile.autoRemindTodos && !profile.autoRemindMilestones && !profile.autoRemindIssues) {
+          continue;
+        }
+        if (!budget.hasRemaining(2)) break;
+
+        try {
+          const autoSent = await this.processAutoDueNotifications(
+            profile,
+            budget,
+            options.guildId
+          );
+          remindersSent += autoSent;
+        } catch (err) {
+          if (err instanceof SubrequestBudgetExceededError) break;
+          const msg = redactSecrets(err instanceof Error ? err.message : String(err));
+          errors.push(`Auto due alerts (${profile.userId}): ${msg}`);
+        }
+      }
+    } catch (err) {
+      const msg = redactSecrets(err instanceof Error ? err.message : String(err));
+      errors.push(`Auto due alerts query failed: ${msg}`);
     }
 
     // 2. Poll enabled developer profiles
@@ -540,5 +588,167 @@ export class DeveloperPoller {
     });
 
     return sentCount;
+  }
+
+  private async processAutoDueNotifications(
+    profile: DevProfile,
+    budget: SubrequestBudget,
+    scopedGuildId?: string
+  ): Promise<number> {
+    const nowMs = Date.now();
+    const candidates: Array<{
+      kind: 'todo' | 'milestone' | 'issue';
+      id: string;
+      title: string;
+      dueAt: string;
+      url?: string;
+      subtitle?: string;
+    }> = [];
+
+    if (profile.autoRemindTodos) {
+      const todos = await this.devDb.listPendingTodosForUser(profile.userId, scopedGuildId ?? null);
+      for (const t of todos) {
+        if (t.dueAt) {
+          candidates.push({
+            kind: 'todo',
+            id: String(t.id),
+            title: t.title,
+            dueAt: t.dueAt,
+            subtitle: t.linkedRepo ? `Todo #${t.id} • ${t.linkedRepo}` : `Todo #${t.id}`
+          });
+        }
+      }
+    }
+
+    let snapshot: DevDashboardSnapshot | null = null;
+    if (profile.dashboardCacheJson) {
+      try {
+        snapshot = JSON.parse(profile.dashboardCacheJson) as DevDashboardSnapshot;
+      } catch {
+        snapshot = null;
+      }
+    }
+
+    if (profile.autoRemindMilestones) {
+      const milestones = await this.devDb.listAccessibleMilestones(
+        profile.userId,
+        scopedGuildId ?? null
+      );
+      for (const m of milestones) {
+        if (m.state === 'open' && m.dueAt) {
+          candidates.push({
+            kind: 'milestone',
+            id: `local:${m.id}`,
+            title: m.title,
+            dueAt: m.dueAt,
+            subtitle: m.repoFullName ? `Milestone • ${m.repoFullName}` : 'Bot Milestone'
+          });
+        }
+      }
+      for (const gm of snapshot?.githubMilestones ?? []) {
+        if (gm.dueOn) {
+          candidates.push({
+            kind: 'milestone',
+            id: `gh:${gm.repoFullName}:${gm.number}`,
+            title: gm.title,
+            dueAt: gm.dueOn,
+            url: gm.url,
+            subtitle: `GitHub Milestone • ${gm.repoFullName}`
+          });
+        }
+      }
+    }
+
+    if (profile.autoRemindIssues && snapshot) {
+      for (const item of [...snapshot.assignedIssues, ...snapshot.assignedPrs]) {
+        if (item.milestoneDueOn) {
+          candidates.push({
+            kind: 'issue',
+            id: `${item.repoFullName}#${item.number}`,
+            title: `${item.repoFullName}#${item.number}: ${item.title}`,
+            dueAt: item.milestoneDueOn,
+            url: item.url,
+            subtitle: `Milestone: ${item.milestoneTitle ?? 'Due'}`
+          });
+        }
+      }
+    }
+
+    if (candidates.length === 0) return 0;
+
+    const serverTargets = (await this.devDb.listServerSettingsForUser(profile.userId)).filter(
+      (s) => (!scopedGuildId || s.guildId === scopedGuildId) && s.enabled && s.defaultChannelId
+    );
+
+    let sent = 0;
+    for (const item of candidates) {
+      const dueMs = Date.parse(item.dueAt);
+      if (Number.isNaN(dueMs) || dueMs + DAY_MS < nowMs) continue;
+
+      for (const offset of profile.defaultDueOffsets) {
+        if (!budget.hasRemaining(1)) return sent;
+        const triggerMs = dueMs - (DUE_OFFSET_MS[offset] ?? 0);
+        if (triggerMs > nowMs) continue;
+
+        const dedupeKey = `autodue:${item.kind}:${item.id}:${offset}:${item.dueAt}`;
+        if (await this.devDb.hasSeenNotification(profile.userId, dedupeKey)) continue;
+
+        const embed: APIEmbed = {
+          color: offset === '0m' || offset === '15m' ? 0xe74c3c : 0xf39c12,
+          title: `📅 ${DUE_OFFSET_LABELS[offset] ?? 'Due Soon'}: ${item.title}`.slice(0, 256),
+          description: [
+            item.subtitle ? `**Source:** ${item.subtitle}` : null,
+            `**Due:** <t:${Math.floor(dueMs / 1000)}:F> (<t:${Math.floor(dueMs / 1000)}:R>)`,
+            item.url ? `[Open on GitHub](${item.url})` : null
+          ]
+            .filter(Boolean)
+            .join('\n'),
+          url: item.url,
+          timestamp: new Date().toISOString(),
+          footer: { text: 'Developer Mode • Default Due-Date Alert' }
+        };
+
+        let delivered = false;
+        if (serverTargets.length > 0) {
+          for (const target of serverTargets) {
+            if (!target.defaultChannelId) continue;
+            const ping = buildPingLine(profile.userId, target);
+            await sendChannelMessage(
+              this.env.DISCORD_TOKEN,
+              target.defaultChannelId,
+              {
+                content: ping.content,
+                embeds: [embed],
+                allowed_mentions: ping.allowedMentions
+              },
+              { maxRetries: 1, onSubrequest: () => budget.consume(1) }
+            );
+            delivered = true;
+          }
+        } else if (!scopedGuildId) {
+          let dmChannelId = profile.dmChannelId;
+          if (!dmChannelId) {
+            dmChannelId = await createDmChannel(this.env.DISCORD_TOKEN, profile.userId, () =>
+              budget.consume(1)
+            );
+            await this.devDb.upsertProfile(profile.userId, { dmChannelId });
+          }
+          await sendDirectMessage(
+            this.env.DISCORD_TOKEN,
+            dmChannelId,
+            { embeds: [embed] },
+            { maxRetries: 1, onSubrequest: () => budget.consume(1) }
+          );
+          delivered = true;
+        }
+
+        if (delivered) {
+          await this.devDb.markSeenNotification(profile.userId, dedupeKey);
+          sent += 1;
+        }
+      }
+    }
+
+    return sent;
   }
 }
