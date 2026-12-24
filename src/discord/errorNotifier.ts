@@ -2,7 +2,7 @@ import type { BotDatabase } from '../db/database.js';
 import type { WorkerEnv } from '../env.js';
 import { logger } from '../utils/logger.js';
 import { redactSecrets } from '../utils/redact.js';
-import { normalizeBotToken } from './api.js';
+import { isBotInGuild, normalizeBotToken } from './api.js';
 import { BOT_ICON_RAW_URL, BOT_VERSION, ISSUES_URL } from './profile.js';
 import { getDmUserId, isDmScope } from './scope.js';
 import { ButtonStyle, ComponentType } from './types.js';
@@ -81,6 +81,18 @@ export async function notifyGuildAdminOfError(
     const lastSentMs = lastSentRaw ? Date.parse(lastSentRaw) : Number.NaN;
     if (!Number.isNaN(lastSentMs) && nowMs - lastSentMs < cooldownMs) {
       return false;
+    }
+
+    if (!isDmScope(input.guildId)) {
+      const inGuild = await isBotInGuild(botToken, input.guildId);
+      if (inGuild === false) {
+        await db.disableAllRulesForGuild(input.guildId);
+        await db.deletePendingNotificationsForGuild(input.guildId);
+        logger.info(
+          `Bot is no longer in guild ${input.guildId}; disabled all rules, cleared pending notifications, and suppressed error DM.`
+        );
+        return false;
+      }
     }
 
     const recipientId = await resolveGuildAdminRecipient(db, botToken, clientId, input.guildId);

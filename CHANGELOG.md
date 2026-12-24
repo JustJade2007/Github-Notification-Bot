@@ -2,6 +2,13 @@
 
 All notable changes to this project will be documented in this file.
 
+## [1.0.13] - 2026-12-23
+
+### Fixed
+- **Stop Error DM Spam After Bot Removal** (`src/discord/api.ts`, `src/discord/errorNotifier.ts`, `src/discord/dispatch.ts`, `src/github/poller.ts`, `src/db/database.ts`):
+  - Added `isBotInGuild()` (`GET /guilds/{id}`) verification when channel/webhook delivery or admin error notification fails for a server.
+  - When Discord confirms the bot is no longer in the server (`403`/`404`), the bot automatically disables all rules for that server, clears its queued `pending_notifications`, and suppresses repeated error DMs (while leaving rules untouched on transient Discord `5xx` errors).
+
 ## [1.0.12] - 2026-12-23
 
 ### Added

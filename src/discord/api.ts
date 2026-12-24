@@ -491,6 +491,33 @@ export async function sendDirectMessage(
   }
 }
 
+export async function isBotInGuild(
+  botToken: string,
+  guildId: string,
+  onSubrequest?: () => void
+): Promise<boolean | null> {
+  const cleanToken = botToken?.trim();
+  if (!cleanToken || !guildId) {
+    return null;
+  }
+
+  try {
+    onSubrequest?.();
+    const res = await fetch(`${DISCORD_API_BASE}/guilds/${guildId}`, {
+      headers: authHeaders(cleanToken)
+    });
+    if (res.ok) {
+      return true;
+    }
+    if (res.status === 403 || res.status === 404) {
+      return false;
+    }
+    return null;
+  } catch {
+    return null;
+  }
+}
+
 export interface DiscordGuildMemberSearchResult {
   user?: {
     id: string;
