@@ -12,6 +12,7 @@ import {
   appendBetaWipToPayload,
   createDmChannel,
   ensureChannelWebhook,
+  isBotInGuild,
   sendDirectMessage,
   sendWebhookNotification,
   type WebhookNotificationPayload
@@ -242,6 +243,19 @@ export async function dispatchRuleBatch(params: DispatchRuleBatchParams): Promis
     if (error instanceof SubrequestBudgetExceededError) {
       throw error;
     }
+    if (budget.hasRemaining(1)) {
+      const inGuild = await isBotInGuild(env.DISCORD_TOKEN, rule.guildId, () =>
+        budget.consume(1)
+      );
+      if (inGuild === false) {
+        await db.disableAllRulesForGuild(rule.guildId);
+        await db.deletePendingNotificationsForGuild(rule.guildId);
+        logger.info(
+          `Bot is no longer in guild ${rule.guildId}; disabled all rules and cleared pending notifications.`
+        );
+        return 0;
+      }
+    }
     const msg = redactSecrets(error instanceof Error ? error.message : String(error));
     errors.push(`Rule "${rule.name}" webhook error: ${msg}`);
     logger.error(
@@ -366,6 +380,19 @@ async function dispatchDmRuleBatch(params: DispatchRuleBatchParams): Promise<num
   } catch (error) {
     if (error instanceof SubrequestBudgetExceededError) {
       throw error;
+    }
+    if (budget.hasRemaining(1)) {
+      const inGuild = await isBotInGuild(env.DISCORD_TOKEN, rule.guildId, () =>
+        budget.consume(1)
+      );
+      if (inGuild === false) {
+        await db.disableAllRulesForGuild(rule.guildId);
+        await db.deletePendingNotificationsForGuild(rule.guildId);
+        logger.info(
+          `Bot is no longer in guild ${rule.guildId}; disabled all rules and cleared pending notifications.`
+        );
+        return 0;
+      }
     }
     const msg = redactSecrets(error instanceof Error ? error.message : String(error));
     errors.push(`Rule "${rule.name}" DM error: ${msg}`);

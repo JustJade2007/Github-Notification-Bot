@@ -13,6 +13,7 @@ import {
 import {
   DiscordDmError,
   DiscordWebhookError,
+  isBotInGuild,
   sendDirectMessage,
   sendWebhookNotification,
   type WebhookNotificationPayload
@@ -405,7 +406,20 @@ export class GitHubPoller {
           error.status < 500 &&
           error.status !== 429
         ) {
-          // Permanent 4xx (e.g. 404 Unknown Webhook) — drop from queue and alert admin
+          // Permanent 4xx (e.g. 404 Unknown Webhook) — check if bot was removed from guild
+          if (!isDmScope(item.guildId) && budget.hasRemaining(1)) {
+            const inGuild = await isBotInGuild(this.env.DISCORD_TOKEN, item.guildId, () =>
+              budget.consume(1)
+            );
+            if (inGuild === false) {
+              await this.db.disableAllRulesForGuild(item.guildId);
+              await this.db.deletePendingNotificationsForGuild(item.guildId);
+              logger.info(
+                `Bot is no longer in guild ${item.guildId}; disabled all rules and cleared pending notifications.`
+              );
+              continue;
+            }
+          }
           await this.db.deletePendingNotification(item.id);
           await notifyGuildAdminOfError(this.db, this.env, {
             guildId: item.guildId,

@@ -2,7 +2,7 @@
 
 All notable changes to this project will be documented in this file.
 
-## [1.0.13] - 2026-12-23
+## [1.0.14] - 2026-12-23
 
 ### Added
 - **Developer Mode (`BETA`)** (`migrations/0011_developer_mode.sql`, `src/db/devDatabase.ts`, `src/github/devClient.ts`, `src/github/devPoller.ts`, `src/commands/dev.ts`, `src/commands/devUi.ts`):
@@ -11,6 +11,13 @@ All notable changes to this project will be documented in this file.
   - **Reminders & Due Dates (`/dev reminder`)**: Standalone or todo/milestone-linked reminders supporting timezone-aware absolute timestamps, relative presets (`+2h`, `24h before due`), `once`/`daily`/`weekly` recurrence, and interactive `Snooze` / `Dismiss` buttons.
   - **Personal Account Notifications**: ETag-cached polling for owned repo changes by others (excluding self), issue/PR updates by others, review requests & `@mentions`, failed CI workflows, and Dependabot security alerts (gracefully skipped if PAT lacks scope).
   - **DM Startup & Server Developer Role Controls**: Added **Enable Developer Mode** to the DM `/setup` startup panel, `/config dev-role` for Server Admins, Discord channel-chat permission verification (`VIEW_CHANNEL` + `SEND_MESSAGES`) before saving server channels, automatic self-pings with DM fallback, and Admin-only management of extra developer pings.
+
+## [1.0.13] - 2026-12-23
+
+### Fixed
+- **Stop Error DM Spam After Bot Removal** (`src/discord/api.ts`, `src/discord/errorNotifier.ts`, `src/discord/dispatch.ts`, `src/github/poller.ts`, `src/db/database.ts`):
+  - Added `isBotInGuild()` (`GET /guilds/{id}`) verification when channel/webhook delivery or admin error notification fails for a server.
+  - When Discord confirms the bot is no longer in the server (`403`/`404`), the bot automatically disables all rules for that server, clears its queued `pending_notifications`, and suppresses repeated error DMs (while leaving rules untouched on transient Discord `5xx` errors).
 
 ## [1.0.12] - 2026-12-23
 

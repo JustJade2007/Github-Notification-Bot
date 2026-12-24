@@ -7,7 +7,7 @@ import {
   type ApplicationProfilePatch
 } from './api.js';
 
-export const BOT_VERSION = '1.0.13';
+export const BOT_VERSION = '1.0.14';
 
 export const CREATOR_GITHUB_URL = 'https://github.com/JustJade2007';
 export const REPO_URL = 'https://github.com/JustJade2007/Github-Notification-Bot';

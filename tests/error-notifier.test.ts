@@ -3,6 +3,7 @@ import path from 'node:path';
 import Database from 'better-sqlite3';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { BotDatabase } from '../src/db/database.js';
+import { dispatchRuleBatch } from '../src/discord/dispatch.js';
 import {
   DEFAULT_ERROR_DM_COOLDOWN_MS,
   SETUP_ALERT_COOLDOWN_MS,
@@ -10,8 +11,8 @@ import {
   notifyGuildAdminOfMissingSetup,
   recordLastGuildAdmin
 } from '../src/discord/errorNotifier.js';
-import type { WorkerEnv } from '../src/env.js';
-import { GitHubClient } from '../src/github/client.js';
+import { getEncryptionKey, type WorkerEnv } from '../src/env.js';
+import { GitHubClient, SubrequestBudget } from '../src/github/client.js';
 import { GitHubPoller } from '../src/github/poller.js';
 
 function createMockD1(sqlite: Database.Database): D1Database {
@@ -129,6 +130,9 @@ describe('Admin Error Tracking & DM Notifier', () => {
     const sentBodies: string[] = [];
     vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
       const url = typeof input === 'string' ? input : input.toString();
+      if (/\/guilds\/[^/]+$/.test(url)) {
+        return new Response(JSON.stringify({ id: 'guild-err' }), { status: 200 });
+      }
       if (url.endsWith('/users/@me/channels')) {
         const parsed = JSON.parse(String(init?.body ?? '{}')) as { recipient_id: string };
         recipients.push(parsed.recipient_id);
@@ -188,6 +192,9 @@ describe('Admin Error Tracking & DM Notifier', () => {
     const recipients: string[] = [];
     vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
       const url = typeof input === 'string' ? input : input.toString();
+      if (/\/guilds\/[^/]+$/.test(url)) {
+        return new Response(JSON.stringify({ id: 'guild-fresh' }), { status: 200 });
+      }
       if (url.includes('/audit-logs')) {
         return new Response(
           JSON.stringify({
@@ -230,6 +237,9 @@ describe('Admin Error Tracking & DM Notifier', () => {
     const sentPayloads: Array<{ embeds: Array<{ color: number; title: string; fields: Array<{ name: string; value: string }> }> }> = [];
     vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
       const url = typeof input === 'string' ? input : input.toString();
+      if (/\/guilds\/[^/]+$/.test(url)) {
+        return new Response(JSON.stringify({ id: 'guild-setup-dm' }), { status: 200 });
+      }
       if (url.endsWith('/users/@me/channels')) {
         return new Response(JSON.stringify({ id: 'dm-setup' }), { status: 200 });
       }
@@ -295,6 +305,9 @@ describe('Admin Error Tracking & DM Notifier', () => {
     const dmMessages: string[] = [];
     vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
       const url = typeof input === 'string' ? input : input.toString();
+      if (/\/guilds\/[^/]+$/.test(url)) {
+        return new Response(JSON.stringify({ id: 'guild-missing' }), { status: 200 });
+      }
       if (url.endsWith('/users/@me/channels')) {
         return new Response(JSON.stringify({ id: 'dm-poll' }), { status: 200 });
       }
@@ -322,5 +335,148 @@ describe('Admin Error Tracking & DM Notifier', () => {
     expect(combined).toContain('Missing Notification Channel');
     expect(combined).toContain('Missing GitHub Personal Access Token (PAT)');
     expect(combined).toContain('Set GitHub PAT');
+  });
+
+  it('auto-pauses rules, clears pending queue, and suppresses error DMs when bot is removed from a server', async () => {
+    const sqlite = new Database(':memory:');
+    openDbs.push(sqlite);
+    const d1 = createMockD1(sqlite);
+    const db = new BotDatabase(d1);
+    const env = makeEnv(d1);
+
+    await db.ensureGuildConfig('guild-removed', 120);
+    await db.setDefaultChannelWebhook('guild-removed', 'chan-1', 'wh-1', 'enc-tok');
+    await recordLastGuildAdmin(db, 'guild-removed', 'admin-removed-1');
+    const rule = (await db.listRulesForGuild('guild-removed'))[0]!;
+    await db.enqueuePendingNotification({
+      guildId: 'guild-removed',
+      ruleId: rule.id,
+      channelId: 'chan-1',
+      webhookId: 'wh-1',
+      webhookTokenEnc: 'enc-tok',
+      payloadJson: JSON.stringify({ content: 'hello', embeds: [] }),
+      nextRetryAt: '2020-01-01T00:00:00.000Z',
+      lastError: '404'
+    });
+
+    let dmAttempted = false;
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
+      const url = typeof input === 'string' ? input : input.toString();
+      if (/\/guilds\/guild-removed$/.test(url)) {
+        return new Response(JSON.stringify({ message: 'Unknown Guild' }), { status: 404 });
+      }
+      if (url.endsWith('/users/@me/channels') || url.includes('/messages')) {
+        dmAttempted = true;
+      }
+      return new Response('Missing Access', { status: 403 });
+    });
+
+    const sent = await notifyGuildAdminOfError(db, env, {
+      guildId: 'guild-removed',
+      context: 'Rule "Bot Release Updates" notification delivery',
+      errorMessage: 'Failed to access channel (403)'
+    });
+
+    expect(sent).toBe(false);
+    expect(dmAttempted).toBe(false);
+    const updatedRules = await db.listRulesForGuild('guild-removed');
+    expect(updatedRules.every((r) => !r.enabled)).toBe(true);
+    const due = await db.listDuePendingNotifications('2099-01-01T00:00:00.000Z', 10, 10);
+    expect(due.filter((d) => d.guildId === 'guild-removed')).toHaveLength(0);
+  });
+
+  it('auto-pauses rules and suppresses DM during dispatchRuleBatch when bot was kicked', async () => {
+    const sqlite = new Database(':memory:');
+    openDbs.push(sqlite);
+    const d1 = createMockD1(sqlite);
+    const db = new BotDatabase(d1);
+    const env = makeEnv(d1);
+
+    const cfg = await db.ensureGuildConfig('guild-kicked', 120);
+    await db.setDefaultChannelWebhook('guild-kicked', 'chan-1', 'wh-1', 'enc-tok');
+    const rule = (await db.listRulesForGuild('guild-kicked'))[0]!;
+    const encryptionKey = await getEncryptionKey(env);
+    const errors: string[] = [];
+
+    let dmAttempted = false;
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
+      const url = typeof input === 'string' ? input : input.toString();
+      if (/\/guilds\/guild-kicked$/.test(url)) {
+        return new Response(JSON.stringify({ message: 'Missing Access' }), { status: 403 });
+      }
+      if (url.endsWith('/users/@me/channels')) {
+        dmAttempted = true;
+      }
+      return new Response('Invalid Webhook Token', { status: 401 });
+    });
+
+    const sentCount = await dispatchRuleBatch({
+      db,
+      env,
+      updates: [
+        {
+          itemKey: 'u1',
+          accountLogin: 'JustJade2007',
+          repoFullName: 'JustJade2007/Github-Notification-Bot',
+          repoShortName: 'Github-Notification-Bot',
+          repoUrl: 'https://github.com/JustJade2007/Github-Notification-Bot',
+          eventType: 'commits',
+          title: '1 commit',
+          description: 'test',
+          url: 'https://github.com/JustJade2007/Github-Notification-Bot',
+          timestamp: new Date().toISOString(),
+          authorLogin: 'JustJade2007',
+          authorAvatarUrl: null,
+          authorUrl: null,
+          branch: 'release',
+          tag: null,
+          isPrerelease: false
+        }
+      ],
+      rule,
+      guildConfig: { ...cfg, defaultChannelId: 'chan-1', defaultWebhookId: null, defaultWebhookTokenEnc: null },
+      encryptionKey,
+      budget: new SubrequestBudget(20),
+      errors
+    });
+
+    expect(sentCount).toBe(0);
+    expect(errors).toEqual([]);
+    expect(dmAttempted).toBe(false);
+    expect((await db.listRulesForGuild('guild-kicked')).every((r) => !r.enabled)).toBe(true);
+  });
+
+  it('does not disable rules on transient Discord 500 when checking guild membership', async () => {
+    const sqlite = new Database(':memory:');
+    openDbs.push(sqlite);
+    const d1 = createMockD1(sqlite);
+    const db = new BotDatabase(d1);
+    const env = makeEnv(d1);
+
+    await db.ensureGuildConfig('guild-transient', 120);
+    await recordLastGuildAdmin(db, 'guild-transient', 'admin-tr-1');
+
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
+      const url = typeof input === 'string' ? input : input.toString();
+      if (/\/guilds\/guild-transient$/.test(url)) {
+        return new Response('Internal Server Error', { status: 500 });
+      }
+      if (url.endsWith('/users/@me/channels')) {
+        return new Response(JSON.stringify({ id: 'dm-tr' }), { status: 200 });
+      }
+      if (url.endsWith('/channels/dm-tr/messages')) {
+        return new Response(JSON.stringify({ id: 'msg-tr' }), { status: 200 });
+      }
+      return new Response('Not found', { status: 404 });
+    });
+
+    const sent = await notifyGuildAdminOfError(db, env, {
+      guildId: 'guild-transient',
+      context: 'Rule check',
+      errorMessage: 'Transient error'
+    });
+
+    expect(sent).toBe(true);
+    expect((await db.listRulesForGuild('guild-transient')).some((r) => r.enabled)).toBe(true);
   });
 });

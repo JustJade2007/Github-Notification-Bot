@@ -1170,6 +1170,14 @@ export class BotDatabase {
     await this.db.prepare('DELETE FROM pending_notifications WHERE id = ?').bind(id).run();
   }
 
+  async deletePendingNotificationsForGuild(guildId: string): Promise<number> {
+    const res = await this.db
+      .prepare('DELETE FROM pending_notifications WHERE guild_id = ?')
+      .bind(guildId)
+      .run();
+    return res.meta.changes ?? 0;
+  }
+
   async pruneExhaustedPendingNotifications(maxAttempts: number): Promise<number> {
     const res = await this.db
       .prepare('DELETE FROM pending_notifications WHERE attempts >= ?')
