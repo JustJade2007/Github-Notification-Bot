@@ -2,6 +2,13 @@
 
 All notable changes to this project will be documented in this file.
 
+## [1.0.18] - 2026-12-23
+
+### Fixed
+- **Developer Mode Modal Label Length** (`src/commands/devUi.ts`, `tests/developer-mode.test.ts`):
+  - Shortened text-input labels in the `Add Todo Item`, `Create Todo List`, and `Set Reminder for Todo` modals to stay within Discord's 45-character limit (moving format hints into `placeholder`), fixing the `"didn't respond in time"` error when clicking `Add Todo`.
+  - Added automated modal schema validation across all 7 Developer Mode modals.
+
 ## [1.0.17] - 2026-12-23
 
 ### Fixed

@@ -696,4 +696,70 @@ describe('Developer Mode (BETA)', () => {
 
     sqlite.close();
   });
+
+  it('validates all Developer Mode modals against Discord label (<= 45 chars) and row limits', async () => {
+    const sqlite = new Database(':memory:');
+    const d1 = createMockD1(sqlite);
+    const db = new BotDatabase(d1);
+    const env = makeEnv();
+    const ctx: CommandContext = {
+      db,
+      github: new GitHubClient(),
+      env,
+      executionCtx: makeExecutionCtx()
+    };
+
+    const modalTriggerIds = [
+      'dev:setup:pat_btn',
+      'dev:setup:tz_btn',
+      'dev:ms:new_btn',
+      'dev:todo:new_list_btn',
+      'dev:todo:new_item_btn:1',
+      'dev:todo:rem_btn:1:1',
+      'dev:rem:new_btn'
+    ];
+
+    for (const customId of modalTriggerIds) {
+      const res = await handleDevComponent(
+        {
+          id: `i-${customId}`,
+          application_id: 'app',
+          type: InteractionType.MESSAGE_COMPONENT,
+          token: 'tok',
+          user: { id: '111111111111111111', username: 'dev' },
+          data: { id: 'c', name: 'dev', custom_id: customId }
+        } as APIInteraction,
+        ctx
+      );
+      const body = (await res.json()) as {
+        type: number;
+        data?: {
+          title?: string;
+          components?: Array<{
+            components?: Array<{ custom_id?: string; label?: string; placeholder?: string }>;
+          }>;
+        };
+      };
+      expect(body.type).toBe(InteractionResponseType.MODAL);
+      expect((body.data?.title ?? '').length).toBeLessThanOrEqual(45);
+      const rows = body.data?.components ?? [];
+      expect(rows.length).toBeGreaterThanOrEqual(1);
+      expect(rows.length).toBeLessThanOrEqual(5);
+      const seen = new Set<string>();
+      for (const row of rows) {
+        for (const input of row.components ?? []) {
+          if (input.custom_id) {
+            expect(seen.has(input.custom_id)).toBe(false);
+            seen.add(input.custom_id);
+          }
+          expect((input.label ?? '').length).toBeLessThanOrEqual(45);
+          if (input.placeholder) {
+            expect(input.placeholder.length).toBeLessThanOrEqual(100);
+          }
+        }
+      }
+    }
+
+    sqlite.close();
+  });
 });

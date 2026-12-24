@@ -1182,7 +1182,7 @@ export async function handleDevComponent(
           {
             type: 4,
             custom_id: 'list_vis',
-            label: 'Visibility: personal or shared (servers only)',
+            label: 'Visibility (personal or shared)',
             style: 1,
             value: 'personal',
             required: false
@@ -1207,8 +1207,9 @@ export async function handleDevComponent(
           {
             type: 4,
             custom_id: 'todo_link',
-            label: 'Link (owner/repo#123, pr:owner/repo#5, or sha)',
+            label: 'GitHub Link (optional)',
             style: 1,
+            placeholder: 'owner/repo#123, pr:owner/repo#5, or commit SHA',
             required: false
           }
         ]
@@ -1219,8 +1220,9 @@ export async function handleDevComponent(
           {
             type: 4,
             custom_id: 'todo_due',
-            label: 'Due Date (YYYY-MM-DD HH:MM or +2d, optional)',
+            label: 'Due Date (optional)',
             style: 1,
+            placeholder: 'YYYY-MM-DD HH:MM or +2d',
             required: false
           }
         ]
@@ -1231,9 +1233,9 @@ export async function handleDevComponent(
           {
             type: 4,
             custom_id: 'todo_meta',
-            label: 'Priority (low/normal/high/urgent) & Milestone #',
+            label: 'Priority & Milestone (optional)',
             style: 1,
-            placeholder: 'normal | ms:1 | autoclose',
+            placeholder: 'low/normal/high/urgent | ms:1 | autoclose',
             required: false
           }
         ]
@@ -1262,9 +1264,9 @@ export async function handleDevComponent(
           {
             type: 4,
             custom_id: 'rem_when',
-            label: 'When (+2h, 24h before due, YYYY-MM-DD HH:MM)',
+            label: 'When to Remind',
             style: 1,
-            placeholder: '24h before due',
+            placeholder: '+2h, 24h before due, or YYYY-MM-DD HH:MM',
             required: true
           }
         ]
