@@ -321,20 +321,12 @@ export function buildDevSetupPanel(params: {
       label: 'Import DM PAT'
     });
   }
-  actionButtons.push(
-    {
-      type: ComponentType.BUTTON,
-      style: ButtonStyle.SECONDARY,
-      custom_id: 'dev:setup:tz_btn',
-      label: 'Set Timezone'
-    },
-    {
-      type: ComponentType.BUTTON,
-      style: ButtonStyle.SUCCESS,
-      custom_id: 'dev:nav:dash:tasks',
-      label: 'Open Dashboard'
-    }
-  );
+  actionButtons.push({
+    type: ComponentType.BUTTON,
+    style: ButtonStyle.SECONDARY,
+    custom_id: 'dev:setup:tz_btn',
+    label: 'Set Timezone'
+  });
 
   const components: unknown[] = [
     { type: ComponentType.ACTION_ROW, components: actionButtons }
@@ -748,21 +740,15 @@ export async function buildDevTodoPanel(params: {
       }
     );
   }
-  components.push({ type: ComponentType.ACTION_ROW, components: btnRow });
-
-  if (activeList && activeList.ownerUserId === userId) {
-    components.push({
-      type: ComponentType.ACTION_ROW,
-      components: [
-        {
-          type: ComponentType.BUTTON,
-          style: ButtonStyle.DANGER,
-          custom_id: `dev:todo:del_list:${activeList.id}`,
-          label: 'Delete Current List'
-        }
-      ]
+  if (activeList && activeList.ownerUserId === userId && !activeTodo) {
+    btnRow.push({
+      type: ComponentType.BUTTON,
+      style: ButtonStyle.DANGER,
+      custom_id: `dev:todo:del_list:${activeList.id}`,
+      label: 'Delete List'
     });
   }
+  components.push({ type: ComponentType.ACTION_ROW, components: btnRow });
 
   components.push(buildNavRow('todo'));
   return { embeds: [embed], components };
@@ -979,17 +965,6 @@ export async function buildDevSettingsPanel(params: {
     });
 
     if (isAdmin) {
-      components.push({
-        type: ComponentType.ACTION_ROW,
-        components: [
-          {
-            type: ComponentType.USER_SELECT,
-            custom_id: 'dev:cfg:admin:user',
-            placeholder: 'Admin: Select a developer to manage their ping settings'
-          }
-        ]
-      });
-
       if (adminTargetUserId) {
         components.push({
           type: ComponentType.ACTION_ROW,
@@ -1000,6 +975,17 @@ export async function buildDevSettingsPanel(params: {
               placeholder: 'Admin: Select extra users/roles to ping for this developer',
               min_values: 0,
               max_values: 10
+            }
+          ]
+        });
+      } else {
+        components.push({
+          type: ComponentType.ACTION_ROW,
+          components: [
+            {
+              type: ComponentType.USER_SELECT,
+              custom_id: 'dev:cfg:admin:user',
+              placeholder: 'Admin: Select a developer to manage their ping settings'
             }
           ]
         });

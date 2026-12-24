@@ -2,6 +2,13 @@
 
 All notable changes to this project will be documented in this file.
 
+## [1.0.15] - 2026-12-23
+
+### Fixed
+- **Developer Mode Discord Component Validation** (`src/commands/devUi.ts`, `tests/developer-mode.test.ts`):
+  - Removed the duplicate `dev:nav:dash:tasks` button in `/dev setup` (`buildDevSetupPanel`) that caused Discord to reject the interaction response.
+  - Enforced Discord's 5-action-row limit across `buildDevTodoPanel` and `buildDevSettingsPanel` (Admin ping management view).
+
 ## [1.0.14] - 2026-12-23
 
 ### Added

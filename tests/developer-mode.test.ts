@@ -5,7 +5,15 @@ import Database from 'better-sqlite3';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { configCommand } from '../src/commands/config.js';
 import { devCommand } from '../src/commands/dev.js';
-import { handleDevComponent, parseReminderTime } from '../src/commands/devUi.js';
+import {
+  buildDevDashboard,
+  buildDevReminderPanel,
+  buildDevSettingsPanel,
+  buildDevSetupPanel,
+  buildDevTodoPanel,
+  handleDevComponent,
+  parseReminderTime
+} from '../src/commands/devUi.js';
 import { ruleCommand } from '../src/commands/rule.js';
 import { setupCommand } from '../src/commands/setup.js';
 import type { CommandContext } from '../src/commands/types.js';
@@ -493,6 +501,124 @@ describe('Developer Mode (BETA)', () => {
       .flatMap((r) => r.components ?? [])
       .map((c) => c.custom_id);
     expect(allIds).toContain('dev:setup:open');
+
+    sqlite.close();
+  });
+
+  it('produces valid Discord components (<= 5 rows, zero duplicate custom_ids) across all /dev UI panels', async () => {
+    const assertValidDiscordComponents = (components: unknown[]) => {
+      expect(components.length).toBeLessThanOrEqual(5);
+      const seenIds = new Set<string>();
+      for (const row of components as Array<{ components?: Array<{ type: number; custom_id?: string }> }>) {
+        const items = row.components ?? [];
+        expect(items.length).toBeGreaterThanOrEqual(1);
+        expect(items.length).toBeLessThanOrEqual(5);
+        for (const item of items) {
+          if (item.custom_id) {
+            expect(seenIds.has(item.custom_id)).toBe(false);
+            seenIds.add(item.custom_id);
+          }
+        }
+      }
+    };
+
+    const sqlite = new Database(':memory:');
+    const d1 = createMockD1(sqlite);
+    const db = new BotDatabase(d1);
+    const devDb = new DevDatabase(d1);
+    const env = makeEnv();
+    const ctx: CommandContext = {
+      db,
+      github: new GitHubClient(),
+      env,
+      executionCtx: makeExecutionCtx()
+    };
+
+    const userId = '111111111111111111';
+    const targetId = '222222222222222222';
+    const guildConfig = await db.ensureGuildConfig('guild-ui', 120);
+    const profile = await devDb.ensureProfile(userId, true);
+    const serverSettings = await devDb.upsertServerSettings('guild-ui', userId, { enabled: true });
+
+    // Setup panel (server & DM)
+    assertValidDiscordComponents(
+      buildDevSetupPanel({
+        profile,
+        guildConfig,
+        serverSettings,
+        isDm: false,
+        hasImportableDmPat: true
+      }).components
+    );
+    assertValidDiscordComponents(
+      buildDevSetupPanel({
+        profile,
+        guildConfig,
+        serverSettings: null,
+        isDm: true,
+        hasImportableDmPat: false
+      }).components
+    );
+
+    // Dashboard tabs
+    for (const tab of ['tasks', 'prs_issues', 'repos', 'milestones'] as const) {
+      const dash = await buildDevDashboard({ ctx, devDb, profile, guildId: 'guild-ui', tab });
+      assertValidDiscordComponents(dash.components);
+    }
+
+    // Todo panel with list + active todo
+    const list = await devDb.createTodoList({
+      ownerUserId: userId,
+      guildId: null,
+      visibility: 'personal',
+      name: 'My List'
+    });
+    const todo = await devDb.createTodo({
+      listId: list.id,
+      creatorUserId: userId,
+      title: 'Test Task'
+    });
+    const todoPanel = await buildDevTodoPanel({
+      devDb,
+      userId,
+      guildId: 'guild-ui',
+      selectedListId: list.id,
+      selectedTodoId: todo.id
+    });
+    assertValidDiscordComponents(todoPanel.components);
+
+    // Reminder panel
+    await devDb.createReminder({
+      userId,
+      guildId: 'guild-ui',
+      title: 'Check PR',
+      remindAt: '2027-01-01T00:00:00.000Z'
+    });
+    const remPanel = await buildDevReminderPanel({
+      devDb,
+      userId,
+      guildId: 'guild-ui',
+      timezone: 'UTC'
+    });
+    assertValidDiscordComponents(remPanel.components);
+
+    // Settings panel (regular dev & admin with target user selected)
+    assertValidDiscordComponents(
+      (await buildDevSettingsPanel({ devDb, profile, guildId: 'guild-ui', serverSettings, isAdmin: false }))
+        .components
+    );
+    assertValidDiscordComponents(
+      (
+        await buildDevSettingsPanel({
+          devDb,
+          profile,
+          guildId: 'guild-ui',
+          serverSettings,
+          isAdmin: true,
+          adminTargetUserId: targetId
+        })
+      ).components
+    );
 
     sqlite.close();
   });
