@@ -7,7 +7,9 @@ import type { CommandContext } from '../src/commands/types.js';
 import { BotDatabase } from '../src/db/database.js';
 import { appendBetaWipToPayload, formatBetaWipNotice } from '../src/discord/api.js';
 import { InteractionType } from '../src/discord/types.js';
+import * as verifyModule from '../src/discord/verify.js';
 import { sendWelcomeDmIfNeeded } from '../src/discord/welcome.js';
+import worker from '../src/worker.js';
 import { getEncryptionKey, type WorkerEnv } from '../src/env.js';
 import { GitHubClient } from '../src/github/client.js';
 import { GitHubPoller } from '../src/github/poller.js';
@@ -349,5 +351,64 @@ describe('v0.2.36 Fixes, Beta Branch & Welcome DM', () => {
     // Second call is deduplicated
     const second = await sendWelcomeDmIfNeeded(db, env, 'guild-new', 'fallback-user', 'Test Server');
     expect(second).toBe(false);
+  });
+
+  it('shows updating notice on BETA worker during beta build without affecting release /stats or DND presence', async () => {
+    const sqlite = new Database(':memory:');
+    openDbs.push(sqlite);
+    const d1 = createMockD1(sqlite);
+    const db = new BotDatabase(d1);
+    const env = { ...makeEnv(d1), DEPLOY_BRANCH: 'BETA' };
+
+    const nowIso = new Date().toISOString();
+    await db.setMeta('deploy_updating_version:BETA', '1.0.23');
+    await db.setMeta('deploy_updating_since:BETA', nowIso);
+
+    // BETA status is updating, release status & /stats remain false (no DND status change)
+    expect(await db.getDeployUpdatingStatus(Date.now(), 'BETA')).toMatchObject({
+      updating: true,
+      targetVersion: '1.0.23'
+    });
+    expect(await db.getDeployUpdatingStatus(Date.now(), 'release')).toMatchObject({
+      updating: false,
+      targetVersion: null
+    });
+
+    const statsRes = await worker.fetch(
+      new Request('https://example.workers.dev/stats'),
+      { ...env, DEPLOY_BRANCH: 'release' },
+      { waitUntil: () => {}, passThroughOnException: () => {} } as unknown as ExecutionContext
+    );
+    const statsJson = (await statsRes.json()) as { updating: boolean };
+    expect(statsJson.updating).toBe(false);
+
+    // Interaction on BETA worker returns ephemeral Updating embed
+    const payload = JSON.stringify({
+      id: 'int-beta-upd',
+      application_id: '111111111111111111',
+      type: InteractionType.APPLICATION_COMMAND,
+      token: 'tok',
+      guild_id: 'guild-beta-1',
+      data: { id: 'cmd', name: 'status' }
+    });
+    vi.spyOn(verifyModule, 'verifyDiscordRequest').mockResolvedValue({
+      isValid: true,
+      rawBody: payload
+    });
+
+    const betaRes = await worker.fetch(
+      new Request('https://example.workers.dev/interactions', {
+        method: 'POST',
+        body: payload
+      }),
+      env,
+      { waitUntil: () => {}, passThroughOnException: () => {} } as unknown as ExecutionContext
+    );
+    const betaJson = (await betaRes.json()) as {
+      data?: { embeds?: Array<{ title?: string; description?: string }> };
+    };
+    expect(betaJson.data?.embeds?.[0]?.title).toContain('(BETA) — Updating');
+    expect(betaJson.data?.embeds?.[0]?.description).toContain('v1.0.23');
+    expect(betaJson.data?.embeds?.[0]?.description).toContain('/config branch release');
   });
 });

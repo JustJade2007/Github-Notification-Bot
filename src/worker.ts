@@ -275,15 +275,16 @@ export default {
 
     const db = new BotDatabase(env.DB);
 
-    if ((env.DEPLOY_BRANCH ?? 'release') === 'release') {
-      const deployStatus = await db.getDeployUpdatingStatus();
-      if (deployStatus.updating) {
-        if (interaction.type === InteractionType.APPLICATION_COMMAND_AUTOCOMPLETE) {
-          return autocompleteResult([]);
-        }
-        const versionNote = deployStatus.targetVersion
-          ? ` (updating to **v${deployStatus.targetVersion}**)`
-          : '';
+    const activeBranch = env.DEPLOY_BRANCH?.trim() || 'release';
+    const deployStatus = await db.getDeployUpdatingStatus(Date.now(), activeBranch);
+    if (deployStatus.updating) {
+      if (interaction.type === InteractionType.APPLICATION_COMMAND_AUTOCOMPLETE) {
+        return autocompleteResult([]);
+      }
+      const versionNote = deployStatus.targetVersion
+        ? ` (updating to **v${deployStatus.targetVersion}**)`
+        : '';
+      if (activeBranch.toLowerCase() === 'release') {
         return ephemeralEmbed({
           color: 0xf39c12,
           title: 'GitHub Notification Bot — Under Maintenance',
@@ -291,6 +292,12 @@ export default {
           footer: { text: `GitHub Notification Bot v${BOT_VERSION} • Maintenance Mode` }
         });
       }
+      return ephemeralEmbed({
+        color: 0xf39c12,
+        title: `GitHub Notification Bot (${activeBranch}) — Updating`,
+        description: `The \`${activeBranch}\` build is currently updating${versionNote}.\n\nPlease try again in about **5 minutes**, or switch back to stable with \`/config branch release\`.`,
+        footer: { text: `GitHub Notification Bot v${BOT_VERSION} • ${activeBranch} Updating` }
+      });
     }
 
     const isConfigBranchInteraction =

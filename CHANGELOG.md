@@ -2,6 +2,13 @@
 
 All notable changes to this project will be documented in this file.
 
+## [1.0.23] - 2026-12-23
+
+### Added
+- **Beta Build Updating Notice** (`.github/workflows/ci-deploy.yml`, `src/db/database.ts`, `src/worker.ts`):
+  - Scoped `deploy_updating_version:<branch>` and `deploy_updating_since:<branch>` in D1 for non-`release` branch builds.
+  - Commands invoked on a `BETA` Worker while `BETA` is building/deploying return an ephemeral updating notice (with target version and `/config branch release` hint), without altering `/stats` or the bot's Discord presence status.
+
 ## [1.0.22] - 2026-12-23
 
 ### Added

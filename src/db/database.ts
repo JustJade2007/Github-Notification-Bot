@@ -164,10 +164,22 @@ export class BotDatabase {
     await this.db.prepare('DELETE FROM bot_meta WHERE key = ?').bind(key).run();
   }
 
-  async getDeployUpdatingStatus(nowMs = Date.now()): Promise<DeployUpdatingStatus> {
+  async getDeployUpdatingStatus(
+    nowMs = Date.now(),
+    branch = 'release'
+  ): Promise<DeployUpdatingStatus> {
+    const cleanBranch = branch.trim();
+    const isRelease = !cleanBranch || cleanBranch.toLowerCase() === 'release';
+    const versionKey = isRelease
+      ? DEPLOY_UPDATING_VERSION_KEY
+      : `${DEPLOY_UPDATING_VERSION_KEY}:${cleanBranch}`;
+    const sinceKey = isRelease
+      ? DEPLOY_UPDATING_SINCE_KEY
+      : `${DEPLOY_UPDATING_SINCE_KEY}:${cleanBranch}`;
+
     const [versionRaw, sinceRaw] = await Promise.all([
-      this.getMeta(DEPLOY_UPDATING_VERSION_KEY),
-      this.getMeta(DEPLOY_UPDATING_SINCE_KEY)
+      this.getMeta(versionKey),
+      this.getMeta(sinceKey)
     ]);
 
     const targetVersion = versionRaw?.trim() || null;
