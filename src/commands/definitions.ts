@@ -459,6 +459,23 @@ const BASE_COMMAND_DEFINITIONS: APICommandDefinition[] = [
       },
       {
         type: Opt.SUB_COMMAND,
+        name: 'dev-role',
+        description: 'Set or clear the Developer role allowed to use /dev in this server (Admin only)',
+        options: [
+          {
+            type: Opt.ROLE,
+            name: 'role',
+            description: 'Role allowed to use Developer Mode (/dev)'
+          },
+          {
+            type: Opt.BOOLEAN,
+            name: 'clear',
+            description: 'Set true to clear the Developer role'
+          }
+        ]
+      },
+      {
+        type: Opt.SUB_COMMAND,
         name: 'github-token',
         description: 'Securely set or clear a server-specific GitHub PAT (Administrator only)',
         options: [
@@ -589,6 +606,82 @@ const BASE_COMMAND_DEFINITIONS: APICommandDefinition[] = [
         type: Opt.STRING,
         name: 'version',
         description: 'Specific version to view (e.g. 0.2.32), or omit for latest'
+      }
+    ]
+  },
+  {
+    name: 'dev',
+    description: 'Developer Mode: dashboard, todo lists, milestones, reminders, and personal alerts',
+    options: [
+      {
+        type: Opt.SUB_COMMAND,
+        name: 'setup',
+        description: 'Enable Developer Mode and configure your personal GitHub PAT and channel',
+        options: [
+          {
+            type: Opt.CHANNEL,
+            name: 'channel',
+            description: 'Optional server channel for your developer notifications',
+            channel_types: [ChannelType.GUILD_TEXT]
+          }
+        ]
+      },
+      {
+        type: Opt.SUB_COMMAND,
+        name: 'dashboard',
+        description: 'Open your Developer Dashboard (tasks, PRs & issues, repos, milestones)',
+        options: [
+          {
+            type: Opt.STRING,
+            name: 'tab',
+            description: 'Dashboard tab to open',
+            choices: [
+              { name: 'Pending Tasks', value: 'tasks' },
+              { name: 'PRs & Issues', value: 'prs_issues' },
+              { name: 'Repos', value: 'repos' },
+              { name: 'Milestones', value: 'milestones' }
+            ]
+          }
+        ]
+      },
+      {
+        type: Opt.SUB_COMMAND,
+        name: 'todo',
+        description: 'Manage your repository & general todo lists and stages',
+        options: [
+          {
+            type: Opt.STRING,
+            name: 'action',
+            description: 'Open the interactive Todo Manager',
+            choices: [{ name: 'Open Manager', value: 'open' }]
+          }
+        ]
+      },
+      {
+        type: Opt.SUB_COMMAND,
+        name: 'reminder',
+        description: 'Create and manage due-date and standalone reminders',
+        options: [
+          {
+            type: Opt.STRING,
+            name: 'action',
+            description: 'Open the interactive Reminder Manager',
+            choices: [{ name: 'Open Manager', value: 'open' }]
+          }
+        ]
+      },
+      {
+        type: Opt.SUB_COMMAND,
+        name: 'settings',
+        description: 'Configure Developer Mode notifications, timezone, channels, and pings',
+        options: [
+          {
+            type: Opt.STRING,
+            name: 'action',
+            description: 'Open Developer Settings',
+            choices: [{ name: 'Open Settings', value: 'open' }]
+          }
+        ]
       }
     ]
   }
