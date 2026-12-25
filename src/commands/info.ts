@@ -109,6 +109,11 @@ export const settingsCommand: CommandHandler = {
             value: cfg.adminRoleId ? `<@&${cfg.adminRoleId}>` : 'None (Manage Server / Admin)',
             inline: true
           },
+          {
+            name: 'Developer Role',
+            value: cfg.devRoleId ? `<@&${cfg.devRoleId}>` : 'None (Admins only)',
+            inline: true
+          },
           { name: 'GitHub Auth', value: tokenStatus, inline: true },
           {
             name: 'Rules',
@@ -700,8 +705,18 @@ export const helpCommand: CommandHandler = {
             '`/account add | remove | list` — Manage tracked GitHub users/orgs',
             '`/rule create | edit | toggle | delete | test` — Interactive UI (omit args) or CLI flags for repo/event filters & pings',
             '`/snooze rule | repo | user | cancel | clear` — Temporarily snooze updates (queue & deliver at end, or ignore)',
-            '`/config poll-interval | admin-role | github-token | branch` — Configure polling, admin role, PAT & bot branch',
+            '`/config poll-interval | admin-role | dev-role | github-token | branch` — Configure polling, admin/dev roles, PAT & bot branch',
             '`/poll` — Manually trigger an immediate GitHub poll cycle'
+          ].join('\n')
+        },
+        {
+          name: 'Developer Mode (`/dev`)',
+          value: [
+            '`/dev setup` — Enable Developer Mode, link your personal PAT, and set a writable server channel',
+            '`/dev dashboard` — View Pending Tasks, Assigned PRs & Issues (with filters), Repos & Milestones',
+            '`/dev todo` — Create Personal or Shared todo lists, update 6 stages, and link GitHub items',
+            '`/dev reminder` — Set due-date or standalone reminders with Snooze/Dismiss buttons',
+            '`/dev settings` — Toggle account alerts, timezone, channel, and (Admins) extra developer pings'
           ].join('\n')
         },
         {

@@ -2,14 +2,12 @@
 
 All notable changes to this project will be documented in this file.
 
-## [1.0.16] - 2026-12-24
+## [1.0.27] - 2026-12-24
 
 ### Added
-- **Rule, Repository & User Notification Snoozing** (`migrations/0014_snoozes.sql`, `src/rules/snooze.ts`, `src/commands/snooze.ts`, `src/discord/dispatch.ts`, `src/github/poller.ts`):
-  - Added `/snooze rule`, `/snooze repo`, and `/snooze user` for Bot Admins to snooze notifications for a specific rule or across the whole server for a repository (supports `owner/repo`, short name, or `*` wildcards) or GitHub user/organization for any duration (`15m`, `1h`, `2h30m`, `1d`, `7d`, etc., 1 minute to 30 days).
-  - Supports two snooze modes: **Queue & deliver at end** (`queue`, holds matching updates in D1 and delivers them merged once the snooze expires) and **Ignore during snooze** (`ignore`, drops matching updates during the snooze window).
-  - Added `/snooze list` (available to all users), `/snooze cancel`, and `/snooze clear` (with optional `discard_queued` flag to either release queued updates immediately or discard them).
-  - Updated `/rule list`, `/settings`, and `/help` to surface active snoozes and `/snooze` usage.
+- **Rule, Repository & User Notification Snoozing (from `release` v1.0.16)** (`migrations/0014_snoozes.sql`, `src/rules/snooze.ts`, `src/commands/snooze.ts`, `src/discord/dispatch.ts`, `src/github/poller.ts`):
+  - Added `/snooze rule`, `/snooze repo`, and `/snooze user` for Bot Admins to snooze notifications for a specific rule or across the whole server for a repository (`owner/repo`, short name, or `*` wildcards) or GitHub user/organization for any duration (`15m`, `1h`, `2h30m`, `1d`, `7d`, etc., 1 minute to 30 days).
+  - Supports **Queue & deliver at end** (`queue`) and **Ignore during snooze** (`ignore`) modes, plus `/snooze list`, `/snooze cancel`, `/snooze clear`, and active snooze indicators in `/rule list`, `/settings`, and `/help`.
 
 ## [1.0.26] - 2026-12-24
 
@@ -25,7 +23,6 @@ All notable changes to this project will be documented in this file.
 ## [1.0.25] - 2026-12-24
 
 ### Added
-
 - **Automated Repo Maintainer Notifications & First-Time `/dev setup` Walkthrough** (`migrations/0013_dev_maintainer_automation.sql`, `src/github/devClient.ts`, `src/github/devPoller.ts`, `src/commands/dev.ts`, `src/commands/devUi.ts`):
   - **All-OFF Default + Guided First-Time Walkthrough**: New Developer Mode profiles start with all 9 automated notification categories and auto due-date alerts **OFF** by default, launching a 3-step `/dev setup` walkthrough (1. GitHub PAT, Timezone & Channel; 2. 9-Category Maintainer Alert Picker with `Enable All Recommended` / `Turn All Off`; 3. Due-Date Lead Times, Auto-Remind Targets & Daily Digest Hour).
   - **PR Lifecycle Alerts** (`pr_lifecycle`): Automatic alerts for PRs ready to merge (`APPROVED` + passing CI + mergeable), merge conflicts (`CONFLICTING`), and changes requested — powered by a 30-minute background GraphQL refresh (0 extra REST calls).
@@ -38,7 +35,6 @@ All notable changes to this project will be documented in this file.
 ## [1.0.24] - 2026-12-23
 
 ### Added
-
 - **Interactive Dropdowns & Suggested Options for Add Todo Item** (`src/commands/devUi.ts`, `tests/developer-mode.test.ts`):
   - Replaced the direct 4-text-box **Add Todo** modal with an interactive ephemeral **Add Todo Picker** featuring dropdowns for Priority (`Low`, `Normal`, `High`, `Urgent`), Due Date presets (`No due date`, `+3h`, `Tomorrow 9am`, `+2d`, `+3d`, `+7d`, `+14d`, `Custom`), Suggested GitHub Issues/PRs (sorted with the list's repository first, plus `Custom link / commit SHA`), and Bot Milestones, plus a 1-click `AutoClose: ON/OFF` toggle and `Manual Form...` fallback.
   - Clicking **Enter Title & Create** opens a compact modal asking only for the Task Title (plus any selected custom Due Date or GitHub Link).
@@ -46,7 +42,6 @@ All notable changes to this project will be documented in this file.
 ## [1.0.23] - 2026-12-23
 
 ### Added
-
 - **Beta Build Updating Notice** (`.github/workflows/ci-deploy.yml`, `src/db/database.ts`, `src/worker.ts`):
   - Scoped `deploy_updating_version:<branch>` and `deploy_updating_since:<branch>` in D1 for non-`release` branch builds.
   - Commands invoked on a `BETA` Worker while `BETA` is building/deploying return an ephemeral updating notice (with target version and `/config branch release` hint), without altering `/stats` or the bot's Discord presence status.
@@ -54,7 +49,6 @@ All notable changes to this project will be documented in this file.
 ## [1.0.22] - 2026-12-23
 
 ### Added
-
 - **Richer Developer Dashboard** (`src/github/devClient.ts`, `src/commands/devUi.ts`, `src/db/types.ts`):
   - Added `authoredPrs` (active PRs opened by you), `activeIssues` (open issues involving you, flagging `in progress`/`wip` labels), CI check-rollup badges (`✅`/`❌`/`⏳`), review decision status, comment counts, and repo language + last-pushed timestamps to the single GraphQL dashboard query.
   - Added live summary fields (`Pending Tasks`, `Active PRs`, `Issues & Reminders`) plus Active PR and In-Progress Issue previews to the Dashboard overview tab, and new `Active / Authored PRs` and `In-Progress Issues` filters on the `PRs & Issues` tab.
@@ -62,14 +56,12 @@ All notable changes to this project will be documented in this file.
 ## [1.0.21] - 2026-12-23
 
 ### Added
-
 - **Visible Repository Dropdown for New Todo List** (`src/commands/devUi.ts`, `tests/developer-mode.test.ts`):
   - Clicking **New List** in `/dev todo` now opens a dropdown populated with **General (No repository)** and the developer's visible GitHub repositories (plus a 1-click Personal/Shared visibility toggle in servers and a `Type Repo Manually...` fallback), then prompts only for the list name.
 
 ## [1.0.20] - 2026-12-23
 
 ### Added
-
 - **Click-and-Set Default Due-Date Alerts & 1-Click Quick Reminders** (`migrations/0012_dev_default_reminders.sql`, `src/commands/devUi.ts`, `src/github/devPoller.ts`, `src/github/devClient.ts`):
   - Added click-and-set multi-select dropdowns in `/dev reminder` for default due-date lead times (`At due time`, `15m`, `1h`, `24h`, `3d`, `7d`) and auto-remind targets (`Todos with due dates`, `Milestones with due dates`, `Assigned GitHub Issues & PRs`).
   - Replaced multi-field reminder modals on Todos and Dashboard Issues/PRs with a **1-Click Quick Reminder** preset picker (`+15m`, `+1h`, `+3h`, `Tomorrow 9am`, `1h/24h before due`, plus optional `Custom...`).
@@ -78,14 +70,12 @@ All notable changes to this project will be documented in this file.
 ## [1.0.19] - 2026-12-23
 
 ### Fixed
-
 - **Add Todo Foreign-Key Validation** (`src/commands/devUi.ts`, `tests/developer-mode.test.ts`):
   - Validated `listId` and `ms:<id>` milestone references in `dev:modal:new_todo:` before inserting into D1, preventing `FOREIGN KEY constraint failed` errors when an uncreated milestone number (e.g. `ms:1` from the placeholder) is entered.
 
 ## [1.0.18] - 2026-12-23
 
 ### Fixed
-
 - **Developer Mode Modal Label Length** (`src/commands/devUi.ts`, `tests/developer-mode.test.ts`):
   - Shortened text-input labels in the `Add Todo Item`, `Create Todo List`, and `Set Reminder for Todo` modals to stay within Discord's 45-character limit (moving format hints into `placeholder`), fixing the `"didn't respond in time"` error when clicking `Add Todo`.
   - Added automated modal schema validation across all 7 Developer Mode modals.
@@ -93,14 +83,12 @@ All notable changes to this project will be documented in this file.
 ## [1.0.17] - 2026-12-23
 
 ### Fixed
-
 - **GitHub GraphQL Dashboard Milestone Ordering** (`src/github/devClient.ts`):
   - Fixed `MilestoneOrderField` enum value from `DUE_ON` to `DUE_DATE` in `DASHBOARD_GRAPHQL_QUERY`.
 
 ## [1.0.16] - 2026-12-23
 
 ### Fixed
-
 - **Developer Mode PAT Modal Timeout & Error Handling** (`src/commands/devUi.ts`, `tests/developer-mode.test.ts`):
   - Deferred `dev:modal:pat` immediately (`deferredEphemeral()`) and moved GitHub `/user` verification + PAT encryption into `executionCtx.waitUntil()`, preventing Discord's 3-second modal submission timeout.
   - Wrapped both `dev:modal:pat` and `dev:setup:import_dm_pat` in error handling so invalid/expired PATs return a clear error message instead of Discord's generic `"Something went wrong. Try again."`.
@@ -108,7 +96,6 @@ All notable changes to this project will be documented in this file.
 ## [1.0.15] - 2026-12-23
 
 ### Fixed
-
 - **Developer Mode Discord Component Validation** (`src/commands/devUi.ts`, `tests/developer-mode.test.ts`):
   - Removed the duplicate `dev:nav:dash:tasks` button in `/dev setup` (`buildDevSetupPanel`) that caused Discord to reject the interaction response.
   - Enforced Discord's 5-action-row limit across `buildDevTodoPanel` and `buildDevSettingsPanel` (Admin ping management view).
@@ -116,7 +103,6 @@ All notable changes to this project will be documented in this file.
 ## [1.0.14] - 2026-12-23
 
 ### Added
-
 - **Developer Mode (`BETA`)** (`migrations/0011_developer_mode.sql`, `src/db/devDatabase.ts`, `src/github/devClient.ts`, `src/github/devPoller.ts`, `src/commands/dev.ts`, `src/commands/devUi.ts`):
   - **Developer Dashboard (`/dev dashboard`)**: 4-tab interactive UI (`Pending Tasks`, `PRs & Issues` with type/repo filters, `Repos`, `Milestones`) powered by a single D1-cached (10-minute TTL) GitHub GraphQL query plus a manual Refresh button.
   - **Todo Lists & Hybrid Milestones (`/dev todo`)**: Personal and Server-Shared todo lists (repository-scoped or General), 6 built-in stages (`Backlog`, `Todo`, `In Progress`, `In Review`, `Blocked`, `Completed`), GitHub commit/PR/issue/milestone linking with optional auto-complete on PR/issue close, and combined GitHub + bot-local milestone progress tracking.

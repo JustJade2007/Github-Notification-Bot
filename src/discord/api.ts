@@ -1,5 +1,10 @@
 import { WEBHOOK_ICON_DATA_URI } from '../assets/webhookIcon.js';
 import { encryptSecret } from '../utils/crypto.js';
+import {
+  computeChannelPermissions,
+  type DiscordPermissionOverwrite,
+  type DiscordRolePermissions
+} from './permissions.js';
 import type { APICommandDefinition, APIEmbed } from './types.js';
 
 const DISCORD_API_BASE = 'https://discord.com/api/v10';
@@ -448,14 +453,21 @@ export async function createDmChannel(
 export async function sendDirectMessage(
   botToken: string,
   channelId: string,
-  payload: { content?: string; embeds?: APIEmbed[] },
+  payload: {
+    content?: string;
+    embeds?: APIEmbed[];
+    components?: unknown[];
+    allowed_mentions?: { parse?: string[]; users?: string[]; roles?: string[] };
+  },
   options?: SendWebhookOptions
 ): Promise<void> {
   const maxRetries = options?.maxRetries ?? 2;
   const sleep = options?.sleep ?? DEFAULT_SLEEP;
   const body = JSON.stringify({
     content: payload.content,
-    embeds: payload.embeds
+    embeds: payload.embeds,
+    components: payload.components,
+    allowed_mentions: payload.allowed_mentions
   });
 
   for (let attempt = 0; attempt <= maxRetries; attempt++) {
@@ -489,6 +501,86 @@ export async function sendDirectMessage(
         : Math.min(MAX_INLINE_RETRY_WAIT_MS, 400 * Math.pow(2.5, attempt));
     await sleep(backoffMs);
   }
+}
+
+export async function sendChannelMessage(
+  botToken: string,
+  channelId: string,
+  payload: {
+    content?: string;
+    embeds?: APIEmbed[];
+    components?: unknown[];
+    allowed_mentions?: { parse?: string[]; users?: string[]; roles?: string[] };
+  },
+  options?: SendWebhookOptions
+): Promise<void> {
+  await sendDirectMessage(botToken, channelId, payload, options);
+}
+
+export async function verifyUserCanChatInChannel(params: {
+  botToken: string;
+  guildId: string;
+  channelId: string;
+  userId: string;
+  memberRoles: string[];
+  memberPermissions?: string;
+}): Promise<{ allowed: boolean; reason?: string }> {
+  const channelRes = await fetch(`${DISCORD_API_BASE}/channels/${params.channelId}`, {
+    headers: authHeaders(params.botToken)
+  });
+  if (!channelRes.ok) {
+    return {
+      allowed: false,
+      reason: `Could not verify permissions for <#${params.channelId}> (Discord returned ${channelRes.status}).`
+    };
+  }
+
+  const channel = (await channelRes.json()) as {
+    id: string;
+    type: number;
+    guild_id?: string;
+    permission_overwrites?: DiscordPermissionOverwrite[];
+  };
+  if (channel.guild_id !== params.guildId) {
+    return {
+      allowed: false,
+      reason: `<#${params.channelId}> does not belong to this server.`
+    };
+  }
+  if (channel.type !== 0 && channel.type !== 5) {
+    return {
+      allowed: false,
+      reason: `<#${params.channelId}> is not a text or announcement channel.`
+    };
+  }
+
+  const rolesRes = await fetch(`${DISCORD_API_BASE}/guilds/${params.guildId}/roles`, {
+    headers: authHeaders(params.botToken)
+  });
+  if (!rolesRes.ok) {
+    return {
+      allowed: false,
+      reason: `Could not load server roles to verify chat permissions (Discord returned ${rolesRes.status}).`
+    };
+  }
+  const guildRoles = (await rolesRes.json()) as DiscordRolePermissions[];
+  const perm = computeChannelPermissions({
+    guildId: params.guildId,
+    userId: params.userId,
+    memberRoles: params.memberRoles,
+    memberPermissions: params.memberPermissions,
+    guildRoles,
+    overwrites: channel.permission_overwrites ?? []
+  });
+
+  if (!perm.canView || !perm.canSend) {
+    return {
+      allowed: false,
+      reason: `You do not have permission to view and send messages in <#${params.channelId}>.`
+    };
+  }
+
+  return { allowed: true };
 }
 
 export async function isBotInGuild(

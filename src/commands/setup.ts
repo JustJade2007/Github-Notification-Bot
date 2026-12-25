@@ -1,3 +1,4 @@
+import { DevDatabase } from '../db/devDatabase.js';
 import {
   DiscordDmError,
   createDmChannel,
@@ -9,6 +10,7 @@ import {
 import {
   DM_POLL_INTERVAL_SECONDS,
   hasScopeAdminPermission,
+  hasScopeDeveloperPermission,
   resolveInteractionScope
 } from '../discord/scope.js';
 import { getDefaultPollInterval, getEncryptionKey, getMaxAccountsPerGuild } from '../env.js';
@@ -359,28 +361,33 @@ export const pollCommand: CommandHandler = {
       guildId,
       scope.isDm ? DM_POLL_INTERVAL_SECONDS : getDefaultPollInterval(ctx.env)
     );
-    if (!hasScopeAdminPermission(interaction, guildConfig)) {
+    const isAdmin = hasScopeAdminPermission(interaction, guildConfig);
+    const isDev = hasScopeDeveloperPermission(interaction, guildConfig);
+    if (!isAdmin && !isDev) {
       return ephemeralText(
-        'You need Administrator, Manage Server, or the Bot Admin role to trigger a poll.'
+        'You need Administrator, Manage Server, the Bot Admin role, or the Developer role to trigger a poll.'
       );
     }
 
     if (scope.isDm && !guildConfig.githubTokenEnc) {
-      return ephemeralText(
-        'Personal DM polling requires your own GitHub Personal Access Token. Set one via `/setup` or `/config github-token` first.'
-      );
+      const devProfile = await new DevDatabase(ctx.db.rawDb).getProfile(scope.userId);
+      if (!devProfile?.enabled || !devProfile.githubTokenEnc) {
+        return ephemeralText(
+          'Personal DM polling requires your own GitHub Personal Access Token. Set one via `/setup` or `/config github-token` first.'
+        );
+      }
     }
 
     const actor = getActorIdentity(interaction);
     const bypassCooldown = POLL_COOLDOWN_BYPASS_USER_IDS.has(actor.userId);
-    const cooldownKey = `manual_poll_at:${guildId}`;
+    const cooldownKey = isAdmin ? `manual_poll_at:${guildId}` : `manual_dev_poll_at:${actor.userId}`;
     const lastManualRaw = await ctx.db.getMeta(cooldownKey);
     const lastManualMs = lastManualRaw ? Date.parse(lastManualRaw) : Number.NaN;
     const nowMs = Date.now();
     if (!bypassCooldown && !Number.isNaN(lastManualMs) && nowMs - lastManualMs < MANUAL_POLL_COOLDOWN_MS) {
       const remainingSec = Math.ceil((MANUAL_POLL_COOLDOWN_MS - (nowMs - lastManualMs)) / 1000);
       return ephemeralText(
-        `Please wait **${remainingSec}s** before running \`/poll\` again in this server.`
+        `Please wait **${remainingSec}s** before running \`/poll\` again.`
       );
     }
 
@@ -392,7 +399,11 @@ export const pollCommand: CommandHandler = {
       (async () => {
         try {
           const poller = new GitHubPoller(ctx.db, ctx.github, ctx.env);
-          const summary = await poller.runPollCycle({ force: true, guildId });
+          const summary = await poller.runPollCycle({
+            force: true,
+            guildId: isAdmin ? guildId : '__dev_only__',
+            userId: actor.userId
+          });
           const rate = ctx.github.getRateLimitStatus();
           const status = summary.errors.length === 0 ? 'OK' : summary.errors[0]!.slice(0, 100);
           const lines = [

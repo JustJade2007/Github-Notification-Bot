@@ -33,6 +33,7 @@ const sampleGuildConfig: GuildConfig = {
   defaultWebhookId: '300',
   defaultWebhookTokenEnc: 'enc',
   adminRoleId: null,
+  devRoleId: null,
   githubTokenEnc: null,
   pollIntervalSeconds: 120,
   deployBranch: 'release',

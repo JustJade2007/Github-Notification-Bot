@@ -355,6 +355,14 @@ export function buildSetupPanel(
       label: guildConfig.githubTokenEnc ? 'Update GitHub PAT' : 'Set GitHub PAT'
     }
   ];
+  if (isDm) {
+    row4Buttons.push({
+      type: ComponentType.BUTTON,
+      style: ButtonStyle.SUCCESS,
+      custom_id: 'dev:setup:open',
+      label: 'Enable Developer Mode'
+    });
+  }
   if (guildConfig.githubTokenEnc) {
     row4Buttons.push({
       type: ComponentType.BUTTON,

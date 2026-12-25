@@ -122,9 +122,7 @@ export const configCommand: CommandHandler = {
       }
 
       if (subcommand === 'dev-role') {
-        return ephemeralText(
-          'Developer Mode (`/config dev-role`) is currently available on the `BETA` branch. Run `/config branch BETA` to try it!'
-        );
+        return ephemeralText('Developer roles only apply in Discord servers.');
       }
 
       if (subcommand === 'github-token') {
@@ -197,8 +195,26 @@ export const configCommand: CommandHandler = {
     }
 
     if (subcommand === 'dev-role') {
+      if (!isStrictAdmin(interaction.member)) {
+        return ephemeralText(
+          'Only a Discord **Administrator** can manage the Developer Role.'
+        );
+      }
+      const clear = getBooleanOption(options, 'clear') ?? false;
+      const roleId = clear ? null : (getStringOption(options, 'role') ?? null);
+      await ctx.db.setDevRole(guildId, roleId);
+      await ctx.db.recordAuditLog({
+        guildId,
+        userId: actor.userId,
+        userTag: actor.userTag,
+        action: 'DEV_ROLE_UPDATED',
+        details: roleId ? `Set Developer role to ${roleId}` : 'Cleared Developer role'
+      });
+
       return ephemeralText(
-        'Developer Mode (`/config dev-role`) is currently available on the `BETA` branch. Run `/config branch BETA` to try it!'
+        roleId
+          ? `Developer Role set to <@&${roleId}>. Members with this role can now use \`/dev\` in this server (without gaining rule/admin permissions).`
+          : 'Cleared Developer Role. Only Server Admins can use `/dev` in this server until a Developer Role is set.'
       );
     }
 
