@@ -427,6 +427,141 @@ const BASE_COMMAND_DEFINITIONS: APICommandDefinition[] = [
     ]
   },
   {
+    name: 'snooze',
+    description: 'Temporarily snooze notifications for a rule, repository, or user',
+    options: [
+      {
+        type: Opt.SUB_COMMAND,
+        name: 'rule',
+        description: 'Snooze notifications for a specific rule',
+        options: [
+          {
+            type: Opt.STRING,
+            name: 'rule',
+            description: 'Rule to snooze',
+            required: true,
+            autocomplete: true
+          },
+          {
+            type: Opt.STRING,
+            name: 'duration',
+            description: 'Duration (e.g. 15m, 1h, 2h30m, 1d, 7d)',
+            required: true,
+            autocomplete: true
+          },
+          {
+            type: Opt.STRING,
+            name: 'mode',
+            description: 'What to do with updates that happen while snoozed',
+            required: true,
+            choices: [
+              { name: 'Queue & deliver all updates when snooze ends', value: 'queue' },
+              { name: 'Ignore updates during snooze (never send)', value: 'ignore' }
+            ]
+          }
+        ]
+      },
+      {
+        type: Opt.SUB_COMMAND,
+        name: 'repo',
+        description: 'Snooze notifications for a repository across the whole server',
+        options: [
+          {
+            type: Opt.STRING,
+            name: 'repo',
+            description: 'Repository (owner/repo, repo name, or wildcard like owner/*)',
+            required: true,
+            autocomplete: true
+          },
+          {
+            type: Opt.STRING,
+            name: 'duration',
+            description: 'Duration (e.g. 15m, 1h, 2h30m, 1d, 7d)',
+            required: true,
+            autocomplete: true
+          },
+          {
+            type: Opt.STRING,
+            name: 'mode',
+            description: 'What to do with updates that happen while snoozed',
+            required: true,
+            choices: [
+              { name: 'Queue & deliver all updates when snooze ends', value: 'queue' },
+              { name: 'Ignore updates during snooze (never send)', value: 'ignore' }
+            ]
+          }
+        ]
+      },
+      {
+        type: Opt.SUB_COMMAND,
+        name: 'user',
+        description: 'Snooze notifications for a GitHub user/org across the whole server',
+        options: [
+          {
+            type: Opt.STRING,
+            name: 'user',
+            description: 'GitHub username or organization',
+            required: true,
+            autocomplete: true
+          },
+          {
+            type: Opt.STRING,
+            name: 'duration',
+            description: 'Duration (e.g. 15m, 1h, 2h30m, 1d, 7d)',
+            required: true,
+            autocomplete: true
+          },
+          {
+            type: Opt.STRING,
+            name: 'mode',
+            description: 'What to do with updates that happen while snoozed',
+            required: true,
+            choices: [
+              { name: 'Queue & deliver all updates when snooze ends', value: 'queue' },
+              { name: 'Ignore updates during snooze (never send)', value: 'ignore' }
+            ]
+          }
+        ]
+      },
+      {
+        type: Opt.SUB_COMMAND,
+        name: 'list',
+        description: 'View active snoozes and queued update counts'
+      },
+      {
+        type: Opt.SUB_COMMAND,
+        name: 'cancel',
+        description: 'Cancel an active snooze early',
+        options: [
+          {
+            type: Opt.STRING,
+            name: 'snooze',
+            description: 'Active snooze to cancel',
+            required: true,
+            autocomplete: true
+          },
+          {
+            type: Opt.BOOLEAN,
+            name: 'discard_queued',
+            description: 'Discard any updates queued during this snooze instead of sending them now'
+          }
+        ]
+      },
+      {
+        type: Opt.SUB_COMMAND,
+        name: 'clear',
+        description: 'Clear all active snoozes in this server',
+        options: [
+          {
+            type: Opt.BOOLEAN,
+            name: 'discard_queued',
+            description: 'Discard all queued updates instead of sending them now'
+          }
+        ]
+      }
+    ]
+  },
+  {
     name: 'config',
     description: 'Configure polling, Bot Admin role, and GitHub authentication',
     options: [

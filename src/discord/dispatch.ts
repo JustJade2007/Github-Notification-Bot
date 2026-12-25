@@ -3,6 +3,7 @@ import type { GuildConfig, NotificationRule } from '../db/types.js';
 import type { WorkerEnv } from '../env.js';
 import { SubrequestBudget, SubrequestBudgetExceededError } from '../github/client.js';
 import type { GitHubUpdate } from '../github/types.js';
+import { evaluateSnoozesForUpdate } from '../rules/snooze.js';
 import { decryptSecret } from '../utils/crypto.js';
 import { logger } from '../utils/logger.js';
 import { redactSecrets } from '../utils/redact.js';
@@ -89,6 +90,7 @@ export interface DispatchRuleBatchParams {
   encryptionKey: CryptoKey;
   budget: SubrequestBudget;
   errors: string[];
+  bypassSnooze?: boolean;
 }
 
 /**
@@ -97,11 +99,42 @@ export interface DispatchRuleBatchParams {
  * retries 429/5xx inline, and queues transient failures to D1 pending_notifications.
  */
 export async function dispatchRuleBatch(params: DispatchRuleBatchParams): Promise<number> {
-  const { db, env, updates, rule, guildConfig, encryptionKey, budget, errors } = params;
+  const { db, env, rule, guildConfig, encryptionKey, budget, errors } = params;
+  let updates = params.updates;
   if (updates.length === 0) return 0;
 
+  if (!params.bypassSnooze && typeof db.listActiveSnoozes === 'function') {
+    const activeSnoozes = await db.listActiveSnoozes(rule.guildId);
+    if (activeSnoozes.length > 0) {
+      const deliverableUpdates: GitHubUpdate[] = [];
+      for (const update of updates) {
+        const decision = evaluateSnoozesForUpdate(activeSnoozes, rule, update);
+        if (decision.action === 'ignore') {
+          continue;
+        }
+        if (decision.action === 'queue') {
+          await db.enqueueSnoozedUpdate({
+            guildId: rule.guildId,
+            ruleId: rule.id,
+            accountLogin: update.accountLogin,
+            repoFullName: update.repoFullName,
+            authorLogin: update.authorLogin,
+            updateJson: JSON.stringify(update),
+            deliverAfter: decision.deliverAfter
+          });
+          continue;
+        }
+        deliverableUpdates.push(update);
+      }
+      if (deliverableUpdates.length === 0) {
+        return 0;
+      }
+      updates = deliverableUpdates;
+    }
+  }
+
   if (isDmScope(rule.guildId)) {
-    return dispatchDmRuleBatch(params);
+    return dispatchDmRuleBatch({ ...params, updates });
   }
 
   const targetChannelId = rule.channelId ?? guildConfig.defaultChannelId;

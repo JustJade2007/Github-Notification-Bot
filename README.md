@@ -2,7 +2,7 @@
 
 ![GitHub Notification Bot](assets/social-preview.png)
 
-A 100% free, serverless Discord bot (`v1.0.15`) running on **Cloudflare Workers + Cloudflare D1 (SQLite)** with **Discord HTTP Interactions**, **GitHub App instant webhooks**, and a **round-robin Cron Trigger**, deployed automatically via GitHub Actions.
+A 100% free, serverless Discord bot (`v1.0.16`) running on **Cloudflare Workers + Cloudflare D1 (SQLite)** with **Discord HTTP Interactions**, **GitHub App instant webhooks**, and a **round-robin Cron Trigger**, deployed automatically via GitHub Actions.
 
 ## Features
 
@@ -120,6 +120,7 @@ A 100% free, serverless Discord bot (`v1.0.15`) running on **Cloudflare Workers 
 - `/channel set | test` — Set default notification channel (auto-creates webhook) or send a test embed.
 - `/account add | remove` — Add or remove tracked GitHub accounts.
 - `/rule create | edit | toggle | delete | test` — Launch the interactive tabbed Rule Builder/Editor (when run without arguments) or pass CLI flags directly (including `account_scope` to choose between tracking the user's repos including others' edits, or only the user's own edits across any repo).
+- `/snooze rule | repo | user | cancel | clear` — Temporarily snooze notifications for a specific rule, or for a repository or GitHub user across the whole server, choosing either to **queue** updates and deliver them when the snooze ends or **ignore** updates during the snooze window.
 - `/config poll-interval` — Set per-server polling interval (120–3600s).
 - `/config admin-role` — *(Administrator only)* Set or clear a custom Bot Admin role.
 - `/config github-token` — *(Administrator only)* Store an encrypted server-specific GitHub PAT via modal.
@@ -129,6 +130,7 @@ A 100% free, serverless Discord bot (`v1.0.15`) running on **Cloudflare Workers 
 ### Everyone Commands
 - `/settings` — View current server configuration (tokens and webhook URLs are hidden).
 - `/rule list` — View all configured rules.
+- `/snooze list` — View active snoozes and queued update counts.
 - `/account list` — View all tracked GitHub accounts.
 - `/history notifications` — Paginated history of past GitHub notifications sent.
 - `/history changes` — Paginated audit log of admin configuration changes.

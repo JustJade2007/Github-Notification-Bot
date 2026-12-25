@@ -229,6 +229,12 @@ export const ruleCommand: CommandHandler = {
       if (rules.length === 0) {
         return ephemeralText('No notification rules configured yet.');
       }
+      const activeSnoozes = await ctx.db.listActiveSnoozes(guildId);
+      const ruleSnoozeMap = new Map(
+        activeSnoozes
+          .filter((s) => s.targetType === 'rule')
+          .map((s) => [s.targetValue, s])
+      );
 
       return ephemeralEmbed({
         color: 0x5865f2,
@@ -237,6 +243,10 @@ export const ruleCommand: CommandHandler = {
           .slice(0, 15)
           .map((r) => {
             const status = r.enabled ? 'Enabled' : 'Disabled';
+            const snooze = ruleSnoozeMap.get(String(r.id));
+            const snoozeBadge = snooze
+              ? ` • Snoozed (${snooze.mode === 'queue' ? 'Queue' : 'Ignore'} until <t:${Math.floor(Date.parse(snooze.snoozeUntil) / 1000)}:R>)`
+              : '';
             const targetChannel = r.channelId ?? guildConfig.defaultChannelId;
             const channelText = isDm
               ? 'Direct Messages'
@@ -262,7 +272,7 @@ export const ruleCommand: CommandHandler = {
               ? `Delivery: ${channelText} • Branches: ${branchText}`
               : `Channel: ${channelText} • Pings: ${pingsText} (Cooldown: ${cooldownText}) • Branches: ${branchText}`;
             return [
-              `**${r.name}** [${status}] — Account: \`${r.accountLogin ?? r.accountId}\` (${scopeText})`,
+              `**${r.name}** [${status}${snoozeBadge}] — Account: \`${r.accountLogin ?? r.accountId}\` (${scopeText})`,
               `Events: \`${r.events.join(', ')}\` • Repos: ${repoText}`,
               deliveryLine
             ].join('\n');

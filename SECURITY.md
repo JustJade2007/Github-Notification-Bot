@@ -33,8 +33,8 @@ Include steps to reproduce, affected files/commands, and potential impact so it 
 
 ### 3. Role-Based Access Control (RBAC) & Interactive UI Security
 - **Three-Tier Permissions** (`src/discord/permissions.ts`):
-  - **Everyone**: Read-only commands (`/settings`, `/rule list`, `/account list`, `/history`, `/status`, `/about`, Refresh buttons, `/help`, `/changelog`, `/feedback`, `/credit`).
-  - **Bot Admins** (Discord `Administrator`, `Manage Server`, or configured `admin_role_id`): `/setup`, `/channel`, `/account add|remove`, `/rule create|edit|toggle|delete|test`, `/config poll-interval`, `/poll`, and admin interactive UI components/modals.
+  - **Everyone**: Read-only commands (`/settings`, `/rule list`, `/snooze list`, `/account list`, `/history`, `/status`, `/about`, Refresh buttons, `/help`, `/changelog`, `/feedback`, `/credit`).
+  - **Bot Admins** (Discord `Administrator`, `Manage Server`, or configured `admin_role_id`): `/setup`, `/channel`, `/account add|remove`, `/rule create|edit|toggle|delete|test`, `/snooze rule|repo|user|cancel|clear`, `/config poll-interval`, `/poll`, and admin interactive UI components/modals.
   - **Strict Administrators** (Discord `Administrator` permission only): `/config admin-role`, `/config github-token`, and `/config branch`.
 - **Session-Bound Interactive UI** (`src/commands/ui.ts`): Interactive `/rule create` and `/rule edit` sessions (`ui_session:<sid>` in `bot_meta`) are bound to both `guildId` and `userId` with a 30-minute expiration TTL and verified against Bot Admin permissions on every component or modal interaction.
 

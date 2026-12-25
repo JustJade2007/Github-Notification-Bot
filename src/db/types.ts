@@ -189,3 +189,32 @@ export interface GitHubAppInstallation {
   createdAt: string;
   updatedAt: string;
 }
+
+export type SnoozeTargetType = 'rule' | 'repo' | 'user';
+export type SnoozeMode = 'queue' | 'ignore';
+
+export interface NotificationSnooze {
+  id: number;
+  guildId: string;
+  targetType: SnoozeTargetType;
+  targetValue: string;
+  targetLabel: string;
+  mode: SnoozeMode;
+  snoozeUntil: string;
+  createdByUserId: string;
+  createdByTag: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface SnoozedUpdateEntry {
+  id: number;
+  guildId: string;
+  ruleId: number;
+  accountLogin: string;
+  repoFullName: string;
+  authorLogin: string;
+  updateJson: string;
+  deliverAfter: string;
+  createdAt: string;
+}
