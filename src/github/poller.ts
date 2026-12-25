@@ -31,6 +31,7 @@ import {
   type WorkerEnv
 } from '../env.js';
 import { matchRules } from '../rules/matcher.js';
+import { evaluateSnoozesForUpdate } from '../rules/snooze.js';
 import { decryptSecret } from '../utils/crypto.js';
 import { logger } from '../utils/logger.js';
 import { redactSecrets } from '../utils/redact.js';
@@ -194,6 +195,116 @@ export interface PollCycleOptions {
   userId?: string;
 }
 
+export async function flushDueSnoozedUpdates(
+  db: BotDatabase,
+  env: Pick<WorkerEnv, 'DISCORD_TOKEN' | 'DISCORD_CLIENT_ID'>,
+  encryptionKey: CryptoKey,
+  budget: SubrequestBudget,
+  errors: string[],
+  runningBranch: string,
+  guildCache: Map<string, GuildConfig | null>,
+  filterGuildId?: string
+): Promise<number> {
+  const nowMs = Date.now();
+  const nowIso = new Date(nowMs).toISOString();
+
+  await db.pruneExpiredSnoozes(nowIso);
+
+  const due = await db.listDueSnoozedUpdates(nowIso, 50, filterGuildId);
+  if (due.length === 0) return 0;
+
+  const grouped = new Map<string, typeof due>();
+  for (const item of due) {
+    let guildConfig = guildCache.get(item.guildId);
+    if (guildConfig === undefined) {
+      guildConfig = await db.getGuildConfig(item.guildId);
+      guildCache.set(item.guildId, guildConfig);
+    }
+    if (!guildConfig) {
+      await db.deleteSnoozedUpdatesByIds([item.id]);
+      continue;
+    }
+    if (!filterGuildId) {
+      const guildBranch = (guildConfig.deployBranch ?? 'release').trim().toLowerCase();
+      if (guildBranch !== runningBranch) continue;
+    }
+    const key = `${item.guildId}:${item.ruleId}`;
+    const bucket = grouped.get(key);
+    if (bucket) {
+      bucket.push(item);
+    } else {
+      grouped.set(key, [item]);
+    }
+  }
+
+  let sent = 0;
+  const activeSnoozeCache = new Map<string, Awaited<ReturnType<BotDatabase['listActiveSnoozes']>>>();
+
+  for (const items of grouped.values()) {
+    if (!budget.hasRemaining(2)) break;
+
+    const first = items[0]!;
+    const guildConfig = guildCache.get(first.guildId);
+    const rule = await db.getRuleById(first.ruleId);
+    if (!guildConfig || !rule || !rule.enabled) {
+      await db.deleteSnoozedUpdatesByIds(items.map((i) => i.id));
+      continue;
+    }
+
+    let activeSnoozes = activeSnoozeCache.get(first.guildId);
+    if (!activeSnoozes) {
+      activeSnoozes = await db.listActiveSnoozes(first.guildId, nowIso);
+      activeSnoozeCache.set(first.guildId, activeSnoozes);
+    }
+
+    const toDispatch: GitHubUpdate[] = [];
+    const dispatchedRowIds: number[] = [];
+    const toDeleteIds: number[] = [];
+
+    for (const row of items) {
+      let parsed: GitHubUpdate;
+      try {
+        parsed = JSON.parse(row.updateJson) as GitHubUpdate;
+      } catch {
+        toDeleteIds.push(row.id);
+        continue;
+      }
+
+      const decision = evaluateSnoozesForUpdate(activeSnoozes, rule, parsed, nowMs);
+      if (decision.action === 'ignore') {
+        toDeleteIds.push(row.id);
+      } else if (decision.action === 'queue') {
+        await db.rescheduleSnoozedUpdate(row.id, decision.deliverAfter);
+      } else {
+        toDispatch.push(parsed);
+        dispatchedRowIds.push(row.id);
+      }
+    }
+
+    if (toDispatch.length > 0) {
+      const merged = mergeRuleUpdates(toDispatch);
+      sent += await dispatchRuleBatch({
+        db,
+        env,
+        updates: merged,
+        rule,
+        guildConfig,
+        encryptionKey,
+        budget,
+        errors,
+        bypassSnooze: true
+      });
+      toDeleteIds.push(...dispatchedRowIds);
+    }
+
+    if (toDeleteIds.length > 0) {
+      await db.deleteSnoozedUpdatesByIds(toDeleteIds);
+    }
+  }
+
+  return sent;
+}
+
 export class GitHubPoller {
   constructor(
     private readonly db: BotDatabase,
@@ -239,6 +350,17 @@ export class GitHubPoller {
           }
         }
       }
+
+      notificationsSent += await flushDueSnoozedUpdates(
+        this.db,
+        this.env,
+        encryptionKey,
+        budget,
+        errors,
+        runningBranch,
+        guildCache,
+        guildId
+      );
 
       const accounts = guildId
         ? await this.db.listTrackedAccounts(guildId)

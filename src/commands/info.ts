@@ -61,6 +61,7 @@ export const settingsCommand: CommandHandler = {
     );
     const accounts = await ctx.db.listTrackedAccounts(guildId);
     const rules = await ctx.db.listRulesForGuild(guildId);
+    const activeSnoozes = await ctx.db.listActiveSnoozes(guildId);
     const enabledRules = rules.filter((r) => r.enabled).length;
 
     const tokenStatus = cfg.githubTokenEnc
@@ -128,6 +129,19 @@ export const settingsCommand: CommandHandler = {
                 : 'None'
           }
         ];
+
+    if (activeSnoozes.length > 0) {
+      fields.push({
+        name: `Active Snoozes (${activeSnoozes.length})`,
+        value: activeSnoozes
+          .slice(0, 5)
+          .map(
+            (s) =>
+              `• [${s.targetType}] \`${s.targetLabel}\` (${s.mode}) until <t:${Math.floor(Date.parse(s.snoozeUntil) / 1000)}:R>`
+          )
+          .join('\n')
+      });
+    }
 
     return ephemeralEmbed({
       color: 0x5865f2,
@@ -690,6 +704,7 @@ export const helpCommand: CommandHandler = {
             '`/channel set | test` — Set default channel (auto-creates webhook) or send test embed',
             '`/account add | remove | list` — Manage tracked GitHub users/orgs',
             '`/rule create | edit | toggle | delete | test` — Interactive UI (omit args) or CLI flags for repo/event filters & pings',
+            '`/snooze rule | repo | user | cancel | clear` — Temporarily snooze updates (queue & deliver at end, or ignore)',
             '`/config poll-interval | admin-role | dev-role | github-token | branch` — Configure polling, admin/dev roles, PAT & bot branch',
             '`/poll` — Manually trigger an immediate GitHub poll cycle'
           ].join('\n')
@@ -709,6 +724,7 @@ export const helpCommand: CommandHandler = {
           value: [
             '`/settings` — View server notification settings (tokens & webhook URLs hidden)',
             '`/rule list` — View all active & disabled rules',
+            '`/snooze list` — View active snoozes and queued update counts',
             '`/history notifications | changes` — View past GitHub updates or admin edits',
             '`/status` — Check bot version, last poll cycle & GitHub API rate limit',
             '`/about` — View the full bot profile, live global stats & GitHub links',

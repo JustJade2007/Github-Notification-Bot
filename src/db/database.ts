@@ -12,9 +12,13 @@ import {
   type GuildConfig,
   type NotificationHistoryEntry,
   type NotificationRule,
+  type NotificationSnooze,
   type PaginatedResult,
   type PendingNotificationEntry,
   type RepoMode,
+  type SnoozeMode,
+  type SnoozeTargetType,
+  type SnoozedUpdateEntry,
   type TrackedAccount
 } from './types.js';
 
@@ -1332,5 +1336,396 @@ export class BotDatabase {
       .bind(installationId)
       .run();
     return res.meta.changes ?? 0;
+  }
+
+  // --- Notification Snoozes ---
+
+  private mapSnooze(row: {
+    id: number;
+    guild_id: string;
+    target_type: SnoozeTargetType;
+    target_value: string;
+    target_label: string;
+    mode: SnoozeMode;
+    snooze_until: string;
+    created_by_user_id: string;
+    created_by_tag: string;
+    created_at: string;
+    updated_at: string;
+  }): NotificationSnooze {
+    return {
+      id: row.id,
+      guildId: row.guild_id,
+      targetType: row.target_type,
+      targetValue: row.target_value,
+      targetLabel: row.target_label,
+      mode: row.mode,
+      snoozeUntil: row.snooze_until,
+      createdByUserId: row.created_by_user_id,
+      createdByTag: row.created_by_tag,
+      createdAt: row.created_at,
+      updatedAt: row.updated_at
+    };
+  }
+
+  private mapSnoozedUpdate(row: {
+    id: number;
+    guild_id: string;
+    rule_id: number;
+    account_login: string;
+    repo_full_name: string;
+    author_login: string;
+    update_json: string;
+    deliver_after: string;
+    created_at: string;
+  }): SnoozedUpdateEntry {
+    return {
+      id: row.id,
+      guildId: row.guild_id,
+      ruleId: row.rule_id,
+      accountLogin: row.account_login,
+      repoFullName: row.repo_full_name,
+      authorLogin: row.author_login,
+      updateJson: row.update_json,
+      deliverAfter: row.deliver_after,
+      createdAt: row.created_at
+    };
+  }
+
+  async upsertSnooze(input: {
+    guildId: string;
+    targetType: SnoozeTargetType;
+    targetValue: string;
+    targetLabel: string;
+    mode: SnoozeMode;
+    snoozeUntil: string;
+    createdByUserId: string;
+    createdByTag: string;
+  }): Promise<NotificationSnooze> {
+    await this.ensureGuildConfig(input.guildId);
+    const now = nowIso();
+    await this.db
+      .prepare(
+        `INSERT INTO notification_snoozes (
+           guild_id, target_type, target_value, target_label, mode, snooze_until,
+           created_by_user_id, created_by_tag, created_at, updated_at
+         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+         ON CONFLICT(guild_id, target_type, target_value) DO UPDATE SET
+           target_label = excluded.target_label,
+           mode = excluded.mode,
+           snooze_until = excluded.snooze_until,
+           created_by_user_id = excluded.created_by_user_id,
+           created_by_tag = excluded.created_by_tag,
+           updated_at = excluded.updated_at`
+      )
+      .bind(
+        input.guildId,
+        input.targetType,
+        input.targetValue,
+        input.targetLabel,
+        input.mode,
+        input.snoozeUntil,
+        input.createdByUserId,
+        input.createdByTag,
+        now,
+        now
+      )
+      .run();
+
+    const row = await this.db
+      .prepare(
+        `SELECT * FROM notification_snoozes
+         WHERE guild_id = ? AND target_type = ? AND target_value = ?`
+      )
+      .bind(input.guildId, input.targetType, input.targetValue)
+      .first<{
+        id: number;
+        guild_id: string;
+        target_type: SnoozeTargetType;
+        target_value: string;
+        target_label: string;
+        mode: SnoozeMode;
+        snooze_until: string;
+        created_by_user_id: string;
+        created_by_tag: string;
+        created_at: string;
+        updated_at: string;
+      }>();
+    return this.mapSnooze(row!);
+  }
+
+  async listActiveSnoozes(guildId: string, now = nowIso()): Promise<NotificationSnooze[]> {
+    const res = await this.db
+      .prepare(
+        `SELECT * FROM notification_snoozes
+         WHERE guild_id = ? AND snooze_until > ?
+         ORDER BY snooze_until ASC, id ASC`
+      )
+      .bind(guildId, now)
+      .all<{
+        id: number;
+        guild_id: string;
+        target_type: SnoozeTargetType;
+        target_value: string;
+        target_label: string;
+        mode: SnoozeMode;
+        snooze_until: string;
+        created_by_user_id: string;
+        created_by_tag: string;
+        created_at: string;
+        updated_at: string;
+      }>();
+    return res.results.map((r) => this.mapSnooze(r));
+  }
+
+  async getSnoozeById(guildId: string, id: number): Promise<NotificationSnooze | null> {
+    const row = await this.db
+      .prepare('SELECT * FROM notification_snoozes WHERE guild_id = ? AND id = ?')
+      .bind(guildId, id)
+      .first<{
+        id: number;
+        guild_id: string;
+        target_type: SnoozeTargetType;
+        target_value: string;
+        target_label: string;
+        mode: SnoozeMode;
+        snooze_until: string;
+        created_by_user_id: string;
+        created_by_tag: string;
+        created_at: string;
+        updated_at: string;
+      }>();
+    return row ? this.mapSnooze(row) : null;
+  }
+
+  async deleteSnooze(guildId: string, id: number): Promise<NotificationSnooze | null> {
+    const existing = await this.getSnoozeById(guildId, id);
+    if (!existing) return null;
+    await this.db
+      .prepare('DELETE FROM notification_snoozes WHERE guild_id = ? AND id = ?')
+      .bind(guildId, id)
+      .run();
+    return existing;
+  }
+
+  async deleteAllSnoozesForGuild(guildId: string): Promise<number> {
+    const res = await this.db
+      .prepare('DELETE FROM notification_snoozes WHERE guild_id = ?')
+      .bind(guildId)
+      .run();
+    return res.meta.changes ?? 0;
+  }
+
+  async pruneExpiredSnoozes(now = nowIso()): Promise<number> {
+    const res = await this.db
+      .prepare('DELETE FROM notification_snoozes WHERE snooze_until <= ?')
+      .bind(now)
+      .run();
+    return res.meta.changes ?? 0;
+  }
+
+  async enqueueSnoozedUpdate(
+    input: {
+      guildId: string;
+      ruleId: number;
+      accountLogin: string;
+      repoFullName: string;
+      authorLogin: string;
+      updateJson: string;
+      deliverAfter: string;
+    },
+    maxPerRule = 50
+  ): Promise<void> {
+    await this.db
+      .prepare(
+        `INSERT INTO snoozed_updates (
+           guild_id, rule_id, account_login, repo_full_name, author_login,
+           update_json, deliver_after, created_at
+         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`
+      )
+      .bind(
+        input.guildId,
+        input.ruleId,
+        input.accountLogin,
+        input.repoFullName,
+        input.authorLogin,
+        input.updateJson,
+        input.deliverAfter,
+        nowIso()
+      )
+      .run();
+
+    await this.db
+      .prepare(
+        `DELETE FROM snoozed_updates
+         WHERE rule_id = ? AND id NOT IN (
+           SELECT id FROM snoozed_updates
+           WHERE rule_id = ?
+           ORDER BY id DESC
+           LIMIT ?
+         )`
+      )
+      .bind(input.ruleId, input.ruleId, maxPerRule)
+      .run();
+  }
+
+  async countSnoozedUpdatesForGuild(guildId: string): Promise<number> {
+    const row = await this.db
+      .prepare('SELECT COUNT(*) AS cnt FROM snoozed_updates WHERE guild_id = ?')
+      .bind(guildId)
+      .first<{ cnt: number }>();
+    return Number(row?.cnt ?? 0);
+  }
+
+  async listSnoozedUpdatesForGuild(guildId: string): Promise<SnoozedUpdateEntry[]> {
+    const res = await this.db
+      .prepare('SELECT * FROM snoozed_updates WHERE guild_id = ? ORDER BY id ASC')
+      .bind(guildId)
+      .all<{
+        id: number;
+        guild_id: string;
+        rule_id: number;
+        account_login: string;
+        repo_full_name: string;
+        author_login: string;
+        update_json: string;
+        deliver_after: string;
+        created_at: string;
+      }>();
+    return res.results.map((r) => this.mapSnoozedUpdate(r));
+  }
+
+  async listDueSnoozedUpdates(
+    now = nowIso(),
+    limit = 50,
+    guildId?: string
+  ): Promise<SnoozedUpdateEntry[]> {
+    const query = guildId
+      ? `SELECT * FROM snoozed_updates
+         WHERE guild_id = ? AND deliver_after <= ?
+         ORDER BY deliver_after ASC, id ASC
+         LIMIT ?`
+      : `SELECT * FROM snoozed_updates
+         WHERE deliver_after <= ?
+         ORDER BY deliver_after ASC, id ASC
+         LIMIT ?`;
+    const stmt = guildId
+      ? this.db.prepare(query).bind(guildId, now, limit)
+      : this.db.prepare(query).bind(now, limit);
+    const res = await stmt.all<{
+      id: number;
+      guild_id: string;
+      rule_id: number;
+      account_login: string;
+      repo_full_name: string;
+      author_login: string;
+      update_json: string;
+      deliver_after: string;
+      created_at: string;
+    }>();
+    return res.results.map((r) => this.mapSnoozedUpdate(r));
+  }
+
+  async rescheduleSnoozedUpdate(id: number, deliverAfter: string): Promise<void> {
+    await this.db
+      .prepare('UPDATE snoozed_updates SET deliver_after = ? WHERE id = ?')
+      .bind(deliverAfter, id)
+      .run();
+  }
+
+  async releaseSnoozedUpdatesByIds(ids: number[], now = nowIso()): Promise<number> {
+    if (ids.length === 0) return 0;
+    const placeholders = ids.map(() => '?').join(', ');
+    const res = await this.db
+      .prepare(`UPDATE snoozed_updates SET deliver_after = ? WHERE id IN (${placeholders})`)
+      .bind(now, ...ids)
+      .run();
+    return res.meta.changes ?? 0;
+  }
+
+  async releaseSnoozedUpdatesForGuild(guildId: string, now = nowIso()): Promise<number> {
+    const res = await this.db
+      .prepare('UPDATE snoozed_updates SET deliver_after = ? WHERE guild_id = ?')
+      .bind(now, guildId)
+      .run();
+    return res.meta.changes ?? 0;
+  }
+
+  async deleteSnoozedUpdatesByIds(ids: number[]): Promise<number> {
+    if (ids.length === 0) return 0;
+    const placeholders = ids.map(() => '?').join(', ');
+    const res = await this.db
+      .prepare(`DELETE FROM snoozed_updates WHERE id IN (${placeholders})`)
+      .bind(...ids)
+      .run();
+    return res.meta.changes ?? 0;
+  }
+
+  async deleteSnoozedUpdatesForGuild(guildId: string): Promise<number> {
+    const res = await this.db
+      .prepare('DELETE FROM snoozed_updates WHERE guild_id = ?')
+      .bind(guildId)
+      .run();
+    return res.meta.changes ?? 0;
+  }
+
+  async listKnownReposForGuild(guildId: string): Promise<string[]> {
+    const seen = new Map<string, string>();
+    const rules = await this.listRulesForGuild(guildId);
+    for (const rule of rules) {
+      for (const entry of rule.repoList) {
+        const clean = entry.trim();
+        if (!clean) continue;
+        const full =
+          clean.includes('/') || !rule.accountLogin ? clean : `${rule.accountLogin}/${clean}`;
+        const key = full.toLowerCase();
+        if (!seen.has(key)) seen.set(key, full);
+      }
+    }
+
+    const histRows = await this.db
+      .prepare(
+        `SELECT DISTINCT repo_name
+         FROM notification_history
+         WHERE guild_id = ?
+         ORDER BY id DESC
+         LIMIT 40`
+      )
+      .bind(guildId)
+      .all<{ repo_name: string }>();
+    for (const row of histRows.results) {
+      const clean = row.repo_name?.trim();
+      if (clean && !seen.has(clean.toLowerCase())) {
+        seen.set(clean.toLowerCase(), clean);
+      }
+    }
+    return [...seen.values()];
+  }
+
+  async listKnownUsersForGuild(guildId: string): Promise<string[]> {
+    const seen = new Map<string, string>();
+    const accounts = await this.listTrackedAccounts(guildId);
+    for (const acc of accounts) {
+      const key = acc.githubLogin.toLowerCase();
+      if (!seen.has(key)) seen.set(key, acc.githubLogin);
+    }
+
+    const histRows = await this.db
+      .prepare(
+        `SELECT DISTINCT account_login
+         FROM notification_history
+         WHERE guild_id = ?
+         ORDER BY id DESC
+         LIMIT 30`
+      )
+      .bind(guildId)
+      .all<{ account_login: string }>();
+    for (const row of histRows.results) {
+      const clean = row.account_login?.trim();
+      if (clean && !seen.has(clean.toLowerCase())) {
+        seen.set(clean.toLowerCase(), clean);
+      }
+    }
+    return [...seen.values()];
   }
 }
